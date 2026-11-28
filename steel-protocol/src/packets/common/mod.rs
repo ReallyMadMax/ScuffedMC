@@ -5,6 +5,7 @@ mod c_keep_alive;
 mod c_pong_response;
 mod c_transfer;
 mod c_update_tags;
+mod channel_registration;
 mod s_client_information;
 mod s_custom_payload;
 mod s_keep_alive;
@@ -18,6 +19,10 @@ pub use c_pong_response::CPongResponse;
 pub use c_transfer::CTransfer;
 pub use c_update_tags::CUpdateTags;
 pub use c_update_tags::TagCollection;
+pub use channel_registration::{
+    InvalidChannelName, REGISTER_CHANNEL, UNREGISTER_CHANNEL, decode_channel_list,
+    encode_channel_list,
+};
 pub use s_client_information::{ChatVisibility, HumanoidArm, ParticleStatus, SClientInformation};
 pub use s_custom_payload::{MAX_SERVERBOUND_PAYLOAD_SIZE, Payload, SCustomPayload};
 pub use s_keep_alive::SKeepAlive;
