@@ -5,6 +5,8 @@ use std::sync::{
 
 use steel_utils::locks::{SyncMutex, SyncRwLock};
 
+use crate::channel::ClientChannels;
+
 use super::{
     DROP_SPAM_THROTTLER_INCREMENT_STEP, DROP_SPAM_THROTTLER_THRESHOLD, Player, chat::ChatState,
     chunk_sender::ChunkSender, spam_throttler::TickThrottler,
@@ -24,6 +26,8 @@ pub struct PlayerSession {
     pub(crate) chat: SyncMutex<ChatState>,
     /// Vanilla keeps creative drop throttling on the connection across respawns.
     pub(super) drop_spam_throttler: SyncMutex<TickThrottler>,
+    /// Plugin channels the client registered, kept for the whole connection.
+    client_channels: SyncMutex<ClientChannels>,
 }
 
 enum CurrentPlayerSlot {
@@ -60,7 +64,17 @@ impl PlayerSession {
                 DROP_SPAM_THROTTLER_INCREMENT_STEP,
                 DROP_SPAM_THROTTLER_THRESHOLD,
             )),
+            client_channels: SyncMutex::new(ClientChannels::default()),
         }
+    }
+
+    /// Installs the channels the client registered during configuration.
+    pub fn set_initial_client_channels(&self, channels: ClientChannels) {
+        *self.client_channels.lock() = channels;
+    }
+
+    pub(crate) const fn client_channels(&self) -> &SyncMutex<ClientChannels> {
+        &self.client_channels
     }
 
     #[must_use]
@@ -148,7 +162,11 @@ impl PlayerSession {
 mod tests {
     use std::sync::{Arc, Weak};
 
+    use steel_protocol::packets::common::{REGISTER_CHANNEL, encode_channel_list};
+    use steel_utils::Identifier;
+
     use crate::{
+        channel::ClientChannels,
         entity::Entity as _,
         player::{ClientInformation, Player},
         test_support::{TestPlayerBuilder, fresh_test_world},
@@ -211,5 +229,31 @@ mod tests {
         assert!(!session.bind_initial_player(&replacement));
         assert!(!session.replace_player(&player, &replacement));
         assert!(!session.clear_player(&player));
+    }
+
+    #[test]
+    fn initial_client_channels_are_visible_after_handover() {
+        let channel = Identifier::new_static("steel_test", "a");
+        let mut configured = ClientChannels::default();
+        configured.apply(&REGISTER_CHANNEL, &encode_channel_list([&channel]));
+        let session = PlayerSession::new(10, 10);
+
+        session.set_initial_client_channels(configured);
+
+        assert!(session.client_channels().lock().contains(&channel));
+    }
+
+    #[test]
+    fn player_sees_channels_registered_during_configuration() {
+        let world_fixture = fresh_test_world("player_session_configured_channels");
+        let player = TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "Modded", 4).build();
+        let channel = Identifier::new_static("steel_test", "a");
+        let mut configured = ClientChannels::default();
+        configured.apply(&REGISTER_CHANNEL, &encode_channel_list([&channel]));
+
+        player.session.set_initial_client_channels(configured);
+
+        assert!(player.client_has_channel(&channel));
+        assert!(!player.client_has_channel(&Identifier::new_static("steel_test", "b")));
     }
 }

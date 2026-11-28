@@ -14,6 +14,7 @@ use std::{
 };
 
 use crossbeam::atomic::AtomicCell;
+use steel_core::channel::ClientChannels;
 use steel_core::player::{
     ClientInformation, PlayerConnection,
     connection::{
@@ -230,6 +231,9 @@ pub struct JavaTcpClient {
 
     pub(crate) pre_play_state: SyncMutex<PrePlayState>,
     pub(crate) login_deadline: AtomicCell<Option<LoginDeadline>>,
+    /// Plugin channels the client registered during configuration, handed to the player
+    /// session when configuration finishes.
+    pub(crate) client_channels: SyncMutex<ClientChannels>,
     task_tracker: TaskTracker,
 }
 
@@ -301,6 +305,7 @@ impl JavaTcpClient {
             connection_updated: Arc::new(Notify::new()),
             pre_play_state: SyncMutex::new(PrePlayState::new()),
             login_deadline: AtomicCell::new(None),
+            client_channels: SyncMutex::new(ClientChannels::default()),
             task_tracker,
         };
 
@@ -789,7 +794,7 @@ impl JavaTcpClient {
 
         match packet.id {
             config::S_CUSTOM_PAYLOAD => {
-                self.handle_config_custom_payload(SCustomPayload::read_packet(data)?);
+                self.handle_config_custom_payload(SCustomPayload::read_packet(data)?)?;
                 Ok(ConnectionAction::none())
             }
             config::S_CLIENT_INFORMATION => {

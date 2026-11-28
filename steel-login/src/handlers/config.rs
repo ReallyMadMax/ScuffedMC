@@ -1,18 +1,19 @@
 //! Configuration state packet handlers.
 
-use std::sync::Arc;
+use std::{mem, sync::Arc};
 
 use steel_core::entity::next_entity_id;
 use steel_core::player::PlayerConnection;
 use steel_core::player::connection::JavaConnection;
 use steel_core::player::{ClientInformation, Player, PlayerSession};
-use steel_protocol::packets::common::CCustomPayload;
-use steel_protocol::packets::common::{SClientInformation, SCustomPayload};
+use steel_protocol::packets::common::{
+    BRAND_CHANNEL, CCustomPayload, SClientInformation, SCustomPayload, decode_brand,
+};
 use steel_protocol::packets::config::CFinishConfiguration;
 use steel_protocol::packets::config::CSelectKnownPacks;
 use steel_protocol::packets::config::SSelectKnownPacks;
 use steel_protocol::packets::shared_implementation::KnownPack;
-use steel_protocol::utils::ConnectionProtocol;
+use steel_protocol::utils::{ConnectionProtocol, PacketError};
 use steel_utils::translations;
 use text_components::TextComponent;
 
@@ -23,9 +24,28 @@ const SERVER_MOD_NAME: &str = "Steel";
 
 impl JavaTcpClient {
     /// Handles a custom payload packet during the configuration state.
-    #[expect(clippy::unused_self, reason = "this is an api function")]
-    pub fn handle_config_custom_payload(&self, packet: SCustomPayload) {
-        log::debug!("Custom payload packet: {packet:?}");
+    ///
+    /// Brand is validated like vanilla and channel registrations are recorded; everything else
+    /// is ignored, since plugin channel handlers only receive play-phase payloads.
+    ///
+    /// # Errors
+    /// Returns an error for a malformed brand, which vanilla rejects as a decode failure.
+    pub fn handle_config_custom_payload(&self, packet: SCustomPayload) -> Result<(), PacketError> {
+        if packet.identifier == BRAND_CHANNEL {
+            decode_brand(&packet.payload.0)?;
+            return Ok(());
+        }
+        if !self
+            .client_channels
+            .lock()
+            .apply(&packet.identifier, &packet.payload.0)
+        {
+            log::debug!(
+                "Ignoring configuration custom payload on {}",
+                packet.identifier
+            );
+        }
+        Ok(())
     }
 
     /// Handles the client information packet during the configuration state.
@@ -57,6 +77,12 @@ impl JavaTcpClient {
         match CCustomPayload::brand(SERVER_MOD_NAME) {
             Ok(brand) => self.send_bare_packet_now(brand).await,
             Err(error) => log::warn!("Failed to encode server brand payload: {error}"),
+        }
+
+        // Announce plugin channels before configuration finishes: NeoForge clients refuse to
+        // send on channels the server has not registered, and keep this set into play.
+        if let Some(announcement) = self.server.channels().announcement() {
+            self.send_bare_packet_now(announcement.clone()).await;
         }
 
         // Send server links if enabled and configured
@@ -120,6 +146,7 @@ impl JavaTcpClient {
             self.server.config.chat_spam_threshold_seconds,
             self.server.config.command_spam_threshold_seconds,
         ));
+        session.set_initial_client_channels(mem::take(&mut *self.client_channels.lock()));
         let java_connection = JavaConnection::new(
             self.outgoing_queue.clone(),
             self.cancel_token.clone(),

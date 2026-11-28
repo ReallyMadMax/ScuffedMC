@@ -769,6 +769,12 @@ impl Player {
     #[expect(clippy::unused_self, reason = "this is an api function")]
     pub fn handle_custom_payload(&self, _packet: SCustomPayload) {}
 
+    /// Returns whether the client registered `channel` through `minecraft:register`.
+    #[must_use]
+    pub fn client_has_channel(&self, channel: &Identifier) -> bool {
+        self.session.client_channels().lock().contains(channel)
+    }
+
     /// Handles the end of a client tick.
     pub fn handle_client_tick_end(&self) {
         self.movement.lock().finish_client_tick();
