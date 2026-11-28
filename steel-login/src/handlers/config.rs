@@ -13,12 +13,13 @@ use steel_protocol::packets::config::CSelectKnownPacks;
 use steel_protocol::packets::config::SSelectKnownPacks;
 use steel_protocol::packets::shared_implementation::KnownPack;
 use steel_protocol::utils::ConnectionProtocol;
-use steel_utils::{Identifier, translations};
+use steel_utils::translations;
 use text_components::TextComponent;
 
 use crate::tcp_client::{ConnectionAction, ConnectionUpdate, JavaTcpClient};
 
-const BRAND_PAYLOAD: [u8; 5] = *b"Steel";
+/// Brand reported to clients, as vanilla's `MinecraftServer.getServerModName`.
+const SERVER_MOD_NAME: &str = "Steel";
 
 impl JavaTcpClient {
     /// Handles a custom payload packet during the configuration state.
@@ -53,11 +54,10 @@ impl JavaTcpClient {
 
     /// Starts the configuration process by sending initial packets.
     pub async fn start_configuration(&self) {
-        self.send_bare_packet_now(CCustomPayload::new(
-            Identifier::vanilla_static("brand"),
-            Box::new(BRAND_PAYLOAD),
-        ))
-        .await;
+        match CCustomPayload::brand(SERVER_MOD_NAME) {
+            Ok(brand) => self.send_bare_packet_now(brand).await,
+            Err(error) => log::warn!("Failed to encode server brand payload: {error}"),
+        }
 
         // Send server links if enabled and configured
         if let Some(server_links) = self.server.config.server_links_packet() {

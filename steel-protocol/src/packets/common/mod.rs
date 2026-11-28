@@ -1,3 +1,4 @@
+mod brand_payload;
 mod c_custom_payload;
 mod c_disconnect;
 mod c_keep_alive;
@@ -9,7 +10,8 @@ mod s_custom_payload;
 mod s_keep_alive;
 mod s_ping_request;
 
-pub use c_custom_payload::CCustomPayload;
+pub use brand_payload::{BRAND_CHANNEL, decode_brand, encode_brand};
+pub use c_custom_payload::{CCustomPayload, MAX_CLIENTBOUND_PAYLOAD_SIZE, PayloadTooLarge};
 pub use c_disconnect::CDisconnect;
 pub use c_keep_alive::CKeepAlive;
 pub use c_pong_response::CPongResponse;
@@ -17,6 +19,6 @@ pub use c_transfer::CTransfer;
 pub use c_update_tags::CUpdateTags;
 pub use c_update_tags::TagCollection;
 pub use s_client_information::{ChatVisibility, HumanoidArm, ParticleStatus, SClientInformation};
-pub use s_custom_payload::SCustomPayload;
+pub use s_custom_payload::{MAX_SERVERBOUND_PAYLOAD_SIZE, Payload, SCustomPayload};
 pub use s_keep_alive::SKeepAlive;
 pub use s_ping_request::SPingRequest;
