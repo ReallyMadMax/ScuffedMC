@@ -19,10 +19,13 @@ mod world_tick_workers;
 pub mod worlds;
 
 use crate::bootstrap::init_globals;
+use crate::channel::ChannelHandlers;
 use crate::chunk::{
     chunk_request::{ChunkRequest, ChunkRequestHandle, ChunkRequestState, ChunkTicketKind},
     status::ChunkStatus,
 };
+#[cfg(any(test, feature = "test-framework"))]
+use crate::command::CommandRegistry;
 use crate::command::brigadier::{StringReader, SuggestionError, Suggestions};
 use crate::command::execution::{
     CommandExecutionContext, CommandResultCallback, CommandSource, ExecutionCommandSource,
@@ -32,9 +35,9 @@ use crate::command::sender::{CommandExecutionOwner, CommandSender};
 use crate::command::storage::DomainCommandStorage;
 use crate::command::{
     COMMAND_REQUESTS_PER_TICK, COMMAND_RESUMPTIONS_PER_TICK, CommandCompletion, CommandDispatcher,
-    CommandQueueFull, CommandRegistry, CommandRequest, CommandRequestQueue,
-    PendingCommandExecutionQueue, client_permission_event, command_suggestions_packet,
-    command_tree_packet, create_registered_dispatcher,
+    CommandQueueFull, CommandRequest, CommandRequestQueue, PendingCommandExecutionQueue,
+    client_permission_event, command_suggestions_packet, command_tree_packet,
+    create_registered_dispatcher,
 };
 #[cfg(any(test, feature = "test-framework"))]
 use crate::config::ResolvedDomainConfig;
@@ -43,6 +46,7 @@ use crate::entity::damage::DamageHistory;
 use crate::entity::{
     Entity, EntityBase, PendingWorldChangeToken, RemovalReason, SharedEntity, change_entity_world,
 };
+use crate::extensions::ServerExtensions;
 use crate::loot::random_sequences::DomainRandomSequences;
 
 use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
@@ -267,6 +271,7 @@ pub async fn test_server_with_worlds_and_config(
         command_dispatcher: SyncRwLock::new(registered_commands.dispatcher),
         command_permission_keys,
         command_requests: CommandRequestQueue::new(),
+        channels: ChannelHandlers::default(),
         packet_processor: PacketProcessor::new(),
         chunk_encoding_pool: Arc::new(chunk_encoding_pool),
         jobs: ServerJobQueue::new(),
@@ -515,6 +520,8 @@ pub struct Server {
     command_permission_keys: Vec<String>,
     /// Command work submitted from connection and console tasks.
     command_requests: CommandRequestQueue,
+    /// Plugin channel handlers registered at startup.
+    channels: ChannelHandlers,
     /// Decoded serverbound play packets handled during the inter-tick phase.
     packet_processor: PacketProcessor,
     /// Dedicated worker pool for CPU-heavy chunk persistence and packet encoding.
@@ -567,6 +574,12 @@ impl Drop for GameTickTaskGuard {
 }
 
 impl Server {
+    /// Returns the plugin channel handlers registered at startup.
+    #[must_use]
+    pub const fn channels(&self) -> &ChannelHandlers {
+        &self.channels
+    }
+
     /// Returns the current server tick number.
     pub fn current_tick(&self) -> u64 {
         self.tick_rate_manager.read().tick_count
@@ -622,7 +635,7 @@ impl Server {
         suggestions.into_iter().collect()
     }
 
-    /// Creates a new server with only Steel's built-in commands.
+    /// Creates a new server with only Steel's built-in commands and no plugin channels.
     pub async fn new(
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
@@ -630,31 +643,41 @@ impl Server {
         worlds_config: WorldsConfig,
         permission_groups: PermissionGroupManager,
     ) -> Result<Self, String> {
-        Self::new_with_commands(
+        Self::new_with_extensions(
             chunk_runtime,
             cancel_token,
             config,
             worlds_config,
             permission_groups,
-            CommandRegistry::new(),
+            ServerExtensions::default(),
         )
         .await
     }
 
-    /// Creates a new server and atomically merges startup command extensions after built-ins.
+    /// Creates a new server with startup extensions from compile-in mods.
+    ///
+    /// Extension commands are merged atomically after built-ins, and extension channels are
+    /// frozen into the server's channel table.
     #[expect(
         clippy::too_many_lines,
         reason = "server initialization is a single cohesive flow"
     )]
-    pub async fn new_with_commands(
+    pub async fn new_with_extensions(
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         config: RuntimeConfig,
         worlds_config: WorldsConfig,
         permission_groups: PermissionGroupManager,
-        command_registry: CommandRegistry,
+        extensions: ServerExtensions,
     ) -> Result<Self, String> {
         validate_login_security(config.online_mode, config.encryption).map_err(str::to_owned)?;
+        let ServerExtensions {
+            commands: command_registry,
+            channels,
+        } = extensions;
+        let channels = channels
+            .freeze()
+            .map_err(|error| format!("failed to register plugin channels: {error}"))?;
         let config = Arc::new(config);
         init_globals();
         log::info!(
@@ -865,6 +888,7 @@ impl Server {
             command_dispatcher: SyncRwLock::new(registered_commands.dispatcher),
             command_permission_keys,
             command_requests: CommandRequestQueue::new(),
+            channels,
             packet_processor: PacketProcessor::new(),
             chunk_encoding_pool,
             jobs: ServerJobQueue::new(),

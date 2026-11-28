@@ -11,7 +11,8 @@ use std::{
 };
 
 use steel_core::{
-    GIT_HASH_SHORT, command::CommandRegistry, permission::PermissionGroupManager, server::Server,
+    GIT_HASH_SHORT, extensions::ServerExtensions, permission::PermissionGroupManager,
+    server::Server,
 };
 use steel_login::{JavaTcpClient, ServerConnectionSession};
 use tokio::{net::TcpListener, runtime::Runtime, select};
@@ -74,21 +75,21 @@ impl SteelServer {
         cancel_token: CancellationToken,
         steel_config: config::SteelConfig,
     ) -> Result<Self, SteelServerError> {
-        Self::new_with_commands(
+        Self::new_with_extensions(
             chunk_runtime,
             cancel_token,
             steel_config,
-            CommandRegistry::new(),
+            ServerExtensions::default(),
         )
         .await
     }
 
-    /// Creates a new Steel server with additional commands registered atomically at startup.
-    pub async fn new_with_commands(
+    /// Creates a new Steel server with startup extensions from compile-in mods.
+    pub async fn new_with_extensions(
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         steel_config: config::SteelConfig,
-        command_registry: CommandRegistry,
+        extensions: ServerExtensions,
     ) -> Result<Self, SteelServerError> {
         log::info!("Starting Steel Server ({GIT_HASH_SHORT})");
 
@@ -110,13 +111,13 @@ impl SteelServer {
         let player_idle_timeout = steel_config.server.player_idle_timeout;
         let runtime_config = steel_config.server.into_runtime_config();
 
-        let server = Server::new_with_commands(
+        let server = Server::new_with_extensions(
             chunk_runtime,
             cancel_token.clone(),
             runtime_config,
             worlds_config,
             permission_groups,
-            command_registry,
+            extensions,
         )
         .await
         .map_err(SteelServerError::Core)?;
