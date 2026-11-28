@@ -139,7 +139,7 @@ use crate::world::player_spawn_finder::{
 use steel_registry::vanilla_damage_types;
 
 use steel_protocol::packets::{
-    common::SCustomPayload,
+    common::{CCustomPayload, PayloadTooLarge},
     game::{CContainerClose, CGameEvent, CSystemChat, GameEventType},
 };
 use steel_registry::RegistryEntry;
@@ -765,9 +765,22 @@ impl Player {
         }
     }
 
-    /// Handles a custom payload packet.
-    #[expect(clippy::unused_self, reason = "this is an api function")]
-    pub fn handle_custom_payload(&self, _packet: SCustomPayload) {}
+    /// Sends a custom payload on `channel`.
+    ///
+    /// The payload is sent even if the client has not registered `channel`: modded clients
+    /// start sending right after login, before their own registration may have arrived, and
+    /// vanilla clients ignore unknown channels. Use [`Self::client_has_channel`] to filter.
+    ///
+    /// # Errors
+    /// Returns [`PayloadTooLarge`] when the body exceeds the clientbound payload limit.
+    pub fn send_custom_payload(
+        &self,
+        channel: Identifier,
+        payload: Box<[u8]>,
+    ) -> Result<(), PayloadTooLarge> {
+        self.send_packet(CCustomPayload::new(channel, payload)?);
+        Ok(())
+    }
 
     /// Returns whether the client registered `channel` through `minecraft:register`.
     #[must_use]

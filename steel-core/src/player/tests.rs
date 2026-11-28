@@ -2208,3 +2208,23 @@ fn grounded_sword_attack_sweeps_nearby_entities_within_three_blocks() {
         vec![sound_events::ENTITY_PLAYER_ATTACK_STRONG.packet_holder_id()]
     );
 }
+
+#[test]
+fn send_custom_payload_rejects_body_over_clientbound_limit() {
+    use steel_protocol::packets::common::MAX_CLIENTBOUND_PAYLOAD_SIZE;
+    use steel_utils::Identifier;
+
+    let world_fixture = fresh_test_world("player_send_oversized_custom_payload");
+    let player = TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "Sender", 1).build();
+    let channel = Identifier::new_static("steel_test", "large");
+
+    let at_limit = vec![0; MAX_CLIENTBOUND_PAYLOAD_SIZE].into_boxed_slice();
+    assert!(
+        player
+            .send_custom_payload(channel.clone(), at_limit)
+            .is_ok()
+    );
+
+    let oversized = vec![0; MAX_CLIENTBOUND_PAYLOAD_SIZE + 1].into_boxed_slice();
+    assert!(player.send_custom_payload(channel, oversized).is_err());
+}

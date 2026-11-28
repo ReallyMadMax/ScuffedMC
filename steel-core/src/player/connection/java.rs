@@ -6,8 +6,8 @@ use steel_protocol::packet_reader::TCPNetworkDecoder;
 use steel_protocol::packet_traits::{ClientPacket, CompressionInfo, EncodedPacket, ServerPacket};
 use steel_protocol::packet_writer::TCPNetworkEncoder;
 use steel_protocol::packets::common::{
-    CDisconnect, CKeepAlive, CPongResponse, SClientInformation, SCustomPayload, SKeepAlive,
-    SPingRequest,
+    BRAND_CHANNEL, CDisconnect, CKeepAlive, CPongResponse, REGISTER_CHANNEL, SClientInformation,
+    SCustomPayload, SKeepAlive, SPingRequest, UNREGISTER_CHANNEL, decode_brand,
 };
 use steel_protocol::packets::game::{
     CBundleDelimiter, CCommandSuggestions, ClientCommandAction, PlayerAction, PlayerCommandAction,
@@ -21,6 +21,7 @@ use steel_protocol::packets::game::{
     SSpectatorAction, SUseItem, SUseItemOn,
 };
 
+use crate::channel::{ChannelHandlers, CustomPayloadHandler};
 use crate::command::handle_client_request;
 use crate::player::connection::NetworkConnection;
 use crate::player::{Player, PlayerSession};
@@ -81,7 +82,7 @@ enum ScheduledPlayPacketKind {
     AcceptTeleportation(SAcceptTeleportation),
     Attack(SAttack),
     Interact(SInteract),
-    CustomPayload(SCustomPayload),
+    CustomPayload(ChannelPayload),
     Chat(Box<SChat>),
     ChatAck(SChatAck),
     ChatSessionUpdate(SChatSessionUpdate),
@@ -117,10 +118,20 @@ enum ScheduledPlayPacketKind {
     UpdateSelectedTab(SSeenAdvancement),
 }
 
+/// A payload on a registered plugin channel, resolved to its handler at decode time.
+struct ChannelPayload {
+    handler: Arc<dyn CustomPayloadHandler>,
+    payload: Box<[u8]>,
+}
+
 enum ImmediatePlayPacket {
     KeepAlive(SKeepAlive),
     PingRequest(SPingRequest),
     ChunkBatchReceived(SChunkBatchReceived),
+    /// `minecraft:register` or `minecraft:unregister`, applied to the session's channel set.
+    ChannelRegistration(SCustomPayload),
+    /// A validated brand or a payload on a channel no handler is registered for.
+    DiscardedPayload,
     Unknown(i32),
 }
 
@@ -159,7 +170,7 @@ impl ScheduledPlayPacket {
     ///
     /// This match is intentionally exhaustive so every newly implemented packet requires an
     /// explicit concurrency decision.
-    pub(crate) const fn execution(&self) -> ScheduledPacketExecution {
+    pub(crate) fn execution(&self) -> ScheduledPacketExecution {
         match &self.0 {
             // These handlers touch player-owned state or use an individually linearizable shared
             // operation. The player lane preserves same-player order.
@@ -220,11 +231,14 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::ChangeGameMode(_)
             | ScheduledPlayPacketKind::ChangeDifficulty(_)
             | ScheduledPlayPacketKind::UpdateSelectedTab(_) => ScheduledPacketExecution::Serialized,
-            // Combat spans source and target state, custom payloads have no constrained resource
-            // contract, and the unimplemented menu handlers have no auditable transaction yet.
+            // Plugin channel handlers declare their own contract when they are registered.
+            ScheduledPlayPacketKind::CustomPayload(payload) => {
+                payload.handler.execution().to_scheduled()
+            }
+            // Combat spans source and target state, and the unimplemented menu handlers have no
+            // auditable transaction yet.
             ScheduledPlayPacketKind::Attack(_)
             | ScheduledPlayPacketKind::Interact(_)
-            | ScheduledPlayPacketKind::CustomPayload(_)
             | ScheduledPlayPacketKind::ContainerButtonClick(_)
             | ScheduledPlayPacketKind::SetBeacon(_)
             | ScheduledPlayPacketKind::ContainerSlotStateChanged(_) => {
@@ -257,8 +271,8 @@ impl ScheduledPlayPacket {
             }
             ScheduledPlayPacketKind::Attack(packet) => player.handle_attack(packet),
             ScheduledPlayPacketKind::Interact(packet) => player.handle_interact(packet),
-            ScheduledPlayPacketKind::CustomPayload(packet) => {
-                player.handle_custom_payload(packet);
+            ScheduledPlayPacketKind::CustomPayload(payload) => {
+                payload.handler.handle(&player, server, payload.payload);
             }
             ScheduledPlayPacketKind::Chat(packet) => {
                 player.handle_chat(*packet);
@@ -630,7 +644,8 @@ impl JavaConnection {
         }
 
         let payload_bytes = packet.payload().len();
-        let Some(packet) = Self::decode_domain_gated_packet(packet, &player)? else {
+        let Some(packet) = Self::decode_domain_gated_packet(packet, &player, server.channels())?
+        else {
             return Ok(());
         };
 
@@ -648,11 +663,25 @@ impl JavaConnection {
     fn decode_domain_gated_packet(
         packet: RawPacket,
         player: &Player,
+        channels: &ChannelHandlers,
     ) -> Result<Option<DecodedPlayPacket>, PacketError> {
         let maintenance_packet = matches!(packet.id, play::S_KEEP_ALIVE | play::S_PING_REQUEST);
         let handshake_packet = Self::can_process_during_domain_handshake(packet.id);
+        if packet.id == play::S_CUSTOM_PAYLOAD {
+            let decoded = Self::decode_play_packet(packet, channels)?;
+            // Channel registrations only change connection state, so they bypass the gate like
+            // keep-alives; dropping them would leave the client's channel set wrong for good.
+            let registration = matches!(
+                decoded,
+                DecodedPlayPacket::Immediate(ImmediatePlayPacket::ChannelRegistration(_))
+            );
+            if registration || player.gate_domain_switch_packet(false, false) {
+                return Ok(Some(decoded));
+            }
+            return Ok(None);
+        }
         if packet.id == play::S_CLIENT_COMMAND {
-            let decoded = Self::decode_play_packet(packet)?;
+            let decoded = Self::decode_play_packet(packet, channels)?;
             let perform_respawn = matches!(
                 &decoded,
                 DecodedPlayPacket::Scheduled(packet) if packet.is_perform_respawn()
@@ -667,14 +696,46 @@ impl JavaConnection {
             return Ok(None);
         }
 
-        Self::decode_play_packet(packet).map(Some)
+        Self::decode_play_packet(packet, channels).map(Some)
+    }
+
+    /// Routes a custom payload to the session, to a registered handler, or nowhere.
+    fn decode_custom_payload(
+        packet: SCustomPayload,
+        channels: &ChannelHandlers,
+    ) -> Result<DecodedPlayPacket, PacketError> {
+        if packet.identifier == REGISTER_CHANNEL || packet.identifier == UNREGISTER_CHANNEL {
+            return Ok(DecodedPlayPacket::Immediate(
+                ImmediatePlayPacket::ChannelRegistration(packet),
+            ));
+        }
+        if packet.identifier == BRAND_CHANNEL {
+            decode_brand(&packet.payload.0)?;
+            return Ok(DecodedPlayPacket::Immediate(
+                ImmediatePlayPacket::DiscardedPayload,
+            ));
+        }
+        let Some(handler) = channels.handler(&packet.identifier) else {
+            return Ok(DecodedPlayPacket::Immediate(
+                ImmediatePlayPacket::DiscardedPayload,
+            ));
+        };
+        Ok(DecodedPlayPacket::Scheduled(ScheduledPlayPacket(
+            ScheduledPlayPacketKind::CustomPayload(ChannelPayload {
+                handler: Arc::clone(handler),
+                payload: packet.payload.0.into_boxed_slice(),
+            }),
+        )))
     }
 
     #[expect(
         clippy::too_many_lines,
         reason = "single match decode over all implemented play packets keeps protocol routing auditable"
     )]
-    fn decode_play_packet(packet: RawPacket) -> Result<DecodedPlayPacket, PacketError> {
+    fn decode_play_packet(
+        packet: RawPacket,
+        channels: &ChannelHandlers,
+    ) -> Result<DecodedPlayPacket, PacketError> {
         let data = &mut Cursor::new(packet.payload());
         let scheduled = |packet| DecodedPlayPacket::Scheduled(ScheduledPlayPacket(packet));
 
@@ -690,9 +751,9 @@ impl JavaConnection {
             play::S_INTERACT => scheduled(ScheduledPlayPacketKind::Interact(
                 SInteract::read_packet(data)?,
             )),
-            play::S_CUSTOM_PAYLOAD => scheduled(ScheduledPlayPacketKind::CustomPayload(
-                SCustomPayload::read_packet(data)?,
-            )),
+            play::S_CUSTOM_PAYLOAD => {
+                Self::decode_custom_payload(SCustomPayload::read_packet(data)?, channels)?
+            }
             play::S_CHAT => scheduled(ScheduledPlayPacketKind::Chat(Box::new(SChat::read_packet(
                 data,
             )?))),
@@ -832,6 +893,13 @@ impl JavaConnection {
                     .lock()
                     .on_chunk_batch_received_by_client(packet.desired_chunks_per_tick);
             }
+            ImmediatePlayPacket::ChannelRegistration(packet) => {
+                self.session
+                    .client_channels()
+                    .lock()
+                    .apply(&packet.identifier, &packet.payload.0);
+            }
+            ImmediatePlayPacket::DiscardedPayload => {}
             ImmediatePlayPacket::Unknown(id) => log::info!("play packet id {id} is not known"),
         }
     }
@@ -992,13 +1060,15 @@ impl NetworkConnection for JavaConnection {
 mod tests {
     use std::array;
 
+    use crate::channel::{ChannelExecution, ChannelRegistry, CustomPayloadHandler};
     use crate::{
         entity::{Entity as _, LivingEntity as _},
         test_support::{TestPlayerBuilder, fresh_test_world},
     };
     use rustc_hash::FxHashMap;
     use steel_protocol::packets::common::{
-        ChatVisibility, HumanoidArm, MAX_SERVERBOUND_PAYLOAD_SIZE, ParticleStatus,
+        BRAND_CHANNEL, ChatVisibility, HumanoidArm, MAX_SERVERBOUND_PAYLOAD_SIZE, ParticleStatus,
+        Payload, REGISTER_CHANNEL,
     };
     use steel_protocol::packets::game::{
         ClickType, ClientCommandAction, HashedStack, LastSeenMessagesUpdate,
@@ -1016,7 +1086,8 @@ mod tests {
     use super::*;
 
     fn decode(packet: RawPacket) -> DecodedPlayPacket {
-        let Ok(decoded) = JavaConnection::decode_play_packet(packet) else {
+        let Ok(decoded) = JavaConnection::decode_play_packet(packet, &ChannelHandlers::default())
+        else {
             panic!("test play packet should decode");
         };
         decoded
@@ -1053,6 +1124,7 @@ mod tests {
                 vec![ClientCommandAction::RequestStats as u8],
             ),
             &player,
+            &ChannelHandlers::default(),
         );
         assert!(matches!(request_stats, Ok(None)));
         assert!(!player.has_deferred_death_respawn_for_test());
@@ -1063,6 +1135,7 @@ mod tests {
                 vec![ClientCommandAction::PerformRespawn as u8],
             ),
             &player,
+            &ChannelHandlers::default(),
         );
         assert!(matches!(perform_respawn, Ok(None)));
         assert!(player.has_deferred_death_respawn_for_test());
@@ -1071,21 +1144,157 @@ mod tests {
         assert!(player.finish_pending_world_change(token));
     }
 
+    const PLAYER_LOCAL_CHANNEL: Identifier = Identifier::new_static("steel_test", "local");
+    const DEFAULT_CHANNEL: Identifier = Identifier::new_static("steel_test", "default");
+
+    struct PlayerLocalHandler;
+
+    impl CustomPayloadHandler for PlayerLocalHandler {
+        fn execution(&self) -> ChannelExecution {
+            ChannelExecution::PlayerLocal
+        }
+
+        fn handle(&self, _player: &Arc<Player>, _server: &Arc<Server>, _payload: Box<[u8]>) {}
+    }
+
+    struct DefaultExecutionHandler;
+
+    impl CustomPayloadHandler for DefaultExecutionHandler {
+        fn handle(&self, _player: &Arc<Player>, _server: &Arc<Server>, _payload: Box<[u8]>) {}
+    }
+
+    fn test_channels() -> ChannelHandlers {
+        let mut registry = ChannelRegistry::default();
+        assert!(
+            registry
+                .register(PLAYER_LOCAL_CHANNEL, PlayerLocalHandler)
+                .is_ok()
+        );
+        assert!(
+            registry
+                .register(DEFAULT_CHANNEL, DefaultExecutionHandler)
+                .is_ok()
+        );
+        let Ok(channels) = registry.freeze() else {
+            panic!("test channels should freeze");
+        };
+        channels
+    }
+
+    fn custom_payload(channel: &Identifier, body: &[u8]) -> RawPacket {
+        let mut payload = Vec::new();
+        let Ok(()) = channel.write(&mut payload) else {
+            panic!("channel identifier should encode");
+        };
+        payload.extend_from_slice(body);
+        RawPacket::new(play::S_CUSTOM_PAYLOAD, payload)
+    }
+
+    fn decode_with_channels(packet: RawPacket) -> DecodedPlayPacket {
+        let Ok(decoded) = JavaConnection::decode_play_packet(packet, &test_channels()) else {
+            panic!("test custom payload should decode");
+        };
+        decoded
+    }
+
     #[test]
-    fn custom_payload_defaults_to_global_exclusive_scheduling() {
-        let channel = b"minecraft:brand";
-        let mut payload = vec![channel.len() as u8];
-        payload.extend_from_slice(channel);
-        payload.extend_from_slice(b"steel");
-        let decoded = decode(RawPacket::new(play::S_CUSTOM_PAYLOAD, payload));
-        let DecodedPlayPacket::Scheduled(
-            packet @ ScheduledPlayPacket(ScheduledPlayPacketKind::CustomPayload(_)),
-        ) = decoded
-        else {
-            panic!("custom payload should use the scheduled packet path");
+    fn registered_channel_uses_handler_execution() {
+        let decoded = decode_with_channels(custom_payload(&PLAYER_LOCAL_CHANNEL, b"body"));
+
+        let DecodedPlayPacket::Scheduled(packet) = decoded else {
+            panic!("registered channel payload should be scheduled");
+        };
+        assert_eq!(packet.execution(), ScheduledPacketExecution::PlayerLocal);
+    }
+
+    #[test]
+    fn registered_channel_defaults_to_exclusive() {
+        let decoded = decode_with_channels(custom_payload(&DEFAULT_CHANNEL, b"body"));
+
+        let DecodedPlayPacket::Scheduled(packet) = decoded else {
+            panic!("registered channel payload should be scheduled");
+        };
+        assert_eq!(packet.execution(), ScheduledPacketExecution::Exclusive);
+    }
+
+    #[test]
+    fn unknown_channel_is_discarded_without_scheduling() {
+        let unknown = Identifier::new_static("steel_test", "unknown");
+
+        let decoded = decode_with_channels(custom_payload(&unknown, b"body"));
+
+        assert!(matches!(
+            decoded,
+            DecodedPlayPacket::Immediate(ImmediatePlayPacket::DiscardedPayload)
+        ));
+    }
+
+    #[test]
+    fn brand_is_discarded_and_malformed_brand_fails_decode() {
+        let brand = decode_with_channels(custom_payload(&BRAND_CHANNEL, b"\x05steel"));
+        assert!(matches!(
+            brand,
+            DecodedPlayPacket::Immediate(ImmediatePlayPacket::DiscardedPayload)
+        ));
+
+        let malformed = JavaConnection::decode_play_packet(
+            custom_payload(&BRAND_CHANNEL, b"\x05ste"),
+            &test_channels(),
+        );
+        assert!(malformed.is_err());
+    }
+
+    #[test]
+    fn channel_registration_passes_domain_switch_gate() {
+        let world_fixture = fresh_test_world("channel_registration_domain_switch_gate");
+        let player =
+            TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "ModdedSwitcher", 1).build();
+        let Some(token) = player.begin_pending_world_change() else {
+            panic!("test player should acquire a world-change token");
+        };
+        assert!(player.begin_domain_switch(token));
+        let channels = test_channels();
+
+        let registration = JavaConnection::decode_domain_gated_packet(
+            custom_payload(&REGISTER_CHANNEL, b"steel_test:local\0"),
+            &player,
+            &channels,
+        );
+        assert!(matches!(
+            registration,
+            Ok(Some(DecodedPlayPacket::Immediate(
+                ImmediatePlayPacket::ChannelRegistration(_)
+            )))
+        ));
+
+        let handler_payload = JavaConnection::decode_domain_gated_packet(
+            custom_payload(&PLAYER_LOCAL_CHANNEL, b"body"),
+            &player,
+            &channels,
+        );
+        assert!(matches!(handler_payload, Ok(None)));
+
+        assert!(player.finish_domain_switch(token));
+        assert!(player.finish_pending_world_change(token));
+    }
+
+    #[test]
+    fn channel_registration_updates_session_channels() {
+        let (connection, _outgoing) = queued_test_connection();
+        let registration = SCustomPayload {
+            identifier: REGISTER_CHANNEL,
+            payload: Payload(b"steel_test:local\0".to_vec()),
         };
 
-        assert_eq!(packet.execution(), ScheduledPacketExecution::Exclusive);
+        connection.handle_immediate_packet(ImmediatePlayPacket::ChannelRegistration(registration));
+
+        assert!(
+            connection
+                .session
+                .client_channels()
+                .lock()
+                .contains(&PLAYER_LOCAL_CHANNEL)
+        );
     }
 
     #[test]
@@ -1440,9 +1649,10 @@ mod tests {
             panic!("identifier should encode");
         };
         payload.resize(payload.len() + MAX_SERVERBOUND_PAYLOAD_SIZE + 1, 0);
-        let Err(error) =
-            JavaConnection::decode_play_packet(RawPacket::new(play::S_CUSTOM_PAYLOAD, payload))
-        else {
+        let Err(error) = JavaConnection::decode_play_packet(
+            RawPacket::new(play::S_CUSTOM_PAYLOAD, payload),
+            &ChannelHandlers::default(),
+        ) else {
             panic!("oversized custom payload should fail to decode");
         };
         let (connection, mut outgoing) = queued_test_connection();

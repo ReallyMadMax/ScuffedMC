@@ -423,6 +423,12 @@ impl Server {
             online_mode: self.config.online_mode,
             enforces_secure_chat: self.enforces_secure_chat(),
         });
+
+        // Paper re-announces plugin channels here; Fabric only reports a channel as sendable
+        // once it sees a play-phase registration.
+        if let Some(announcement) = self.channels().announcement() {
+            player.send_packet(announcement.clone());
+        }
     }
 
     /// Gets all the players on the server

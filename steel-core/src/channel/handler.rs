@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::player::Player;
+use crate::player::connection::ScheduledPacketExecution;
 use crate::server::Server;
 
 /// Cross-player concurrency a channel handler permits in the play packet scheduler.
@@ -19,6 +20,16 @@ pub enum ChannelExecution {
     /// The handler is a global submission-order barrier and overlaps no scheduled work.
     #[default]
     Exclusive,
+}
+
+impl ChannelExecution {
+    pub(crate) const fn to_scheduled(self) -> ScheduledPacketExecution {
+        match self {
+            Self::PlayerLocal => ScheduledPacketExecution::PlayerLocal,
+            Self::Serialized => ScheduledPacketExecution::Serialized,
+            Self::Exclusive => ScheduledPacketExecution::Exclusive,
+        }
+    }
 }
 
 /// Receives play-phase custom payloads sent on one registered channel.
