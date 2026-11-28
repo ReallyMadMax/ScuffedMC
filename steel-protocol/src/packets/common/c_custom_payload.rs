@@ -11,15 +11,28 @@ use super::brand_payload::{BRAND_CHANNEL, encode_brand};
 
 /// Largest clientbound custom payload body vanilla accepts, in bytes.
 pub const MAX_CLIENTBOUND_PAYLOAD_SIZE: usize = 1_048_576;
+/// Longest channel identifier the protocol can carry, in bytes (vanilla `readUtf(32767)`).
+pub const MAX_CHANNEL_IDENTIFIER_LENGTH: usize = 32_767;
 
-/// A custom payload body exceeded the vanilla size limit for its direction.
+/// A clientbound custom payload could not be built.
 #[derive(Debug, Error)]
-#[error("custom payload of {size} bytes exceeds the {max}-byte limit")]
-pub struct PayloadTooLarge {
-    /// Body size in bytes.
-    pub size: usize,
-    /// Limit in bytes.
-    pub max: usize,
+pub enum CustomPayloadError {
+    /// The body exceeds [`MAX_CLIENTBOUND_PAYLOAD_SIZE`].
+    #[error("custom payload of {size} bytes exceeds the {max}-byte limit")]
+    PayloadTooLarge {
+        /// Body size in bytes.
+        size: usize,
+        /// Limit in bytes.
+        max: usize,
+    },
+    /// The channel identifier exceeds [`MAX_CHANNEL_IDENTIFIER_LENGTH`].
+    #[error("channel identifier of {length} bytes exceeds the {max}-byte limit")]
+    IdentifierTooLong {
+        /// Encoded identifier length in bytes.
+        length: usize,
+        /// Limit in bytes.
+        max: usize,
+    },
 }
 
 /// Clientbound custom payload: a channel identifier followed by the raw body.
@@ -34,10 +47,17 @@ impl CCustomPayload {
     /// Creates a custom payload for `identifier`.
     ///
     /// # Errors
-    /// Returns [`PayloadTooLarge`] when the body exceeds [`MAX_CLIENTBOUND_PAYLOAD_SIZE`].
-    pub fn new(identifier: Identifier, payload: Box<[u8]>) -> Result<Self, PayloadTooLarge> {
+    /// Returns [`CustomPayloadError`] when the body or the identifier is too long to encode.
+    pub fn new(identifier: Identifier, payload: Box<[u8]>) -> Result<Self, CustomPayloadError> {
+        let identifier_length = identifier.namespace.len() + 1 + identifier.path.len();
+        if identifier_length > MAX_CHANNEL_IDENTIFIER_LENGTH {
+            return Err(CustomPayloadError::IdentifierTooLong {
+                length: identifier_length,
+                max: MAX_CHANNEL_IDENTIFIER_LENGTH,
+            });
+        }
         if payload.len() > MAX_CLIENTBOUND_PAYLOAD_SIZE {
-            return Err(PayloadTooLarge {
+            return Err(CustomPayloadError::PayloadTooLarge {
                 size: payload.len(),
                 max: MAX_CLIENTBOUND_PAYLOAD_SIZE,
             });
@@ -80,7 +100,7 @@ impl WriteTo for CCustomPayload {
 mod tests {
     use steel_utils::{Identifier, serial::WriteTo as _};
 
-    use super::{CCustomPayload, PayloadTooLarge};
+    use super::{CCustomPayload, CustomPayloadError};
 
     /// `ClientboundCustomPayloadPacket.MAX_PAYLOAD_SIZE` in vanilla.
     const VANILLA_CLIENTBOUND_LIMIT: usize = 1_048_576;
@@ -127,6 +147,22 @@ mod tests {
     }
 
     #[test]
+    fn rejects_identifier_over_protocol_string_limit() {
+        // Vanilla reads identifiers with `readUtf(32767)`.
+        const VANILLA_IDENTIFIER_LIMIT: usize = 32_767;
+        let path_at_limit = "a".repeat(VANILLA_IDENTIFIER_LIMIT - "a:".len());
+        let at_limit = Identifier::new("a".to_owned(), path_at_limit.clone());
+        assert!(CCustomPayload::new(at_limit, Box::new([])).is_ok());
+
+        let over_limit = Identifier::new("a".to_owned(), format!("{path_at_limit}a"));
+
+        assert!(matches!(
+            CCustomPayload::new(over_limit, Box::new([])),
+            Err(CustomPayloadError::IdentifierTooLong { .. })
+        ));
+    }
+
+    #[test]
     fn rejects_clientbound_payload_over_vanilla_limit() {
         let identifier = Identifier::new_static("steel_test", "large");
 
@@ -134,7 +170,9 @@ mod tests {
         assert!(CCustomPayload::new(identifier.clone(), at_limit).is_ok());
 
         let over_limit = vec![0; VANILLA_CLIENTBOUND_LIMIT + 1].into_boxed_slice();
-        let Err(PayloadTooLarge { size, max }) = CCustomPayload::new(identifier, over_limit) else {
+        let Err(CustomPayloadError::PayloadTooLarge { size, max }) =
+            CCustomPayload::new(identifier, over_limit)
+        else {
             panic!("payload over the vanilla limit should be rejected");
         };
         assert_eq!(size, VANILLA_CLIENTBOUND_LIMIT + 1);

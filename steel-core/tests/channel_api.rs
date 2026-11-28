@@ -63,6 +63,37 @@ fn rejects_common_namespace() {
 }
 
 #[test]
+fn rejects_invalid_identifier() {
+    let mut registry = ChannelRegistry::default();
+
+    let result = registry.register(
+        Identifier::new("steel_test".to_owned(), "Upper Case".to_owned()),
+        IgnoringHandler,
+    );
+
+    assert!(matches!(
+        result,
+        Err(ChannelRegistrationError::InvalidIdentifier(_))
+    ));
+}
+
+#[test]
+fn rejects_empty_namespace() {
+    let mut registry = ChannelRegistry::default();
+
+    // `:register` parses as `minecraft:register` on the client.
+    let result = registry.register(
+        Identifier::new(String::new(), "register".to_owned()),
+        IgnoringHandler,
+    );
+
+    assert!(matches!(
+        result,
+        Err(ChannelRegistrationError::InvalidIdentifier(_))
+    ));
+}
+
+#[test]
 fn empty_registry_has_no_announcement() {
     let Ok(handlers) = ChannelRegistry::default().freeze() else {
         panic!("empty registry should freeze");

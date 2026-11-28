@@ -12,7 +12,9 @@ mod s_keep_alive;
 mod s_ping_request;
 
 pub use brand_payload::{BRAND_CHANNEL, decode_brand, encode_brand};
-pub use c_custom_payload::{CCustomPayload, MAX_CLIENTBOUND_PAYLOAD_SIZE, PayloadTooLarge};
+pub use c_custom_payload::{
+    CCustomPayload, CustomPayloadError, MAX_CHANNEL_IDENTIFIER_LENGTH, MAX_CLIENTBOUND_PAYLOAD_SIZE,
+};
 pub use c_disconnect::CDisconnect;
 pub use c_keep_alive::CKeepAlive;
 pub use c_pong_response::CPongResponse;

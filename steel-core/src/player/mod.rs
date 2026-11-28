@@ -139,7 +139,7 @@ use crate::world::player_spawn_finder::{
 use steel_registry::vanilla_damage_types;
 
 use steel_protocol::packets::{
-    common::{CCustomPayload, PayloadTooLarge},
+    common::{CCustomPayload, CustomPayloadError},
     game::{CContainerClose, CGameEvent, CSystemChat, GameEventType},
 };
 use steel_registry::RegistryEntry;
@@ -772,12 +772,12 @@ impl Player {
     /// vanilla clients ignore unknown channels. Use [`Self::client_has_channel`] to filter.
     ///
     /// # Errors
-    /// Returns [`PayloadTooLarge`] when the body exceeds the clientbound payload limit.
+    /// Returns [`CustomPayloadError`] when the body or the channel name is too long to encode.
     pub fn send_custom_payload(
         &self,
         channel: Identifier,
         payload: Box<[u8]>,
-    ) -> Result<(), PayloadTooLarge> {
+    ) -> Result<(), CustomPayloadError> {
         self.send_packet(CCustomPayload::new(channel, payload)?);
         Ok(())
     }

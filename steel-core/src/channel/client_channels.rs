@@ -6,6 +6,10 @@ use steel_utils::Identifier;
 
 /// Most channels one client may register, matching Paper's per-player limit.
 pub const MAX_CLIENT_CHANNELS: usize = 128;
+/// Longest channel name kept, in bytes, matching Fabric's default registration limit.
+///
+/// Bounds what a client can pin per connection to `MAX_CLIENT_CHANNELS` short names.
+pub const MAX_CHANNEL_NAME_LENGTH: usize = 128;
 
 /// Channels one client connection registered, bounded by [`MAX_CLIENT_CHANNELS`].
 #[derive(Debug, Default)]
@@ -45,6 +49,10 @@ impl ClientChannels {
                     continue;
                 }
             };
+            if channel.namespace.len() + 1 + channel.path.len() > MAX_CHANNEL_NAME_LENGTH {
+                log::debug!("Ignoring client channel {channel}: name is too long");
+                continue;
+            }
             if self.channels.contains(&channel) {
                 continue;
             }
@@ -78,7 +86,7 @@ mod tests {
     use steel_protocol::packets::common::{REGISTER_CHANNEL, UNREGISTER_CHANNEL};
     use steel_utils::Identifier;
 
-    use super::{ClientChannels, MAX_CLIENT_CHANNELS};
+    use super::{ClientChannels, MAX_CHANNEL_NAME_LENGTH, MAX_CLIENT_CHANNELS};
 
     fn channel(index: usize) -> Identifier {
         Identifier::new("steel_test".to_owned(), format!("channel_{index}"))
@@ -102,6 +110,19 @@ mod tests {
 
         assert!(channels.apply(&UNREGISTER_CHANNEL, &list([channel(0)])));
         assert!(!channels.contains(&channel(0)));
+    }
+
+    #[test]
+    fn skips_names_longer_than_cap() {
+        let path_at_cap = "a".repeat(MAX_CHANNEL_NAME_LENGTH - "steel_test:".len());
+        let at_cap = Identifier::new("steel_test".to_owned(), path_at_cap.clone());
+        let over_cap = Identifier::new("steel_test".to_owned(), format!("{path_at_cap}a"));
+        let mut channels = ClientChannels::default();
+
+        channels.apply(&REGISTER_CHANNEL, &list([at_cap.clone(), over_cap.clone()]));
+
+        assert!(channels.contains(&at_cap));
+        assert!(!channels.contains(&over_cap));
     }
 
     #[test]

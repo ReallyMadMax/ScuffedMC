@@ -2228,3 +2228,16 @@ fn send_custom_payload_rejects_body_over_clientbound_limit() {
     let oversized = vec![0; MAX_CLIENTBOUND_PAYLOAD_SIZE + 1].into_boxed_slice();
     assert!(player.send_custom_payload(channel, oversized).is_err());
 }
+
+#[test]
+fn send_custom_payload_rejects_identifier_instead_of_panicking() {
+    use steel_utils::Identifier;
+
+    // Vanilla reads identifiers with `readUtf(32767)`.
+    const VANILLA_IDENTIFIER_LIMIT: usize = 32_767;
+    let world_fixture = fresh_test_world("player_send_overlong_channel_name");
+    let player = TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "Sender", 1).build();
+    let channel = Identifier::new("a".to_owned(), "a".repeat(VANILLA_IDENTIFIER_LIMIT));
+
+    assert!(player.send_custom_payload(channel, Box::new([])).is_err());
+}

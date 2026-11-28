@@ -8,6 +8,6 @@ mod client_channels;
 mod handler;
 mod registry;
 
-pub use client_channels::{ClientChannels, MAX_CLIENT_CHANNELS};
+pub use client_channels::{ClientChannels, MAX_CHANNEL_NAME_LENGTH, MAX_CLIENT_CHANNELS};
 pub use handler::{ChannelExecution, CustomPayloadHandler};
 pub use registry::{ChannelHandlers, ChannelRegistrationError, ChannelRegistry};
