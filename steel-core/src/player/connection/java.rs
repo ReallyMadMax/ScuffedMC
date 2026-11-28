@@ -836,6 +836,16 @@ impl JavaConnection {
         }
     }
 
+    /// Disconnects the client for a packet that failed to decode, as vanilla's
+    /// `Connection.exceptionCaught` does.
+    fn reject_packet_decode_error(&self, error: &PacketError) {
+        log::warn!("Failed to get packet from client {}: {error}", self.id);
+        self.disconnect(TextComponent::translated(
+            translations::DISCONNECT_GENERIC_REASON
+                .message([format!("Internal Exception: {error}")]),
+        ));
+    }
+
     /// Listens for packets from the client.
     pub async fn listener(&self, mut reader: JavaNetworkReader, server: Arc<Server>) {
         loop {
@@ -848,10 +858,7 @@ impl JavaConnection {
                         Ok(packet) => {
                             if let Some(player) = self.session.current_player()
                                 && let Err(err) = self.process_packet(packet, player, &server) {
-                                log::warn!(
-                                    "Failed to get packet from client {}: {err}",
-                                    self.id
-                                );
+                                self.reject_packet_decode_error(&err);
                             }
                         }
                         Err(err) => {
@@ -990,12 +997,15 @@ mod tests {
         test_support::{TestPlayerBuilder, fresh_test_world},
     };
     use rustc_hash::FxHashMap;
-    use steel_protocol::packets::common::{ChatVisibility, HumanoidArm, ParticleStatus};
+    use steel_protocol::packets::common::{
+        ChatVisibility, HumanoidArm, MAX_SERVERBOUND_PAYLOAD_SIZE, ParticleStatus,
+    };
     use steel_protocol::packets::game::{
         ClickType, ClientCommandAction, HashedStack, LastSeenMessagesUpdate,
     };
     use steel_registry::{blocks::properties::Direction, item_stack::ItemStack};
     use steel_utils::{BlockPos, codec::VarInt, types::SignTextSlot};
+    use steel_utils::{Identifier, serial::WriteTo as _};
     use tokio::{
         io::{AsyncReadExt as _, duplex},
         sync::mpsc,
@@ -1399,6 +1409,59 @@ mod tests {
                     desired_chunks_per_tick: 12.5
                 }
             ))
+        ));
+    }
+
+    /// Serverbound play packet id outside the vanilla play protocol.
+    const UNASSIGNED_PLAY_PACKET_ID: i32 = i32::MAX;
+
+    fn queued_test_connection() -> (JavaConnection, mpsc::UnboundedReceiver<OutboundPacket>) {
+        let (server_end, _client_end) = duplex(1024);
+        let transport: JavaTransportWrite = Box::new(server_end);
+        let network_writer: JavaNetworkWriter = Arc::new(AsyncMutex::new(Some(
+            TCPNetworkEncoder::new(BufWriter::new(transport)),
+        )));
+        let (outgoing_packets, outgoing_receiver) = mpsc::unbounded_channel();
+        let connection = JavaConnection::new(
+            outgoing_packets,
+            CancellationToken::new(),
+            None,
+            network_writer,
+            1,
+            Arc::new(PlayerSession::new(10, 10)),
+        );
+        (connection, outgoing_receiver)
+    }
+
+    #[test]
+    fn malformed_play_packet_disconnects_with_generic_reason() {
+        let mut payload = Vec::new();
+        let Ok(()) = Identifier::new_static("steel_test", "oversized").write(&mut payload) else {
+            panic!("identifier should encode");
+        };
+        payload.resize(payload.len() + MAX_SERVERBOUND_PAYLOAD_SIZE + 1, 0);
+        let Err(error) =
+            JavaConnection::decode_play_packet(RawPacket::new(play::S_CUSTOM_PAYLOAD, payload))
+        else {
+            panic!("oversized custom payload should fail to decode");
+        };
+        let (connection, mut outgoing) = queued_test_connection();
+
+        connection.reject_packet_decode_error(&error);
+
+        assert!(matches!(
+            outgoing.try_recv(),
+            Ok(OutboundPacket::Disconnect(_))
+        ));
+    }
+
+    #[test]
+    fn unknown_play_packet_id_does_not_disconnect() {
+        let decoded = decode(RawPacket::new(UNASSIGNED_PLAY_PACKET_ID, Vec::new()));
+
+        assert!(matches!(
+            decoded,
+            DecodedPlayPacket::Immediate(ImmediatePlayPacket::Unknown(UNASSIGNED_PLAY_PACKET_ID))
         ));
     }
 
