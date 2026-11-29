@@ -23,6 +23,9 @@ undescore = "undescore"
 convertable = "convertable"
 # Vanilla block name: OCHRE_FROGLIGHT.
 OCHRE = "OCHRE"
+# Level of detail, as in Distant Horizons (LodDataBuilder, mods/distant-horizons/src/lod).
+lod = "lod"
+Lod = "Lod"
 
 [default.extend-identifiers]
 player_mode_customisation = "player_mode_customisation"

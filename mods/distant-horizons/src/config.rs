@@ -68,9 +68,9 @@ pub enum ColumnMode {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct BoundsConfig {
-    /// Centre chunk X.
+    /// Center chunk X.
     pub center_x: i32,
-    /// Centre chunk Z.
+    /// Center chunk Z.
     pub center_z: i32,
     /// Radius in chunks; 0 = unbounded.
     pub radius: i32,
