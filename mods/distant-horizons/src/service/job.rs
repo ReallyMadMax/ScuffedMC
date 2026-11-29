@@ -1,6 +1,7 @@
 //! The tick-polled job that sends queued DH messages at each session's bandwidth limit.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use steel_core::player::Player;
 use steel_core::server::jobs::{JobPoll, ServerJob, ServerJobContext};
@@ -29,6 +30,7 @@ impl ServerJob for DhServiceJob {
         if context.server().is_none() {
             return JobPoll::Finished;
         }
+        self.service.push_due_updates(Instant::now());
         for (player, bodies) in take_sends(&self.service) {
             for body in bodies {
                 if let Err(error) = player.send_custom_payload(DH_CHANNEL, body) {

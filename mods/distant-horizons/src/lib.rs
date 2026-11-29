@@ -19,6 +19,7 @@ use steel_utils::Identifier;
 use self::config::{DhConfig, DhSetupError};
 use self::service::DhService;
 use self::service::handler::DhChannelHandler;
+use self::service::updates::DhWorldListener;
 
 /// The play-phase custom payload channel Distant Horizons uses for every message.
 pub const DH_CHANNEL: Identifier = Identifier::new_static("distant_horizons", "msg");
@@ -38,7 +39,10 @@ pub fn register(extensions: &mut ServerExtensions, config_dir: &Path) -> Result<
     let service = Arc::new(DhService::new(config));
     extensions
         .channels
-        .register(DH_CHANNEL, DhChannelHandler::new(service))?;
+        .register(DH_CHANNEL, DhChannelHandler::new(Arc::clone(&service)))?;
+    extensions
+        .world_listeners
+        .register(Arc::new(DhWorldListener::new(service)));
     log::info!(
         "Distant Horizons support enabled (protocol {})",
         protocol::PROTOCOL_VERSION

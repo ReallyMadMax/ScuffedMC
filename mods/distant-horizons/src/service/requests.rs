@@ -21,7 +21,7 @@ pub struct RequestView<'a> {
 }
 
 /// Chebyshev distance in chunks from `chunk` to the nearest chunk of a detail-6 `section`.
-fn chunk_distance_to_section(chunk: ChunkPos, section: SectionPos) -> i64 {
+pub(crate) fn chunk_distance_to_section(chunk: ChunkPos, section: SectionPos) -> i64 {
     let axis = |position: i32, section_coordinate: i32| {
         let low = i64::from(section_coordinate) * i64::from(CHUNKS_PER_SECTION_SIDE);
         let high = low + i64::from(CHUNKS_PER_SECTION_SIDE) - 1;

@@ -5,6 +5,7 @@ pub(crate) mod handler;
 pub mod job;
 pub mod level_key;
 pub mod requests;
+pub mod updates;
 
 use std::sync::Weak;
 use std::time::Instant;
@@ -67,6 +68,8 @@ pub struct DhService {
     server_session: SessionConfig,
     /// Every player's session.
     pub(crate) sessions: DhSessions,
+    /// Sections changed since their last pushed update.
+    pub(crate) dirty: updates::DirtySections,
 }
 
 impl DhService {
@@ -77,6 +80,7 @@ impl DhService {
             server_session: SessionConfig::from_config(&config),
             config,
             sessions: DhSessions::default(),
+            dirty: updates::DirtySections::default(),
         }
     }
 
