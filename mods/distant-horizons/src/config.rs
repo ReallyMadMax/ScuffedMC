@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use steel_core::channel::ChannelRegistrationError;
 use thiserror::Error;
 use toml::{de::Error as TomlDeError, ser::Error as TomlSerError};
 
@@ -47,6 +48,9 @@ pub enum DhSetupError {
     /// The default config could not be serialized.
     #[error("failed to serialize the default Distant Horizons config: {0}")]
     Serialize(#[from] TomlSerError),
+    /// The `distant_horizons:msg` channel could not be registered.
+    #[error("failed to register the Distant Horizons channel: {0}")]
+    Channel(#[from] ChannelRegistrationError),
 }
 
 /// How much of each column is described in LODs.

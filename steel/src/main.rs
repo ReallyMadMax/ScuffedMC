@@ -14,6 +14,8 @@ use steel::config::{self, LogConfig};
 use steel::logger::CommandLogger;
 use steel::{SERVER, SteelServer, logger::LoggerLayer};
 use steel_core::GIT_HASH_SHORT;
+#[cfg(feature = "distant-horizons")]
+use steel_core::extensions::ServerExtensions;
 use steel_utils::text::DisplayResolutor;
 #[cfg(all(windows, debug_assertions))]
 use steel_utils::threading::DEBUG_STACK_SIZE;
@@ -30,6 +32,9 @@ use tracing_subscriber::{Layer, registry::LookupSpan};
 
 /// Cross-platform shutdown signal handling.
 mod shutdown;
+
+/// Directory holding the server's and compile-in mods' config files.
+const CONFIG_DIR: &str = "config";
 
 #[cfg(feature = "jaeger")]
 fn init_jaeger<S>() -> impl Layer<S> + Send + Sync
@@ -151,7 +156,7 @@ fn steel_main() {
     let _profiler = dhat::Profiler::new_heap();
 
     // Load config once at startup
-    let steel_config = match config::load_or_create(Path::new("config/config.toml")) {
+    let steel_config = match config::load_or_create(&Path::new(CONFIG_DIR).join("config.toml")) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("Failed to load configuration: {error}");
@@ -339,6 +344,21 @@ async fn run_server(
         });
     }
 
+    #[cfg(feature = "distant-horizons")]
+    let mut steel = {
+        let mut extensions = ServerExtensions::default();
+        steel_distant_horizons::register(&mut extensions, Path::new(CONFIG_DIR))
+            .map_err(|e| e.to_string())?;
+        SteelServer::new_with_extensions(
+            Arc::clone(&chunk_runtime),
+            cancel_token.clone(),
+            steel_config,
+            extensions,
+        )
+        .await
+        .map_err(|e| e.to_string())?
+    };
+    #[cfg(not(feature = "distant-horizons"))]
     let mut steel = SteelServer::new(
         Arc::clone(&chunk_runtime),
         cancel_token.clone(),

@@ -1,5 +1,8 @@
 //! The Distant Horizons service: message handling, LOD builds and update pushes.
 
+pub mod build;
+pub(crate) mod handler;
+pub mod job;
 pub mod level_key;
 pub mod requests;
 

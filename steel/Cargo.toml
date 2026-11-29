@@ -10,6 +10,7 @@ authors.workspace = true
 steel-core.workspace = true
 steel-login.workspace = true
 steel-utils.workspace = true
+steel-distant-horizons = { workspace = true, optional = true }
 
 # Async runtime
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "io-std", "fs", "signal"] }
@@ -63,6 +64,8 @@ deadlock_detection = ["dep:parking_lot"]
 dhat-heap = ["dhat"]
 mimalloc = ["dep:mimalloc"]
 slow_chunk_gen = ["steel-core/slow_chunk_gen"]
+# Distant Horizons server support (compile-in mod under `mods/distant-horizons`).
+distant-horizons = ["dep:steel-distant-horizons"]
 tls-native = ["reqwest/native-tls-vendored"]
 jaeger = [
     "dep:opentelemetry",
