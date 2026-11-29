@@ -44,36 +44,26 @@ pub fn build_chunk_columns(
 ) -> io::Result<()> {
     let geometry = ColumnGeometry::of(chunk)?;
     let biomes = chunk.sections().read_all_biomes();
-    let light = chunk.light();
     let pos = chunk.pos();
     let offset_x = section_offset(pos.0.x);
     let offset_z = section_offset(pos.0.y);
     let mut blocks = Vec::new();
+    let mut light = Vec::new();
 
     for local_x in 0..CHUNK_WIDTH {
         for local_z in 0..CHUNK_WIDTH {
             chunk
                 .sections()
                 .read_column_into(local_x, local_z, &mut blocks);
+            copy_column_light(chunk, local_x, local_z, &mut light);
             let top = surface_height(chunk, local_x, local_z)?;
-            let world_x = pos.0.x * CHUNK_WIDTH as i32 + local_x as i32;
-            let world_z = pos.0.y * CHUNK_WIDTH as i32 + local_z as i32;
             let source = ColumnSource {
                 geometry,
                 blocks: &blocks,
                 biomes: &biomes,
                 local_x,
                 local_z,
-                light_at: |y: i32| {
-                    if y >= geometry.max_y {
-                        return LIGHT_ABOVE_WORLD;
-                    }
-                    let block_pos = BlockPos::new(world_x, y, world_z);
-                    (
-                        light.get_light_value(LightLayer::Block, block_pos),
-                        light.get_light_value(LightLayer::Sky, block_pos),
-                    )
-                },
+                light: &light,
             };
             let rel_x = offset_x + local_x;
             let rel_z = offset_z + local_z;
@@ -84,6 +74,25 @@ pub fn build_chunk_columns(
         }
     }
     Ok(())
+}
+
+/// Copies one column's `(block, sky)` light, indexed by `y - min_y`, holding the chunk's light
+/// lock only for this column so tick-side light updates never wait on a whole chunk build.
+fn copy_column_light(chunk: &Chunk, local_x: usize, local_z: usize, out: &mut Vec<(u8, u8)>) {
+    let pos = chunk.pos();
+    let world_x = pos.0.x * CHUNK_WIDTH as i32 + local_x as i32;
+    let world_z = pos.0.y * CHUNK_WIDTH as i32 + local_z as i32;
+    let min_y = chunk.min_y();
+    let max_y = min_y + chunk.height();
+    out.clear();
+    let light = chunk.light();
+    out.extend((min_y..max_y).map(|y| {
+        let block_pos = BlockPos::new(world_x, y, world_z);
+        (
+            light.get_light_value(LightLayer::Block, block_pos),
+            light.get_light_value(LightLayer::Sky, block_pos),
+        )
+    }));
 }
 
 /// Column offset of a chunk inside its detail-6 section.
@@ -143,7 +152,7 @@ impl ColumnGeometry {
 }
 
 /// One column's blocks, biomes and light.
-struct ColumnSource<'a, L> {
+struct ColumnSource<'a> {
     geometry: ColumnGeometry,
     /// Block states indexed by `y - min_y`.
     blocks: &'a [BlockStateId],
@@ -151,11 +160,19 @@ struct ColumnSource<'a, L> {
     biomes: &'a [u16],
     local_x: usize,
     local_z: usize,
-    /// `(block, sky)` light at a Y.
-    light_at: L,
+    /// `(block, sky)` light indexed by `y - min_y`.
+    light: &'a [(u8, u8)],
 }
 
-impl<L: Fn(i32) -> (u8, u8)> ColumnSource<'_, L> {
+impl ColumnSource<'_> {
+    /// Light at a Y; above the world it is full sky light.
+    fn light_at(&self, y: i32) -> (u8, u8) {
+        usize::try_from(y - self.geometry.min_y)
+            .ok()
+            .and_then(|index| self.light.get(index).copied())
+            .unwrap_or(LIGHT_ABOVE_WORLD)
+    }
+
     fn block(&self, y: i32) -> BlockStateId {
         usize::try_from(y - self.geometry.min_y)
             .ok()
@@ -225,7 +242,7 @@ impl<L: Fn(i32) -> (u8, u8)> ColumnSource<'_, L> {
                 current_biome = biome;
                 current_state = state;
                 current_id = mapping.id_for(biome, state)?;
-                current_light = (self.light_at)(y + 1);
+                current_light = self.light_at(y + 1);
                 last_y = y;
                 if mode == ColumnMode::Surface && is_surface_ground(state) {
                     // Extend the ground to the world bottom so nothing below it is described.
@@ -276,7 +293,7 @@ mod tests {
     use steel_registry::{init_vanilla_registry, vanilla_blocks};
     use steel_utils::{BlockStateId, ChunkPos};
 
-    use super::build_chunk_columns;
+    use super::{build_chunk_columns, copy_column_light};
     use crate::config::ColumnMode;
     use crate::lod::data_point::{DataPoint, GEN_STEP_EMPTY, GEN_STEP_LIGHT, SectionColumns};
     use crate::lod::mapping::IdMapping;
@@ -498,6 +515,21 @@ mod tests {
                 (id(&mut mapping, other_biome, stone), 16, 16),
                 (id(&mut mapping, fixture.biome(), stone), 16, 0),
             ]
+        );
+    }
+
+    #[test]
+    fn column_light_copy_releases_the_light_lock() {
+        let fixture = Fixture::new(ChunkPos::new(0, 0), 0, 16);
+        fixture.set(0, vanilla_blocks::STONE.default_state());
+        let mut light = Vec::new();
+
+        copy_column_light(&fixture.chunk, 0, 0, &mut light);
+
+        assert_eq!(light.len(), 16, "one (block, sky) pair per Y");
+        assert!(
+            fixture.chunk.light.try_write().is_some(),
+            "the tick can take the light lock between columns"
         );
     }
 
