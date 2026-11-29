@@ -12,6 +12,7 @@ members = [
     "steel-crypto",
     "steel-math",
     "steel-flint",
+    "mods/distant-horizons",
 ]
 # steel-flint is only built on demand via `-p steel-flint`.
 default-members = [
@@ -25,6 +26,7 @@ default-members = [
     "steel-core",
     "steel-crypto",
     "steel-math",
+    "mods/distant-horizons",
 ]
 
 [workspace.package]

@@ -2973,6 +2973,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "steel-distant-horizons"
+version = "0.17.1+mc26.3"
+dependencies = [
+ "serde",
+ "steel-utils",
+ "thiserror",
+ "toml",
+]
+
+[[package]]
 name = "steel-flint"
 version = "0.17.1+mc26.3"
 dependencies = [
