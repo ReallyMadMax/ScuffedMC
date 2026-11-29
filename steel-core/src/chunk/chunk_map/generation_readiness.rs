@@ -364,12 +364,12 @@ impl ChunkMap {
         Some(holder)
     }
 
-    /// Stamps and reports a chunk whose Full status was produced by generation.
+    /// Stamps and reports a chunk the first time its generated Full status is published.
     fn on_generated_full_publication(holder: &ChunkHolder, pos: ChunkPos) {
         let Some(chunk) = holder.try_chunk(ChunkStatus::Full) else {
             return;
         };
-        if chunk.loaded_full_from_storage() {
+        if chunk.loaded_full_from_storage() || !chunk.mark_generation_reported() {
             return;
         }
         chunk.touch_last_modified();

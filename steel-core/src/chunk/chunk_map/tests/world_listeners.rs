@@ -131,3 +131,33 @@ fn chunk_generated_fires_for_generated_not_loaded() {
 
     assert_eq!(*listener.generated.lock(), vec![generated]);
 }
+
+#[test]
+fn chunk_generated_fires_once_across_full_reentry() {
+    const SENTINEL_MS: u64 = 7;
+    let (fixture, listener) = test_world_with_listener("listener_full_reentry");
+    let world = &fixture.world;
+    let pos = ChunkPos::new(3, 3);
+    let holder = generated_full_holder(world, pos, None);
+    world
+        .chunk_map
+        .reconcile_ticking_readiness(&[])
+        .expect("the first Full publication should reconcile");
+    let Some(chunk) = holder.try_chunk(ChunkStatus::Full) else {
+        panic!("test holder should be Full");
+    };
+    chunk.set_last_modified_ms(SENTINEL_MS);
+
+    world.chunk_map.full_publications.publish(&holder);
+    world
+        .chunk_map
+        .reconcile_ticking_readiness(&[])
+        .expect("the repeated Full publication should reconcile");
+
+    assert_eq!(*listener.generated.lock(), vec![pos]);
+    assert_eq!(
+        chunk.last_modified_ms(),
+        Some(SENTINEL_MS),
+        "re-entering Full is not a modification"
+    );
+}

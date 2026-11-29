@@ -87,6 +87,8 @@ pub struct Chunk {
     last_modified_ms: AtomicU64,
     /// Whether this chunk was rehydrated from storage already at Full status.
     loaded_full_from_storage: bool,
+    /// Set once this generated chunk's first Full publication was reported.
+    generation_reported: AtomicBool,
     /// Heightmaps retained across every generation phase.
     pub(crate) heightmaps: SyncRwLock<ChunkHeightmaps>,
     /// The minimum Y coordinate of the world this chunk belongs to.
@@ -139,6 +141,7 @@ impl Chunk {
             inhabited_time: AtomicI64::new(0),
             last_modified_ms: AtomicU64::new(UNKNOWN_LAST_MODIFIED_MS),
             loaded_full_from_storage: false,
+            generation_reported: AtomicBool::new(false),
             heightmaps: SyncRwLock::new(ChunkHeightmaps::empty()),
             min_y,
             height,
@@ -198,6 +201,7 @@ impl Chunk {
             inhabited_time: AtomicI64::new(inhabited_time),
             last_modified_ms: AtomicU64::new(UNKNOWN_LAST_MODIFIED_MS),
             loaded_full_from_storage: status == ChunkStatus::Full,
+            generation_reported: AtomicBool::new(false),
             heightmaps: SyncRwLock::new(heightmaps),
             min_y,
             height,
@@ -291,6 +295,12 @@ impl Chunk {
     /// Records now as the last block-state change.
     pub(crate) fn touch_last_modified(&self) {
         self.set_last_modified_ms(unix_millis_now());
+    }
+
+    /// Marks this chunk's generation as reported; returns `true` only the first time, so a
+    /// chunk re-entering Full is not reported as newly generated again.
+    pub(crate) fn mark_generation_reported(&self) -> bool {
+        !self.generation_reported.swap(true, Ordering::AcqRel)
     }
 
     /// Returns whether this chunk was rehydrated from storage already at Full status.
