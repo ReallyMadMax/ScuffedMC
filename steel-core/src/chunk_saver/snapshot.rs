@@ -18,6 +18,7 @@ use super::format::{
 };
 use super::last_modified_table::{LastModifiedTable, effective_last_modified, modified_millis};
 use super::region_manager::{RegionHandle, RegionManager};
+use super::{ChunkStorage, PersistentChunk};
 use crate::chunk::Chunk;
 use crate::chunk::last_modified::{UNKNOWN_LAST_MODIFIED_MS, unix_millis_now};
 use crate::chunk::status::ChunkStatus;
@@ -69,6 +70,38 @@ struct StoredSlot {
     entry: ChunkEntry,
     last_modified_ms: u64,
     file_sectors: u32,
+}
+
+/// Decodes a stored Full chunk's blocks, biomes, heightmaps and light only.
+///
+/// Entities, block entities, scheduled ticks and POIs are dropped before materializing, so a
+/// snapshot never reserves entity ids, builds block entities or logs per-entity warnings.
+fn decode_snapshot_chunk(
+    compressed: &[u8],
+    pos: ChunkPos,
+    min_y: i32,
+    height: i32,
+) -> io::Result<Chunk> {
+    let invalid = |error: String| io::Error::new(io::ErrorKind::InvalidData, error);
+    let data = zstd::decode_all(compressed)
+        .map_err(|error| invalid(format!("zstd decode failed: {error}")))?;
+    let mut persistent: PersistentChunk<'_> = wincode::deserialize(&data)
+        .map_err(|error| invalid(format!("chunk decode failed: {error}")))?;
+    persistent.entities.clear();
+    persistent.block_entities.clear();
+    persistent.block_ticks.clear();
+    persistent.fluid_ticks.clear();
+    persistent.pois.clear();
+    ChunkStorage::try_persistent_to_chunk(
+        &persistent,
+        pos,
+        ChunkStatus::Full,
+        min_y,
+        height,
+        Weak::new(),
+    )
+    .map(|loaded| loaded.chunk)
+    .map_err(|error| invalid(format!("chunk materialization failed: {error}")))
 }
 
 /// Replaces an unknown time with now, so an unknown change is never reported as unchanged.
@@ -126,23 +159,15 @@ impl RegionManager {
 
         let (sender, receiver) = oneshot::channel();
         thread_pool.spawn(move || {
-            let result = Self::decode_chunk(
-                compressed,
-                pos,
-                ChunkStatus::Full,
-                min_y,
-                height,
-                Weak::new(),
-            );
+            let result = decode_snapshot_chunk(&compressed, pos, min_y, height);
             if sender.send(result).is_err() {
                 tracing::trace!(chunk = ?pos, "Discarding decoded snapshot after its read was canceled");
             }
         });
-        let loaded = receiver
-            .await
-            .map_err(|_| io::Error::other("snapshot decode task ended without returning a result"))?
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-        Ok(Some(ChunkSnapshot::new(loaded.chunk, last_modified_ms)))
+        let chunk = receiver.await.map_err(|_| {
+            io::Error::other("snapshot decode task ended without returning a result")
+        })??;
+        Ok(Some(ChunkSnapshot::new(chunk, last_modified_ms)))
     }
 
     /// Finds a stored slot through the open region's in-memory header, or the file on disk.
@@ -234,8 +259,8 @@ mod tests {
         save_and_close, sidecar_path, test_directory, test_thread_pool,
     };
     use super::super::{
-        ChunkMetadata, FILE_HEADER_SIZE, FIRST_DATA_SECTOR, FORMAT_VERSION, RegionManager,
-        SECTOR_SIZE,
+        ChunkMetadata, FILE_HEADER_SIZE, FIRST_DATA_SECTOR, FORMAT_VERSION, PersistentBlockEntity,
+        RegionManager, SECTOR_SIZE,
     };
     use crate::chunk::status::ChunkStatus;
 
@@ -451,6 +476,40 @@ mod tests {
             .release_chunk(pos)
             .await
             .unwrap_or_else(|error| panic!("region should release: {error}"));
+        remove_directory(directory).await;
+    }
+
+    #[tokio::test]
+    async fn snapshot_skips_block_entities_and_entities() {
+        let directory = test_directory("snapshot-light");
+        let pos = ChunkPos::new(0, 0);
+        let mut prepared = prepared_test_chunk(pos, ChunkStatus::Full, SAVED_MS, Some(stone()));
+        prepared
+            .persistent
+            .block_entities
+            .push(PersistentBlockEntity {
+                x: 0,
+                y: 0,
+                z: 0,
+                entity_type: None,
+                nbt_data: Vec::new(),
+            });
+        save_and_close(&directory, prepared).await;
+
+        let manager = RegionManager::new(&directory);
+        let snapshot = manager
+            .read_chunk_snapshot(pos, TEST_MIN_Y, TEST_HEIGHT, &test_thread_pool())
+            .await
+            .unwrap_or_else(|error| panic!("snapshot read should succeed: {error}"))
+            .unwrap_or_else(|| panic!("the stored chunk should be found"));
+
+        assert!(snapshot.chunk().pending_block_entity_positions().is_empty());
+        assert!(snapshot.chunk().get_block_entities().is_empty());
+        assert_eq!(
+            snapshot.chunk().sections().get_relative_block(0, 0, 0),
+            Some(stone()),
+            "blocks are still decoded"
+        );
         remove_directory(directory).await;
     }
 
