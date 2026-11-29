@@ -47,6 +47,9 @@ Client settings are merged with these the way DH does (the lower limit wins).
 - Only detail level 6 (64×64-block sections) is served; DH clients split coarser requests.
 - Only protocol 16 is accepted; other versions get "Incompatible protocol version".
 - Beacon beams are not sent.
+- Sync-on-load only refreshes detail-6 LODs. Clients check coarser (far) LODs at their own detail
+  level; Steel answers those with "requires splitting", which DH's sync path does not follow,
+  so far LODs a client already has are refreshed only by pushed updates.
 - If the server crashes after sending an LOD built from unsaved changes, the client keeps that
   LOD until the area changes again.
 
@@ -63,5 +66,7 @@ These need real clients and cannot run in CI:
 
 ## Licensing
 
-DH is LGPL-3.0-only. This mod is written from the protocol and data-format facts, not translated
-from DH's source; it is part of Steel and shares Steel's AGPL-3.0-or-later license.
+DH is LGPL-3.0-only. The protocol and data-format code is written from the format facts. The
+column builder (`src/lod/column.rs`) follows DH's `LodDataBuilder` closely, so it carries DH's
+copyright notice and stays under version 3 of the GNU licenses; the rest of the mod shares
+Steel's AGPL-3.0-or-later license.

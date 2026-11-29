@@ -4,6 +4,10 @@
 //! Each column starts with an air point from the world top down to the surface, then one point
 //! per run of identical (biome, block state), top to bottom. A point's light is the light of the
 //! block directly above it.
+//!
+//! The column walk follows DH's `LodDataBuilder` closely. That code is part of the Distant
+//! Horizons mod, Copyright (C) 2020 James Seibel, licensed under the GNU LGPL version 3 only;
+//! this file is therefore kept under version 3 of the GNU licenses, not "or later".
 
 use std::io;
 
