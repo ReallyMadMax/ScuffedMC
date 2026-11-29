@@ -5,6 +5,7 @@
 //! generated. Compiled into the `steel` binary through its `distant-horizons` feature.
 
 pub mod config;
+pub mod protocol;
 
 use steel_utils::Identifier;
 
