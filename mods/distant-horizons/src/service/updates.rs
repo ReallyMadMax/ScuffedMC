@@ -19,6 +19,11 @@ use crate::session::DhSession;
 
 /// Blocks along one side of a chunk, as a shift.
 const CHUNK_SHIFT: i32 = 4;
+/// Most section updates started per tick; the rest wait for later ticks.
+const MAX_UPDATE_BUILDS_PER_POLL: usize = 8;
+/// A session with this many unsent payload bytes gets no further pushed updates; it catches up
+/// through sync-on-load instead.
+pub(crate) const MAX_UPDATE_BACKLOG_BYTES: usize = 4 * 1024 * 1024;
 
 /// The detail-6 section containing a block.
 #[must_use]
@@ -64,13 +69,18 @@ impl DirtySections {
         );
     }
 
-    /// Takes the sections first marked at least `delay` before `now`.
-    pub(crate) fn take_due(&self, now: Instant, delay: Duration) -> Vec<(Weak<World>, SectionPos)> {
+    /// Takes up to `limit` sections first marked at least `delay` before `now`.
+    pub(crate) fn take_due(
+        &self,
+        now: Instant,
+        delay: Duration,
+        limit: usize,
+    ) -> Vec<(Weak<World>, SectionPos)> {
         let mut due = Vec::new();
         let mut worlds = self.0.lock();
         for dirty in worlds.values_mut() {
             dirty.sections.retain(|&section, &mut marked| {
-                let ready = now.saturating_duration_since(marked) >= delay;
+                let ready = due.len() < limit && now.saturating_duration_since(marked) >= delay;
                 if ready {
                     due.push((Weak::clone(&dirty.world), section));
                 }
@@ -94,6 +104,7 @@ pub(crate) fn is_update_recipient(
         return false;
     };
     merged.real_time_updates_enabled
+        && session.outgoing.queued_payload_bytes() < MAX_UPDATE_BACKLOG_BYTES
         && player_world == world_key
         && chunk_distance_to_section(player_chunk, section)
             <= i64::from(merged.real_time_update_distance)
@@ -108,7 +119,8 @@ impl DhService {
         section: SectionPos,
         now: Instant,
     ) {
-        if self.config.real_time_updates.enabled {
+        // Nothing is tracked while no DH client wants updates, so no backlog builds up.
+        if self.config.real_time_updates.enabled && self.sessions.any_real_time_ready() {
             self.dirty.mark(world_key, world, section, now);
         }
     }
@@ -116,11 +128,36 @@ impl DhService {
     /// Starts builds for every section whose batch delay has passed.
     pub(crate) fn push_due_updates(self: &Arc<Self>, now: Instant) {
         let delay = Duration::from_millis(self.config.update_batch_delay_ms);
-        for (world, section) in self.dirty.take_due(now, delay) {
-            if let Some(world) = world.upgrade() {
+        for (world, section) in self.dirty.take_due(now, delay, MAX_UPDATE_BUILDS_PER_POLL) {
+            let Some(world) = world.upgrade() else {
+                continue;
+            };
+            if self.has_update_recipient(&world.key, section) {
                 spawn_update(Arc::clone(self), world, section);
             }
         }
+    }
+
+    /// Whether any session would receive an update for `section` of `world_key` now.
+    fn has_update_recipient(&self, world_key: &Identifier, section: SectionPos) -> bool {
+        let mut found = false;
+        self.sessions.for_each(|_, session| {
+            if found {
+                return;
+            }
+            let Some(player) = session.player.upgrade() else {
+                return;
+            };
+            let player_chunk = *player.last_chunk_pos.lock();
+            found = is_update_recipient(
+                session,
+                &player.get_world().key,
+                player_chunk,
+                world_key,
+                section,
+            );
+        });
+        found
     }
 
     /// Queues an update for a built section on every recipient's session.
@@ -218,12 +255,14 @@ mod tests {
 
     use steel_utils::{BlockPos, ChunkPos, Identifier};
 
-    use super::{DirtySections, is_update_recipient, section_of_block};
+    use super::{DirtySections, MAX_UPDATE_BACKLOG_BYTES, is_update_recipient, section_of_block};
     use crate::config::DhConfig;
     use crate::lod::SectionPos;
+    use crate::protocol::messages::ServerMessage;
     use crate::protocol::session_config::SessionConfig;
     use crate::service::DhService;
     use crate::session::DhSession;
+    use uuid::Uuid;
 
     const DELAY: Duration = Duration::from_secs(2);
 
@@ -243,14 +282,14 @@ mod tests {
 
         assert!(
             dirty
-                .take_due(start + Duration::from_millis(1_900), DELAY)
+                .take_due(start + Duration::from_millis(1_900), DELAY, usize::MAX)
                 .is_empty()
         );
-        let due = dirty.take_due(start + DELAY, DELAY);
+        let due = dirty.take_due(start + DELAY, DELAY, usize::MAX);
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].1, section(0, 0));
         assert!(
-            dirty.take_due(start + DELAY, DELAY).is_empty(),
+            dirty.take_due(start + DELAY, DELAY, usize::MAX).is_empty(),
             "taken once"
         );
     }
@@ -267,7 +306,7 @@ mod tests {
             start + Duration::from_millis(1_500),
         );
 
-        assert_eq!(dirty.take_due(start + DELAY, DELAY).len(), 1);
+        assert_eq!(dirty.take_due(start + DELAY, DELAY, usize::MAX).len(), 1);
     }
 
     #[test]
@@ -287,9 +326,86 @@ mod tests {
         assert!(
             service
                 .dirty
-                .take_due(Instant::now() + DELAY, Duration::ZERO)
+                .take_due(Instant::now() + DELAY, Duration::ZERO, usize::MAX)
                 .is_empty()
         );
+    }
+
+    fn ready_real_time_session() -> DhSession {
+        let mut session = DhSession::new(Weak::new());
+        session.merged = Some(SessionConfig::from_config(&DhConfig::default()));
+        session
+    }
+
+    #[test]
+    fn changes_are_not_tracked_without_real_time_sessions() {
+        let service = DhService::new(DhConfig::default());
+
+        service.note_change(&overworld(), &Weak::new(), section(0, 0), Instant::now());
+
+        assert!(
+            service
+                .dirty
+                .take_due(Instant::now() + DELAY, Duration::ZERO, usize::MAX)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn changes_are_tracked_with_a_ready_real_time_session() {
+        let service = DhService::new(DhConfig::default());
+        service
+            .sessions
+            .insert(Uuid::from_u128(1), ready_real_time_session());
+
+        service.note_change(&overworld(), &Weak::new(), section(0, 0), Instant::now());
+
+        assert_eq!(
+            service
+                .dirty
+                .take_due(Instant::now() + DELAY, Duration::ZERO, usize::MAX)
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn take_due_caps_sections_per_poll() {
+        const MARKED: i32 = 20;
+        const LIMIT: usize = 8;
+        let dirty = DirtySections::default();
+        let start = Instant::now();
+        for x in 0..MARKED {
+            dirty.mark(&overworld(), &Weak::new(), section(x, 0), start);
+        }
+
+        let later = start + DELAY;
+        assert_eq!(dirty.take_due(later, DELAY, LIMIT).len(), LIMIT);
+        assert_eq!(dirty.take_due(later, DELAY, LIMIT).len(), LIMIT);
+        assert_eq!(dirty.take_due(later, DELAY, LIMIT).len(), 4);
+    }
+
+    #[test]
+    fn backlogged_session_skips_updates() {
+        let mut session = ready_real_time_session();
+        session
+            .outgoing
+            .push_payload(
+                0,
+                vec![0; MAX_UPDATE_BACKLOG_BYTES],
+                &ServerMessage::CloseReason(String::new()),
+                None,
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
+        let world = overworld();
+
+        assert!(!is_update_recipient(
+            &session,
+            &world,
+            ChunkPos::new(0, 0),
+            &world,
+            section(0, 0)
+        ));
     }
 
     #[test]

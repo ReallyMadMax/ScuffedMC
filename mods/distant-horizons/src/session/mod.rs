@@ -138,6 +138,16 @@ impl DhSessions {
         }
     }
 
+    /// Whether any session is ready and wants real-time updates.
+    pub fn any_real_time_ready(&self) -> bool {
+        self.0.lock().values().any(|session| {
+            session.is_ready()
+                && session
+                    .merged
+                    .is_some_and(|merged| merged.real_time_updates_enabled)
+        })
+    }
+
     /// Removes a player's session.
     pub fn remove(&self, uuid: Uuid) -> Option<DhSession> {
         self.0.lock().remove(&uuid)
