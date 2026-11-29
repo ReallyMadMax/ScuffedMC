@@ -2983,6 +2983,7 @@ dependencies = [
  "steel-utils",
  "thiserror",
  "toml",
+ "uuid",
  "zstd",
 ]
 
