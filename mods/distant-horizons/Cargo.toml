@@ -11,6 +11,7 @@ steel-core.workspace = true
 steel-registry.workspace = true
 steel-utils.workspace = true
 
+log.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
 thiserror.workspace = true

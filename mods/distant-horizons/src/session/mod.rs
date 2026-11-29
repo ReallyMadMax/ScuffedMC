@@ -68,6 +68,12 @@ impl DhSession {
         id
     }
 
+    /// Whether the session can be dropped: its player left, or it was closed and its last
+    /// messages were sent.
+    fn is_finished(&self) -> bool {
+        self.player_gone() || (self.closed && self.outgoing.is_empty())
+    }
+
     /// Whether the player is gone or disconnected.
     fn player_gone(&self) -> bool {
         self.player
@@ -91,6 +97,16 @@ impl DhSessions {
         self.0.lock().get_mut(&uuid).map(f)
     }
 
+    /// Runs `f` on a player's session, creating it with `create` first when missing.
+    pub fn with_or_insert<R>(
+        &self,
+        uuid: Uuid,
+        create: impl FnOnce() -> DhSession,
+        f: impl FnOnce(&mut DhSession) -> R,
+    ) -> R {
+        f(self.0.lock().entry(uuid).or_insert_with(create))
+    }
+
     /// Runs `f` on every session.
     pub fn for_each(&self, mut f: impl FnMut(Uuid, &mut DhSession)) {
         for (&uuid, session) in self.0.lock().iter_mut() {
@@ -103,11 +119,12 @@ impl DhSessions {
         self.0.lock().remove(&uuid)
     }
 
-    /// Removes sessions whose player is gone or disconnected; returns how many.
+    /// Removes sessions whose player is gone or disconnected, and closed sessions whose last
+    /// messages were sent; returns how many.
     pub fn prune(&self) -> usize {
         let mut sessions = self.0.lock();
         let before = sessions.len();
-        sessions.retain(|_, session| !session.player_gone());
+        sessions.retain(|_, session| !session.is_finished());
         before - sessions.len()
     }
 }

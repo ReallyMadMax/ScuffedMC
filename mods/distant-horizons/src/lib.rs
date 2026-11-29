@@ -7,6 +7,7 @@
 pub mod config;
 pub mod lod;
 pub mod protocol;
+pub mod service;
 pub mod session;
 
 use steel_utils::Identifier;
