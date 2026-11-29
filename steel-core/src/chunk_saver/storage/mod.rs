@@ -699,6 +699,7 @@ impl ChunkStorage {
             status,
             persistent,
             handled_runtime_entity_ids,
+            last_modified_ms: chunk.last_modified_ms(),
         })
     }
 

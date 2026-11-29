@@ -1198,6 +1198,12 @@ impl RegionPos {
     pub fn filename(self) -> String {
         format!("r.{}.{}.srg", self.x, self.z)
     }
+
+    /// Returns the filename of this region's last-modified sidecar (e.g., "r.0.-1.lmt").
+    #[must_use]
+    pub fn last_modified_filename(self) -> String {
+        format!("r.{}.{}.lmt", self.x, self.z)
+    }
 }
 
 #[cfg(test)]

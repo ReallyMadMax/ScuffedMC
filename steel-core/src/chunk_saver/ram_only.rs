@@ -51,14 +51,18 @@ impl RamOnlyStorage {
     ) -> io::Result<Option<LoadedChunk>> {
         if let Ok(true) = self.chunk_exists(pos).await {
             if let Some(storage) = self.saved_chunks.read().await.get(&pos) {
-                Ok(Some(ChunkStorage::try_persistent_to_chunk(
+                let loaded = ChunkStorage::try_persistent_to_chunk(
                     &storage.prepared.persistent,
                     pos,
                     storage.prepared.status,
                     min_y,
                     height,
                     level,
-                )?))
+                )?;
+                if let Some(last_modified_ms) = storage.prepared.last_modified_ms {
+                    loaded.chunk.set_last_modified_ms(last_modified_ms);
+                }
+                Ok(Some(loaded))
             } else {
                 Ok(None)
             }

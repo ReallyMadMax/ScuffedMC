@@ -32,12 +32,18 @@
 
 mod bit_pack;
 mod format;
+mod last_modified_table;
 mod ram_only;
 mod region_manager;
+#[cfg(test)]
+mod sidecar_tests;
 pub mod registry;
 mod storage;
 
 pub use format::*;
+pub use last_modified_table::{
+    LAST_MODIFIED_MAGIC, LAST_MODIFIED_TABLE_SIZE, LAST_MODIFIED_VERSION, LastModifiedTable,
+};
 pub use ram_only::*;
 pub use region_manager::*;
 pub use storage::*;

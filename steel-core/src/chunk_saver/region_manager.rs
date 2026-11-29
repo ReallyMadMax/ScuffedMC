@@ -19,9 +19,11 @@ use tokio::{
     sync::oneshot,
 };
 
+use crate::chunk::last_modified::UNKNOWN_LAST_MODIFIED_MS;
 use crate::chunk::status::ChunkStatus;
 use crate::world::World;
 
+use super::last_modified_table::{LastModifiedTable, effective_last_modified, modified_millis};
 use super::{
     ChunkStorage, LoadedChunk, PersistentChunk,
     format::{
@@ -61,6 +63,8 @@ pub struct PreparedChunkSave {
     pub persistent: PersistentChunk<'static>,
     /// Runtime manager entity IDs that were either serialized or explicitly skipped.
     pub handled_runtime_entity_ids: Vec<i32>,
+    /// Unix milliseconds of the chunk's last block-state change, when known.
+    pub last_modified_ms: Option<u64>,
 }
 
 /// An open region file with its header.
@@ -75,6 +79,12 @@ struct RegionHandle {
     header_dirty: bool,
     /// Current file size in sectors.
     file_sectors: u32,
+    /// Last-modified sidecar file handle.
+    last_modified_file: File,
+    /// Last-modified sidecar entries.
+    last_modified: LastModifiedTable,
+    /// Region file modification time when opened, the fallback for unknown entries.
+    region_mtime_ms: u64,
 }
 
 impl RegionManager {
@@ -151,13 +161,91 @@ impl RegionManager {
         let file_sectors = file_size.div_ceil(SECTOR_SIZE as u64) as u32;
         Self::validate_region_entries(&header, file_sectors)?;
 
+        let region_mtime_ms = modified_millis(&file.metadata().await?);
+        let (last_modified_file, last_modified) = self.open_last_modified(pos).await?;
+
         Ok(RegionHandle {
             file,
             header,
             loaded_chunk_count: 0,
             header_dirty: false,
             file_sectors,
+            last_modified_file,
+            last_modified,
+            region_mtime_ms,
         })
+    }
+
+    /// Gets the file path for a region's last-modified sidecar.
+    fn last_modified_path(&self, pos: RegionPos) -> PathBuf {
+        self.base_path.join(pos.last_modified_filename())
+    }
+
+    /// Opens a region's sidecar, replacing a missing or invalid one with an all-unknown table.
+    async fn open_last_modified(&self, pos: RegionPos) -> io::Result<(File, LastModifiedTable)> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.last_modified_path(pos))
+            .await?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).await?;
+        if let Some(table) = LastModifiedTable::from_bytes(&bytes) {
+            return Ok((file, table));
+        }
+        if !bytes.is_empty() {
+            tracing::warn!(
+                region = ?pos,
+                "Region last-modified sidecar is invalid; resetting it to unknown times",
+            );
+        }
+        let table = LastModifiedTable::default();
+        Self::write_last_modified_table(&mut file, &table).await?;
+        Ok((file, table))
+    }
+
+    /// Creates a fresh all-unknown sidecar for a new region.
+    async fn create_last_modified(&self, pos: RegionPos) -> io::Result<(File, LastModifiedTable)> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(self.last_modified_path(pos))
+            .await?;
+        let table = LastModifiedTable::default();
+        Self::write_last_modified_table(&mut file, &table).await?;
+        Ok((file, table))
+    }
+
+    /// Replaces a sidecar's whole contents with `table`.
+    async fn write_last_modified_table(file: &mut File, table: &LastModifiedTable) -> io::Result<()> {
+        let bytes = table.to_bytes();
+        file.set_len(0).await?;
+        file.seek(io::SeekFrom::Start(0)).await?;
+        file.write_all(&bytes).await?;
+        file.flush().await
+    }
+
+    /// Writes one sidecar entry. Called before the chunk data so the sidecar never trails it.
+    async fn write_last_modified_entry(
+        handle: &mut RegionHandle,
+        index: usize,
+        modified_ms: u64,
+    ) -> io::Result<()> {
+        handle
+            .last_modified_file
+            .seek(io::SeekFrom::Start(LastModifiedTable::entry_offset(index)))
+            .await?;
+        handle
+            .last_modified_file
+            .write_all(&modified_ms.to_le_bytes())
+            .await?;
+        handle.last_modified_file.flush().await?;
+        handle.last_modified.set(index, modified_ms);
+        Ok(())
     }
 
     /// Creates a new empty region file.
@@ -184,12 +272,18 @@ impl RegionManager {
         file.write_all(&header.to_bytes()).await?;
         file.flush().await?;
 
+        let region_mtime_ms = modified_millis(&file.metadata().await?);
+        let (last_modified_file, last_modified) = self.create_last_modified(pos).await?;
+
         Ok(RegionHandle {
             file,
             header,
             loaded_chunk_count: 0,
             header_dirty: false,
             file_sectors: FIRST_DATA_SECTOR,
+            last_modified_file,
+            last_modified,
+            region_mtime_ms,
         })
     }
 
@@ -337,6 +431,9 @@ impl RegionManager {
     ) -> io::Result<bool> {
         let pos = prepared.pos;
         let status = prepared.status;
+        let last_modified_ms = prepared
+            .last_modified_ms
+            .unwrap_or(UNKNOWN_LAST_MODIFIED_MS);
         let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
         let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
         let index = RegionHeader::chunk_index(local_x, local_z);
@@ -381,6 +478,8 @@ impl RegionManager {
                 .header
                 .find_free_sectors(sectors_needed, handle.file_sectors)
         };
+
+        Self::write_last_modified_entry(handle, index, last_modified_ms).await?;
 
         // Write chunk data
         Self::write_chunk_data(
@@ -460,7 +559,7 @@ impl RegionManager {
         let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
         let index = RegionHeader::chunk_index(local_x, local_z);
 
-        let (compressed, entry) = {
+        let (compressed, entry, last_modified_ms) = {
             let mut regions = self.regions.write().await;
 
             // Get the region (should already be open via acquire_chunk)
@@ -483,7 +582,9 @@ impl RegionManager {
             let compressed =
                 Self::read_chunk_data(&mut handle.file, entry.sector_offset, entry.size_bytes)
                     .await?;
-            (compressed, entry)
+            let last_modified_ms =
+                effective_last_modified(Some(&handle.last_modified), index, handle.region_mtime_ms);
+            (compressed, entry, last_modified_ms)
         };
 
         // Keep CPU-heavy decoding off the async runtime. Awaiting the Rayon
@@ -503,7 +604,10 @@ impl RegionManager {
             .await
             .map_err(|_| io::Error::other("chunk decode task ended without returning a result"))?;
         match decoded {
-            Ok(loaded) => Ok(Some(loaded)),
+            Ok(loaded) => {
+                loaded.chunk.set_last_modified_ms(last_modified_ms);
+                Ok(Some(loaded))
+            }
             Err(error) => {
                 if !self
                     .clear_corrupt_chunk_if_unchanged(region_pos, index, entry)
