@@ -552,6 +552,52 @@ impl ChunkStorage {
         }
     }
 
+    /// Reads several stored chunks' metadata in one batch (one region lock hold per call).
+    ///
+    /// # Errors
+    /// Returns an error when the storage cannot be read.
+    pub async fn read_chunk_metadata_many(
+        &self,
+        positions: &[ChunkPos],
+    ) -> io::Result<Vec<Option<ChunkMetadata>>> {
+        match self {
+            Self::Disk(rm) => rm.read_chunk_metadata_many(positions).await,
+            Self::RamOnly(ram) => {
+                let mut metadata = Vec::with_capacity(positions.len());
+                for &pos in positions {
+                    metadata.push(ram.read_chunk_metadata(pos).await);
+                }
+                Ok(metadata)
+            }
+        }
+    }
+
+    /// Decodes several stored Full chunks in one batch, read-only and detached from any world.
+    ///
+    /// # Errors
+    /// Returns `InvalidData` for a corrupt payload and other errors when storage cannot be read.
+    pub async fn read_chunk_snapshots_many(
+        &self,
+        positions: &[ChunkPos],
+        min_y: i32,
+        height: i32,
+        thread_pool: &rayon::ThreadPool,
+    ) -> io::Result<Vec<Option<ChunkSnapshot>>> {
+        match self {
+            Self::Disk(rm) => {
+                rm.read_chunk_snapshots_many(positions, min_y, height, thread_pool)
+                    .await
+            }
+            Self::RamOnly(ram) => {
+                let mut snapshots = Vec::with_capacity(positions.len());
+                for &pos in positions {
+                    snapshots.push(ram.read_chunk_snapshot(pos, min_y, height).await?);
+                }
+                Ok(snapshots)
+            }
+        }
+    }
+
     /// Decodes a stored chunk persisted at `Full`, read-only and detached from any world.
     ///
     /// # Errors

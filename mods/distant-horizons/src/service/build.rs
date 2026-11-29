@@ -85,57 +85,83 @@ enum ChunkSource {
     Missing,
 }
 
-/// A chunk's last-modified time: the live chunk's (unknown reads as now), else the stored
-/// metadata's; `None` when the chunk is not available at Full.
-async fn chunk_time(world: &World, pos: ChunkPos) -> io::Result<Option<u64>> {
-    let live = world.chunk_map.with_full_chunk(pos, |full| {
+/// A loaded Full chunk's last-modified time (unknown reads as now), or `None` when not loaded.
+fn live_time(world: &World, pos: ChunkPos) -> Option<u64> {
+    world.chunk_map.with_full_chunk(pos, |full| {
         full.chunk()
             .last_modified_ms()
             .unwrap_or_else(unix_millis_now)
-    });
-    if live.is_some() {
-        return Ok(live);
-    }
-    let metadata = world.chunk_map.storage.read_chunk_metadata(pos).await?;
-    Ok(metadata
-        .filter(|metadata| metadata.status == ChunkStatus::Full)
-        .map(|metadata| metadata.last_modified_ms))
+    })
 }
 
-/// Last-modified times of a section's chunks, without decoding any of them.
+/// Last-modified times of a section's chunks, without decoding any of them: live chunks from
+/// memory, the rest from one batched read of their region's header and sidecar.
 pub(crate) async fn section_times(
     world: &World,
     section: SectionPos,
 ) -> io::Result<[Option<u64>; CHUNKS_PER_SECTION]> {
-    let mut times = [None; CHUNKS_PER_SECTION];
-    for (time, pos) in times.iter_mut().zip(section.chunk_positions()) {
-        *time = chunk_time(world, pos).await?;
+    let positions = section.chunk_positions();
+    let mut times = positions.map(|pos| live_time(world, pos));
+    let stored: Vec<ChunkPos> = positions
+        .iter()
+        .zip(&times)
+        .filter(|(_, time)| time.is_none())
+        .map(|(&pos, _)| pos)
+        .collect();
+    let metadata = world
+        .chunk_map
+        .storage
+        .read_chunk_metadata_many(&stored)
+        .await?;
+    let mut metadata = metadata.into_iter();
+    for time in times.iter_mut().filter(|time| time.is_none()) {
+        *time = metadata
+            .next()
+            .flatten()
+            .filter(|metadata| metadata.status == ChunkStatus::Full)
+            .map(|metadata| metadata.last_modified_ms);
     }
     Ok(times)
 }
 
+/// Where each of a section's chunks comes from; stored chunks are decoded in one batch.
 async fn load_sources(world: &World, section: SectionPos) -> io::Result<Vec<ChunkSource>> {
-    let mut sources = Vec::with_capacity(CHUNKS_PER_SECTION);
-    for pos in section.chunk_positions() {
-        if world.chunk_map.with_full_chunk(pos, |_| ()).is_some() {
-            sources.push(ChunkSource::Live);
-            continue;
-        }
-        let snapshot = world
-            .chunk_map
-            .storage
-            .read_chunk_snapshot(
-                pos,
-                world.get_min_y(),
-                world.get_height(),
-                &world.chunk_map.generation_pool,
-            )
-            .await?;
-        sources.push(snapshot.map_or(ChunkSource::Missing, |snapshot| {
-            ChunkSource::Snapshot(Box::new(snapshot))
-        }));
-    }
-    Ok(sources)
+    let positions = section.chunk_positions();
+    let live: Vec<bool> = positions
+        .iter()
+        .map(|&pos| world.chunk_map.with_full_chunk(pos, |_| ()).is_some())
+        .collect();
+    let stored: Vec<ChunkPos> = positions
+        .iter()
+        .zip(&live)
+        .filter(|(_, is_live)| !**is_live)
+        .map(|(&pos, _)| pos)
+        .collect();
+    let snapshots = world
+        .chunk_map
+        .storage
+        .read_chunk_snapshots_many(
+            &stored,
+            world.get_min_y(),
+            world.get_height(),
+            &world.chunk_map.generation_pool,
+        )
+        .await?;
+    let mut snapshots = snapshots.into_iter();
+    Ok(live
+        .into_iter()
+        .map(|is_live| {
+            if is_live {
+                return ChunkSource::Live;
+            }
+            snapshots
+                .next()
+                .flatten()
+                .map_or(ChunkSource::Missing, |snapshot| {
+                    ChunkSource::Snapshot(Box::new(snapshot))
+                })
+        })
+        .collect())
 }
 
 fn build_section(

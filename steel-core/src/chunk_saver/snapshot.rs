@@ -3,18 +3,19 @@
 //! These reads never create, rename, truncate or write region or sidecar files and never take
 //! chunk ownership, so mods can inspect saved chunks without affecting the live chunk map.
 
+use std::collections::hash_map::Entry;
 use std::io;
 use std::sync::Weak;
 
 use rustc_hash::FxHashMap;
 use steel_utils::ChunkPos;
 use tokio::fs::{self, File};
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio::io::AsyncReadExt;
 use tokio::sync::oneshot;
 
 use super::format::{
-    CHUNK_TABLE_SIZE, CHUNKS_PER_REGION, ChunkEntry, FILE_HEADER_SIZE, FORMAT_VERSION,
-    REGION_MAGIC, RegionHeader, RegionPos, SECTOR_SIZE,
+    CHUNK_TABLE_SIZE, ChunkEntry, FILE_HEADER_SIZE, FORMAT_VERSION, REGION_MAGIC, RegionHeader,
+    RegionPos, SECTOR_SIZE,
 };
 use super::last_modified_table::{LastModifiedTable, effective_last_modified, modified_millis};
 use super::region_manager::{RegionHandle, RegionManager};
@@ -22,9 +23,6 @@ use super::{ChunkStorage, PersistentChunk};
 use crate::chunk::Chunk;
 use crate::chunk::last_modified::{UNKNOWN_LAST_MODIFIED_MS, unix_millis_now};
 use crate::chunk::status::ChunkStatus;
-
-/// Bytes per chunk-table entry in a region header.
-const CHUNK_ENTRY_SIZE: usize = CHUNK_TABLE_SIZE / CHUNKS_PER_REGION;
 
 /// Stored status and effective last-modified time of one chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,13 +61,6 @@ impl ChunkSnapshot {
     pub const fn last_modified_ms(&self) -> u64 {
         self.last_modified_ms
     }
-}
-
-/// Header-level view of one stored chunk slot.
-struct StoredSlot {
-    entry: ChunkEntry,
-    last_modified_ms: u64,
-    file_sectors: u32,
 }
 
 /// Decodes a stored Full chunk's blocks, biomes, heightmaps and light only.
@@ -113,18 +104,70 @@ fn known_or_now(modified_ms: u64) -> u64 {
     }
 }
 
+/// One region's chunk table, sidecar and file size, read once per batch.
+struct RegionView {
+    header: RegionHeader,
+    table: Option<LastModifiedTable>,
+    region_mtime_ms: u64,
+    file_sectors: u32,
+}
+
+impl RegionView {
+    /// A stored slot's entry and effective last-modified time.
+    fn slot(&self, index: usize) -> Option<(ChunkEntry, u64)> {
+        let entry = self.header.entries[index];
+        entry.exists().then(|| {
+            let modified =
+                effective_last_modified(self.table.as_ref(), index, self.region_mtime_ms);
+            (entry, known_or_now(modified))
+        })
+    }
+}
+
+/// The region and table index of a chunk.
+const fn region_index(pos: ChunkPos) -> (RegionPos, usize) {
+    let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
+    (
+        RegionPos::from_chunk(pos.0.x, pos.0.y),
+        RegionHeader::chunk_index(local_x, local_z),
+    )
+}
+
 impl RegionManager {
     /// Reads a chunk's stored status and last-modified time from the region header and sidecar.
     ///
     /// # Errors
     /// Returns an error when the region file cannot be read or its header is damaged.
     pub async fn read_chunk_metadata(&self, pos: ChunkPos) -> io::Result<Option<ChunkMetadata>> {
+        let mut metadata = self.read_chunk_metadata_many(&[pos]).await?;
+        Ok(metadata.pop().flatten())
+    }
+
+    /// Reads several chunks' metadata, taking the region lock once and reading each region's
+    /// header and sidecar once (a DH section's 16 chunks always share one region).
+    ///
+    /// # Errors
+    /// Returns an error when a region file cannot be read or its header is damaged.
+    pub async fn read_chunk_metadata_many(
+        &self,
+        positions: &[ChunkPos],
+    ) -> io::Result<Vec<Option<ChunkMetadata>>> {
         let regions = self.regions.read().await;
-        let slot = self.read_slot(&regions, pos).await?;
-        Ok(slot.map(|slot| ChunkMetadata {
-            status: slot.entry.status,
-            last_modified_ms: slot.last_modified_ms,
-        }))
+        let views = self.region_views(&regions, positions).await?;
+        Ok(positions
+            .iter()
+            .map(|&pos| {
+                let (region_pos, index) = region_index(pos);
+                views
+                    .get(&region_pos)
+                    .and_then(Option::as_ref)
+                    .and_then(|view| view.slot(index))
+                    .map(|(entry, last_modified_ms)| ChunkMetadata {
+                        status: entry.status,
+                        last_modified_ms,
+                    })
+            })
+            .collect())
     }
 
     /// Decodes a stored chunk when it is persisted at `Full`.
@@ -139,56 +182,109 @@ impl RegionManager {
         height: i32,
         thread_pool: &rayon::ThreadPool,
     ) -> io::Result<Option<ChunkSnapshot>> {
-        let (compressed, last_modified_ms) = {
-            // Saves hold the write lock, so no save to this region interleaves with the read.
-            let regions = self.regions.read().await;
-            let Some(slot) = self.read_slot(&regions, pos).await? else {
-                return Ok(None);
-            };
-            if slot.entry.status != ChunkStatus::Full {
-                return Ok(None);
-            }
-            Self::validate_chunk_entry(slot.entry, slot.file_sectors)?;
-            let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
-            let mut file = File::open(self.region_path(region_pos)).await?;
-            let compressed =
-                Self::read_chunk_data(&mut file, slot.entry.sector_offset, slot.entry.size_bytes)
-                    .await?;
-            (compressed, slot.last_modified_ms)
-        };
-
-        let (sender, receiver) = oneshot::channel();
-        thread_pool.spawn(move || {
-            let result = decode_snapshot_chunk(&compressed, pos, min_y, height);
-            if sender.send(result).is_err() {
-                tracing::trace!(chunk = ?pos, "Discarding decoded snapshot after its read was canceled");
-            }
-        });
-        let chunk = receiver.await.map_err(|_| {
-            io::Error::other("snapshot decode task ended without returning a result")
-        })??;
-        Ok(Some(ChunkSnapshot::new(chunk, last_modified_ms)))
+        let mut snapshots = self
+            .read_chunk_snapshots_many(&[pos], min_y, height, thread_pool)
+            .await?;
+        Ok(snapshots.pop().flatten())
     }
 
-    /// Finds a stored slot through the open region's in-memory header, or the file on disk.
-    async fn read_slot(
+    /// Decodes several stored Full chunks. Payloads are read under one hold of the region lock,
+    /// opening each region file once; decoding happens after the lock is released.
+    ///
+    /// # Errors
+    /// Returns `InvalidData` for a corrupt payload (the slot is left untouched) and other I/O
+    /// errors when a region cannot be read.
+    pub async fn read_chunk_snapshots_many(
+        &self,
+        positions: &[ChunkPos],
+        min_y: i32,
+        height: i32,
+        thread_pool: &rayon::ThreadPool,
+    ) -> io::Result<Vec<Option<ChunkSnapshot>>> {
+        let payloads = {
+            // Saves hold the write lock, so no save to these regions interleaves with the read.
+            let regions = self.regions.read().await;
+            let views = self.region_views(&regions, positions).await?;
+            let mut files: FxHashMap<RegionPos, File> = FxHashMap::default();
+            let mut payloads = Vec::with_capacity(positions.len());
+            for &pos in positions {
+                let (region_pos, index) = region_index(pos);
+                let slot = views
+                    .get(&region_pos)
+                    .and_then(Option::as_ref)
+                    .and_then(|view| Some((view, view.slot(index)?)))
+                    .filter(|(_, (entry, _))| entry.status == ChunkStatus::Full);
+                let Some((view, (entry, last_modified_ms))) = slot else {
+                    payloads.push(None);
+                    continue;
+                };
+                Self::validate_chunk_entry(entry, view.file_sectors)?;
+                let file = match files.entry(region_pos) {
+                    Entry::Occupied(file) => file.into_mut(),
+                    Entry::Vacant(vacant) => {
+                        vacant.insert(File::open(self.region_path(region_pos)).await?)
+                    }
+                };
+                let compressed =
+                    Self::read_chunk_data(file, entry.sector_offset, entry.size_bytes).await?;
+                payloads.push(Some((pos, compressed, last_modified_ms)));
+            }
+            payloads
+        };
+
+        let mut snapshots = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            let Some((pos, compressed, last_modified_ms)) = payload else {
+                snapshots.push(None);
+                continue;
+            };
+            let (sender, receiver) = oneshot::channel();
+            thread_pool.spawn(move || {
+                let result = decode_snapshot_chunk(&compressed, pos, min_y, height);
+                if sender.send(result).is_err() {
+                    tracing::trace!(chunk = ?pos, "Discarding decoded snapshot after its read was canceled");
+                }
+            });
+            let chunk = receiver.await.map_err(|_| {
+                io::Error::other("snapshot decode task ended without returning a result")
+            })??;
+            snapshots.push(Some(ChunkSnapshot::new(chunk, last_modified_ms)));
+        }
+        Ok(snapshots)
+    }
+
+    /// Reads each distinct region of `positions` once.
+    async fn region_views(
         &self,
         regions: &FxHashMap<RegionPos, RegionHandle>,
-        pos: ChunkPos,
-    ) -> io::Result<Option<StoredSlot>> {
-        let region_pos = RegionPos::from_chunk(pos.0.x, pos.0.y);
-        let (local_x, local_z) = RegionPos::local_chunk_pos(pos.0.x, pos.0.y);
-        let index = RegionHeader::chunk_index(local_x, local_z);
+        positions: &[ChunkPos],
+    ) -> io::Result<FxHashMap<RegionPos, Option<RegionView>>> {
+        let mut views = FxHashMap::default();
+        for &pos in positions {
+            let (region_pos, _) = region_index(pos);
+            if views.contains_key(&region_pos) {
+                continue;
+            }
+            let view = self.region_view(regions, region_pos).await?;
+            views.insert(region_pos, view);
+        }
+        Ok(views)
+    }
 
+    /// A region's table through its open handle's in-memory header, or from the file on disk;
+    /// `None` when the region does not exist or has another format version.
+    async fn region_view(
+        &self,
+        regions: &FxHashMap<RegionPos, RegionHandle>,
+        region_pos: RegionPos,
+    ) -> io::Result<Option<RegionView>> {
         if let Some(handle) = regions.get(&region_pos) {
-            let entry = handle.header.entries[index];
-            return Ok(entry.exists().then(|| StoredSlot {
-                entry,
-                last_modified_ms: known_or_now(effective_last_modified(
-                    Some(&handle.last_modified),
-                    index,
-                    handle.region_mtime_ms,
-                )),
+            return Ok(Some(RegionView {
+                header: RegionHeader {
+                    entries: handle.header.entries.clone(),
+                },
+                table: Some(handle.last_modified.clone()),
+                region_mtime_ms: handle.region_mtime_ms,
                 file_sectors: handle.file_sectors,
             }));
         }
@@ -210,37 +306,25 @@ impl RegionManager {
             // The live path backs this file up and recreates it; until then nothing is stored.
             return Ok(None);
         }
-        file.seek(io::SeekFrom::Start(
-            (FILE_HEADER_SIZE + index * CHUNK_ENTRY_SIZE) as u64,
-        ))
-        .await?;
-        let mut entry_bytes = [0u8; CHUNK_ENTRY_SIZE];
-        file.read_exact(&mut entry_bytes).await?;
-        let Some(entry) = ChunkEntry::from_bytes(entry_bytes) else {
-            return Err(io::Error::new(
+        let mut table_bytes = vec![0u8; CHUNK_TABLE_SIZE];
+        file.read_exact(&mut table_bytes).await?;
+        let header = RegionHeader::from_bytes(&table_bytes).map_err(|index| {
+            io::Error::new(
                 io::ErrorKind::InvalidData,
-                "chunk table entry has an invalid status byte",
-            ));
-        };
-        if !entry.exists() {
-            return Ok(None);
-        }
-
+                format!("region chunk table entry {index} has an invalid status byte"),
+            )
+        })?;
         let metadata = file.metadata().await?;
-        let file_sectors = metadata.len().div_ceil(SECTOR_SIZE as u64) as u32;
         let table = match fs::read(self.last_modified_path(region_pos)).await {
             Ok(bytes) => LastModifiedTable::from_bytes(&bytes),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        Ok(Some(StoredSlot {
-            entry,
-            last_modified_ms: known_or_now(effective_last_modified(
-                table.as_ref(),
-                index,
-                modified_millis(&metadata),
-            )),
-            file_sectors,
+        Ok(Some(RegionView {
+            header,
+            table,
+            region_mtime_ms: modified_millis(&metadata),
+            file_sectors: metadata.len().div_ceil(SECTOR_SIZE as u64) as u32,
         }))
     }
 }
@@ -476,6 +560,70 @@ mod tests {
             .release_chunk(pos)
             .await
             .unwrap_or_else(|error| panic!("region should release: {error}"));
+        remove_directory(directory).await;
+    }
+
+    #[tokio::test]
+    async fn section_reads_match_single_reads() {
+        let directory = test_directory("snapshot-section");
+        let full_a = ChunkPos::new(0, 0);
+        let full_b = ChunkPos::new(1, 0);
+        let proto = ChunkPos::new(2, 0);
+        let missing = ChunkPos::new(3, 0);
+        let manager = RegionManager::new(&directory);
+        save(
+            &manager,
+            prepared_test_chunk(full_a, ChunkStatus::Full, SAVED_MS, Some(stone())),
+        )
+        .await;
+        save(
+            &manager,
+            prepared_test_chunk(full_b, ChunkStatus::Full, NEWER_MS, Some(dirt())),
+        )
+        .await;
+        save(
+            &manager,
+            prepared_test_chunk(proto, ChunkStatus::Empty, SAVED_MS, None),
+        )
+        .await;
+        let positions = [full_a, full_b, proto, missing];
+
+        let metadata = manager
+            .read_chunk_metadata_many(&positions)
+            .await
+            .unwrap_or_else(|error| panic!("section metadata read should succeed: {error}"));
+        let snapshots = manager
+            .read_chunk_snapshots_many(&positions, TEST_MIN_Y, TEST_HEIGHT, &test_thread_pool())
+            .await
+            .unwrap_or_else(|error| panic!("section snapshot read should succeed: {error}"));
+
+        assert_eq!(
+            metadata,
+            vec![
+                Some(ChunkMetadata {
+                    status: ChunkStatus::Full,
+                    last_modified_ms: SAVED_MS
+                }),
+                Some(ChunkMetadata {
+                    status: ChunkStatus::Full,
+                    last_modified_ms: NEWER_MS
+                }),
+                Some(ChunkMetadata {
+                    status: ChunkStatus::Empty,
+                    last_modified_ms: SAVED_MS
+                }),
+                None,
+            ]
+        );
+        let blocks: Vec<_> = snapshots
+            .iter()
+            .map(|snapshot| {
+                snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.chunk().sections().get_relative_block(0, 0, 0))
+            })
+            .collect();
+        assert_eq!(blocks, vec![Some(stone()), Some(dirt()), None, None]);
         remove_directory(directory).await;
     }
 
