@@ -162,6 +162,14 @@ impl BlockRandomPositionGenerator {
     clippy::trivially_copy_pass_by_ref,
     reason = "FullChunkRef is a borrowed capability with a conventional shared-receiver API"
 )]
+impl<'a> FullChunkRef<'a> {
+    /// Returns the underlying chunk storage for read access.
+    #[must_use]
+    pub const fn chunk(&self) -> &'a Chunk {
+        self.chunk
+    }
+}
+
 impl FullChunkRef<'_> {
     pub(crate) const fn from_full_context(chunk: &Chunk) -> FullChunkRef<'_> {
         FullChunkRef { chunk }
@@ -1017,11 +1025,7 @@ impl FullChunkRef<'_> {
     /// Gets the first available Y coordinate for a heightmap column.
     #[must_use]
     pub fn get_height(&self, heightmap_type: HeightmapType, local_x: usize, local_z: usize) -> i32 {
-        self.chunk
-            .heightmaps
-            .read()
-            .get_final(heightmap_type)
-            .get_first_available(local_x, local_z)
+        self.chunk.get_height(heightmap_type, local_x, local_z)
     }
 
     /// Gets the section index for a given Y coordinate.
@@ -1646,6 +1650,7 @@ impl FullChunkRef<'_> {
             let is_empty = section_guard.is_empty();
             break (old_state, was_empty, is_empty, detached_block_entity);
         };
+        self.chunk.touch_last_modified();
 
         let min_y = self.min_y();
         let sections = &self.chunk.sections;

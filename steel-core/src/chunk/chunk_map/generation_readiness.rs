@@ -252,6 +252,7 @@ impl ChunkMap {
         }
         for publication in publications {
             if let Some(holder) = self.validate_full_publication(&publication) {
+                Self::stamp_generated_full_chunk(&holder);
                 contributor_updates.insert(publication.pos, Some(Arc::clone(&holder)));
                 activation_holders.insert(publication.pos, holder);
             }
@@ -361,6 +362,16 @@ impl ChunkMap {
             return None;
         }
         Some(holder)
+    }
+
+    /// Records a generation time on a chunk whose Full status was produced by generation.
+    fn stamp_generated_full_chunk(holder: &ChunkHolder) {
+        let Some(chunk) = holder.try_chunk(ChunkStatus::Full) else {
+            return;
+        };
+        if !chunk.loaded_full_from_storage() {
+            chunk.touch_last_modified();
+        }
     }
 
     pub(super) fn validate_full_publication(

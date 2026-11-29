@@ -19,6 +19,7 @@ mod data;
 pub(crate) mod full_chunk_readiness;
 pub(crate) mod gameplay_chunk_lookup_cache;
 pub mod heightmap;
+pub mod last_modified;
 pub mod light;
 /// Tracks the chunks that are visible to a player.
 pub mod player_chunk_view;

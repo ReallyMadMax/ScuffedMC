@@ -2,7 +2,7 @@
 use std::fmt::{self, Formatter};
 use std::sync::{
     Arc, OnceLock, Weak,
-    atomic::{AtomicBool, AtomicI64, Ordering},
+    atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering},
 };
 
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
@@ -24,6 +24,7 @@ use crate::block_entity::{BlockEntityLookup, BlockEntityStorage, SharedBlockEnti
 use crate::chunk::{
     full_chunk::FullChunkRuntime,
     heightmap::{ChunkHeightmaps, HeightmapType},
+    last_modified::{UNKNOWN_LAST_MODIFIED_MS, unix_millis_now},
     light::{
         ChunkLightData, ChunkSkyLightSources, LightSectionEmptinessChange,
         has_different_light_properties,
@@ -82,6 +83,10 @@ pub struct Chunk {
     pub dirty: AtomicBool,
     /// Total game ticks this chunk spent as a natural-spawn candidate.
     inhabited_time: AtomicI64,
+    /// Unix milliseconds of the last block-state change, or `UNKNOWN_LAST_MODIFIED_MS`.
+    last_modified_ms: AtomicU64,
+    /// Whether this chunk was rehydrated from storage already at Full status.
+    loaded_full_from_storage: bool,
     /// Heightmaps retained across every generation phase.
     pub(crate) heightmaps: SyncRwLock<ChunkHeightmaps>,
     /// The minimum Y coordinate of the world this chunk belongs to.
@@ -132,6 +137,8 @@ impl Chunk {
             pos,
             dirty: AtomicBool::new(true), // New chunks are always dirty
             inhabited_time: AtomicI64::new(0),
+            last_modified_ms: AtomicU64::new(UNKNOWN_LAST_MODIFIED_MS),
+            loaded_full_from_storage: false,
             heightmaps: SyncRwLock::new(ChunkHeightmaps::empty()),
             min_y,
             height,
@@ -189,6 +196,8 @@ impl Chunk {
             pos,
             dirty: AtomicBool::new(false),
             inhabited_time: AtomicI64::new(inhabited_time),
+            last_modified_ms: AtomicU64::new(UNKNOWN_LAST_MODIFIED_MS),
+            loaded_full_from_storage: status == ChunkStatus::Full,
             heightmaps: SyncRwLock::new(heightmaps),
             min_y,
             height,
@@ -265,6 +274,38 @@ impl Chunk {
     /// Clears the dirty flag.
     pub fn clear_dirty(&self) {
         self.dirty.store(false, Ordering::Release);
+    }
+
+    /// Returns the Unix milliseconds of the last block-state change, or `None` when unknown.
+    #[must_use]
+    pub fn last_modified_ms(&self) -> Option<u64> {
+        let modified = self.last_modified_ms.load(Ordering::Acquire);
+        (modified != UNKNOWN_LAST_MODIFIED_MS).then_some(modified)
+    }
+
+    /// Records the Unix milliseconds of the last block-state change.
+    pub(crate) fn set_last_modified_ms(&self, modified_ms: u64) {
+        self.last_modified_ms.store(modified_ms, Ordering::Release);
+    }
+
+    /// Records now as the last block-state change.
+    pub(crate) fn touch_last_modified(&self) {
+        self.set_last_modified_ms(unix_millis_now());
+    }
+
+    /// Returns whether this chunk was rehydrated from storage already at Full status.
+    #[must_use]
+    pub const fn loaded_full_from_storage(&self) -> bool {
+        self.loaded_full_from_storage
+    }
+
+    /// Returns the height of the first available final heightmap value for a column.
+    #[must_use]
+    pub fn get_height(&self, heightmap_type: HeightmapType, local_x: usize, local_z: usize) -> i32 {
+        self.heightmaps
+            .read()
+            .get_final(heightmap_type)
+            .get_first_available(local_x, local_z)
     }
 
     /// Returns the total game ticks this chunk spent as a natural-spawn candidate.
