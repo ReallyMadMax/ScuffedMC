@@ -1,5 +1,6 @@
 //! Level-of-detail data in the Distant Horizons format.
 
+pub mod column;
 pub mod data_point;
 pub mod dto;
 pub mod mapping;

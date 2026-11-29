@@ -299,13 +299,22 @@ impl Chunk {
         self.loaded_full_from_storage
     }
 
-    /// Returns the height of the first available final heightmap value for a column.
+    /// Returns the first available Y of a column in a final heightmap, or `None` when this
+    /// chunk does not carry that heightmap.
     #[must_use]
-    pub fn get_height(&self, heightmap_type: HeightmapType, local_x: usize, local_z: usize) -> i32 {
+    pub fn try_get_height(
+        &self,
+        heightmap_type: HeightmapType,
+        local_x: usize,
+        local_z: usize,
+    ) -> Option<i32> {
+        if !HeightmapType::final_types().contains(&heightmap_type) {
+            return None;
+        }
         self.heightmaps
             .read()
-            .get_final(heightmap_type)
-            .get_first_available(local_x, local_z)
+            .get(heightmap_type)
+            .map(|heightmap| heightmap.get_first_available(local_x, local_z))
     }
 
     /// Returns the total game ticks this chunk spent as a natural-spawn candidate.

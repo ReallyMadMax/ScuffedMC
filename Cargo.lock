@@ -2978,6 +2978,7 @@ version = "0.17.1+mc26.3"
 dependencies = [
  "rustc-hash 2.1.3",
  "serde",
+ "steel-core",
  "steel-registry",
  "steel-utils",
  "thiserror",

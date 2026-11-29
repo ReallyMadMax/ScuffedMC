@@ -497,6 +497,14 @@ impl Sections {
         })
     }
 
+    /// Returns the index of the lowest section that holds any non-air block.
+    #[must_use]
+    pub fn lowest_filled_section_index(&self) -> Option<usize> {
+        self.sections
+            .iter()
+            .position(|section| !section.read().is_empty())
+    }
+
     /// Reads an entire column at `(x, z)` across all sections into a caller-owned buffer.
     ///
     /// Holds each section's read lock once for 16 Y reads instead of acquiring
@@ -1396,5 +1404,24 @@ mod tests {
 
         assert_eq!(old_state, air);
         assert_eq!(section.non_empty_block_count(), 1);
+    }
+
+    #[test]
+    fn lowest_filled_section_index_skips_empty_sections() {
+        const SECTION_COUNT: usize = 3;
+        init_test_behaviors();
+        let stone = vanilla_blocks::STONE.default_state();
+        let sections = Sections::from_owned(
+            (0..SECTION_COUNT)
+                .map(|_| ChunkSection::new_empty())
+                .collect::<Vec<_>>()
+                .into_boxed_slice(),
+        );
+        assert_eq!(sections.lowest_filled_section_index(), None);
+
+        sections.set_relative_block(0, 40, 0, stone);
+        sections.set_relative_block(0, 20, 0, stone);
+
+        assert_eq!(sections.lowest_filled_section_index(), Some(1));
     }
 }
