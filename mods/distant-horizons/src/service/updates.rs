@@ -212,7 +212,16 @@ fn spawn_update(service: Arc<DhService>, world: Arc<World>, section: SectionPos)
         };
         let world_key = world.key.clone();
         let level_key = level_key(&world);
-        match build_dto(world, section, mode, last_modified_ms, true).await {
+        match build_dto(
+            &service.build_gate,
+            world,
+            section,
+            mode,
+            last_modified_ms,
+            true,
+        )
+        .await
+        {
             Ok(dto) => service.deliver_update(&world_key, &level_key, section, &dto),
             Err(error) => log::warn!("Distant Horizons update for {section:?} failed: {error}"),
         }

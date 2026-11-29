@@ -5,7 +5,9 @@
 //! that needs sending is decoded and built, on a blocking thread.
 
 use std::io;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::thread;
 
 use steel_core::chunk::Chunk;
 use steel_core::chunk::last_modified::unix_millis_now;
@@ -13,6 +15,7 @@ use steel_core::chunk::status::ChunkStatus;
 use steel_core::chunk_saver::ChunkSnapshot;
 use steel_core::world::World;
 use steel_utils::ChunkPos;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task;
 use uuid::Uuid;
 
@@ -162,14 +165,51 @@ fn build_section(
     builder.encode(section, last_modified_ms, apply_to_parent)
 }
 
-/// Loads and builds a section's DTO, decoding on a blocking thread.
+/// Caps how many sections are decoded and built at once, so DH traffic cannot starve
+/// worldgen, chunk I/O or the tick of the shared pools it runs on.
+pub(crate) struct BuildGate {
+    semaphore: Arc<Semaphore>,
+}
+
+impl BuildGate {
+    /// A gate allowing `permits` concurrent builds (at least one).
+    pub(crate) fn new(permits: usize) -> Self {
+        Self {
+            semaphore: Arc::new(Semaphore::new(permits.max(1))),
+        }
+    }
+
+    /// A gate allowing half of this machine's hardware threads.
+    pub(crate) fn for_this_machine() -> Self {
+        let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+        Self::new(threads / 2)
+    }
+
+    /// Build slots free right now.
+    #[cfg(test)]
+    pub(crate) fn permits(&self) -> usize {
+        self.semaphore.available_permits()
+    }
+
+    /// Waits for a build slot.
+    pub(crate) async fn acquire(&self) -> io::Result<OwnedSemaphorePermit> {
+        Arc::clone(&self.semaphore)
+            .acquire_owned()
+            .await
+            .map_err(io::Error::other)
+    }
+}
+
+/// Loads and builds a section's DTO, decoding on a blocking thread, once a build slot is free.
 pub(crate) async fn build_dto(
+    gate: &BuildGate,
     world: Arc<World>,
     section: SectionPos,
     mode: ColumnMode,
     last_modified_ms: u64,
     apply_to_parent: bool,
 ) -> io::Result<Vec<u8>> {
+    let _permit = gate.acquire().await?;
     let sources = load_sources(&world, section).await?;
     task::spawn_blocking(move || {
         build_section(
@@ -198,6 +238,7 @@ pub(crate) enum RequestOutcome {
 }
 
 async fn request_outcome(
+    gate: &BuildGate,
     world: Arc<World>,
     request: &ValidatedRequest,
     mode: ColumnMode,
@@ -210,7 +251,7 @@ async fn request_outcome(
         Classified::Missing => RequestOutcome::Missing,
         Classified::Unchanged => RequestOutcome::Unchanged,
         Classified::Build { last_modified_ms } => {
-            match build_dto(world, request.section, mode, last_modified_ms, false).await {
+            match build_dto(gate, world, request.section, mode, last_modified_ms, false).await {
                 Ok(dto) => RequestOutcome::Built(dto),
                 Err(error) => RequestOutcome::Failed(error),
             }
@@ -296,7 +337,7 @@ pub(crate) fn spawn_request(
     let runtime = Arc::clone(&world.chunk_map.chunk_runtime);
     let mode = service.config.column_mode;
     runtime.spawn(async move {
-        let outcome = request_outcome(world, &request, mode).await;
+        let outcome = request_outcome(&service.build_gate, world, &request, mode).await;
         finish_request(&service, player_uuid, &request, outcome);
     });
 }
@@ -307,6 +348,8 @@ mod tests {
     use std::sync::Weak;
     use std::time::{Duration, Instant};
 
+    use tokio::time::timeout;
+
     use steel_core::behavior::init_behaviors;
     use steel_core::chunk::Chunk;
     use steel_core::chunk::section::{ChunkSection, Sections};
@@ -314,7 +357,7 @@ mod tests {
     use steel_utils::ChunkPos;
     use uuid::Uuid;
 
-    use super::{RequestOutcome, SectionBuilder, finish_request};
+    use super::{BuildGate, RequestOutcome, SectionBuilder, finish_request};
     use crate::config::{ColumnMode, DhConfig};
     use crate::lod::SectionPos;
     use crate::lod::data_point::{GEN_STEP_EMPTY, GEN_STEP_LIGHT, SectionColumns};
@@ -389,6 +432,29 @@ mod tests {
 
     fn encoded(message: &ServerMessage) -> Box<[u8]> {
         message.encode().unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    #[tokio::test]
+    async fn build_gate_limits_concurrent_builds() {
+        const WAIT: Duration = Duration::from_millis(20);
+        let gate = BuildGate::new(1);
+
+        let first = gate
+            .acquire()
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            timeout(WAIT, gate.acquire()).await.is_err(),
+            "a second build waits while the only permit is held"
+        );
+
+        drop(first);
+        assert!(timeout(WAIT, gate.acquire()).await.is_ok());
+    }
+
+    #[test]
+    fn default_gate_allows_at_least_one_build() {
+        assert!(BuildGate::for_this_machine().permits() >= 1);
     }
 
     #[test]

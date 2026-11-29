@@ -70,6 +70,8 @@ pub struct DhService {
     pub(crate) sessions: DhSessions,
     /// Sections changed since their last pushed update.
     pub(crate) dirty: updates::DirtySections,
+    /// Caps concurrent section builds.
+    pub(crate) build_gate: build::BuildGate,
 }
 
 impl DhService {
@@ -81,6 +83,7 @@ impl DhService {
             config,
             sessions: DhSessions::default(),
             dirty: updates::DirtySections::default(),
+            build_gate: build::BuildGate::for_this_machine(),
         }
     }
 
