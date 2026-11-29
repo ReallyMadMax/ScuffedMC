@@ -199,6 +199,43 @@ fn insert_active_full_holder_with_ticks(
     holder
 }
 
+/// A Full holder whose chunk was produced by generation (not loaded from storage), with an
+/// optional block written through the worldgen path at local (0, 0, 0) before publication.
+fn generated_full_holder(
+    world: &Arc<World>,
+    pos: ChunkPos,
+    worldgen_block: Option<BlockStateId>,
+) -> Arc<ChunkHolder> {
+    let min_y = world.chunk_map.world_gen_context.min_y();
+    let height = world.chunk_map.world_gen_context.height();
+    let sections = (0..height / 16)
+        .map(|_| ChunkSection::new_empty())
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
+    let chunk = Chunk::new(
+        Sections::from_owned(sections),
+        pos,
+        min_y,
+        height,
+        Arc::downgrade(world),
+    );
+    if let Some(block) = worldgen_block {
+        chunk.sections().set_relative_block(0, 0, 0, block);
+    }
+    let _ = chunk.promote_to_full();
+    let holder = Arc::new(ChunkHolder::new_with_full_publications(
+        pos,
+        ChunkTicketLevel::FULL_CHUNK,
+        None,
+        min_y,
+        height,
+        Arc::downgrade(&world.chunk_map.full_publications),
+    ));
+    holder.insert_chunk(chunk, ChunkStatus::Full);
+    let _ = world.chunk_map.chunks.insert_sync(pos, Arc::clone(&holder));
+    holder
+}
+
 fn assert_postprocessing_drained(holder: &ChunkHolder) {
     let chunk = holder
         .try_full_chunk()
@@ -299,3 +336,4 @@ mod scheduled_ticks;
 mod simulation_tickets;
 mod tickets_generation_readiness;
 mod timed_simulation;
+mod world_listeners;

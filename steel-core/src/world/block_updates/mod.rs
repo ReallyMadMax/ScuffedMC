@@ -286,6 +286,10 @@ impl World {
             return;
         }
 
+        if let Some(listeners) = self.listeners() {
+            listeners.block_changed(self, pos);
+        }
+
         let chunk_pos = Self::chunk_pos_for_block(pos);
         if flags.contains(UpdateFlags::UPDATE_CLIENTS)
             && self.chunk_map.is_block_ticking_full_chunk_loaded(chunk_pos)

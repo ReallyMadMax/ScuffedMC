@@ -7,34 +7,6 @@ fn full_chunk(holder: &ChunkHolder) -> FullChunkRef<'_> {
         .unwrap_or_else(|| panic!("test holder should be Full"))
 }
 
-fn generated_full_holder(world: &Arc<World>, pos: ChunkPos) -> Arc<ChunkHolder> {
-    let min_y = world.chunk_map.world_gen_context.min_y();
-    let height = world.chunk_map.world_gen_context.height();
-    let sections = (0..height / 16)
-        .map(|_| ChunkSection::new_empty())
-        .collect::<Vec<_>>()
-        .into_boxed_slice();
-    let chunk = Chunk::new(
-        Sections::from_owned(sections),
-        pos,
-        min_y,
-        height,
-        Arc::downgrade(world),
-    );
-    let _ = chunk.promote_to_full();
-    let holder = Arc::new(ChunkHolder::new_with_full_publications(
-        pos,
-        ChunkTicketLevel::FULL_CHUNK,
-        None,
-        min_y,
-        height,
-        Arc::downgrade(&world.chunk_map.full_publications),
-    ));
-    holder.insert_chunk(chunk, ChunkStatus::Full);
-    let _ = world.chunk_map.chunks.insert_sync(pos, Arc::clone(&holder));
-    holder
-}
-
 #[test]
 fn live_block_change_updates_last_modified() {
     init_vanilla_registry();
@@ -83,7 +55,7 @@ fn unchanged_block_write_keeps_last_modified() {
 fn generated_full_chunk_has_last_modified() {
     let world_fixture = fresh_test_world("last_modified_generated_full");
     let world = &world_fixture.world;
-    let holder = generated_full_holder(world, ChunkPos::new(4, 4));
+    let holder = generated_full_holder(world, ChunkPos::new(4, 4), None);
     let before = unix_millis_now();
 
     world

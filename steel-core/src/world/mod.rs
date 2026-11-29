@@ -5,7 +5,7 @@ use std::{
     ops::ControlFlow,
     path::Path,
     sync::{
-        Arc, LazyLock, Weak,
+        Arc, LazyLock, OnceLock, Weak,
         atomic::{AtomicBool, AtomicI8, Ordering},
     },
     time::Duration,
@@ -124,6 +124,7 @@ pub mod explosion;
 pub mod game_event;
 mod level_effects;
 mod level_reader;
+mod listeners;
 mod player_index;
 pub(crate) mod player_spawn_finder;
 mod portals;
@@ -162,6 +163,8 @@ pub use explosion::{
 };
 pub(crate) use explosion::{ExplosionBlockReader, ImmutableExplosionBlockCalculator};
 pub use level_reader::{LevelAccessor, LevelReader, ScheduledTickAccess};
+pub(crate) use listeners::WorldListeners;
+pub use listeners::{WorldListener, WorldListenerRegistry};
 pub use player_index::{PlayerAreaMap, PlayerMap};
 pub use raycast::{ClipBlockShape, ClipFluid, ClipHitResult, RaytraceAction};
 #[cfg(test)]
@@ -300,6 +303,8 @@ pub struct World {
     /// Central runtime entity ownership and lookup.
     entity_manager: WorldEntityManager,
     domain_entity_directory: SyncRwLock<Option<Arc<DomainEntityDirectory>>>,
+    /// Mod listeners, installed once by the server before it runs.
+    listeners: OnceLock<WorldListeners>,
     /// World-global ordered block-entity ticker phase.
     block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers,
     /// Physical entries retained by this world's chunk-owned game-event registries.
@@ -468,6 +473,7 @@ impl World {
                 neighbor_updater: CollectingNeighborUpdater::new(max_chained_neighbor_updates),
                 entity_manager: WorldEntityManager::new(),
                 domain_entity_directory: SyncRwLock::new(None),
+                listeners: OnceLock::new(),
                 block_entity_tickers: block_entity_ticker::WorldBlockEntityTickers::new(),
                 game_event_listener_count: GameEventListenerCount::shared(),
                 entity_tracker: EntityTracker::new(),
@@ -512,6 +518,16 @@ impl World {
             Ok(count) => *total_saved += count,
             Err(e) => log::error!("Failed to save world chunks: {e}"),
         }
+    }
+
+    /// Installs the server's mod listeners; returns `false` when listeners were already set.
+    pub(crate) fn install_listeners(&self, listeners: WorldListeners) -> bool {
+        self.listeners.set(listeners).is_ok()
+    }
+
+    /// Returns the installed mod listeners, if any.
+    pub(crate) fn listeners(&self) -> Option<&WorldListeners> {
+        self.listeners.get()
     }
 
     /// Returns the domain this loaded world belongs to.

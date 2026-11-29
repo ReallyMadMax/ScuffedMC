@@ -674,7 +674,9 @@ impl Server {
         let ServerExtensions {
             commands: command_registry,
             channels,
+            world_listeners,
         } = extensions;
+        let world_listeners = world_listeners.freeze();
         let channels = channels
             .freeze()
             .map_err(|error| format!("failed to register plugin channels: {error}"))?;
@@ -805,6 +807,12 @@ impl Server {
             )
             .await
             .map_err(|e| format!("failed to create world {}: {e}", world_entry.key))?;
+            if !world.install_listeners(world_listeners.clone()) {
+                return Err(format!(
+                    "world {} already had mod listeners installed",
+                    world_entry.key
+                ));
+            }
             Ok(world)
         };
         let mut spawn_worlds = Vec::with_capacity(resolved_worlds.worlds.len());
