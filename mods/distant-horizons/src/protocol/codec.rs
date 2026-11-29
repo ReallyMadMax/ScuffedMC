@@ -111,6 +111,16 @@ impl<'a> DhReader<'a> {
         String::from_utf8(bytes.to_vec()).map_err(|_| DhDecodeError::InvalidUtf8)
     }
 
+    /// Reads an `i32`-length-prefixed byte array.
+    pub fn read_bytes(&mut self) -> Result<&'a [u8], DhDecodeError> {
+        let length = usize::try_from(self.read_i32()?).map_err(|_| DhDecodeError::UnexpectedEnd)?;
+        let Some((bytes, rest)) = self.remaining.split_at_checked(length) else {
+            return Err(DhDecodeError::UnexpectedEnd);
+        };
+        self.remaining = rest;
+        Ok(bytes)
+    }
+
     /// Succeeds only when every byte was consumed.
     pub const fn finish(self) -> Result<(), DhDecodeError> {
         if self.remaining.is_empty() {
