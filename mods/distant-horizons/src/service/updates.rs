@@ -147,7 +147,11 @@ impl DhService {
                     dto_buffer_id: buffer_id,
                 },
             };
-            if let Err(error) = session.outgoing.push_payload(buffer_id, dto, &update) {
+            if let Err(error) =
+                session
+                    .outgoing
+                    .push_payload(buffer_id, dto.to_vec(), &update, None)
+            {
                 log::warn!("Dropping unencodable Distant Horizons update: {error}");
             }
         });

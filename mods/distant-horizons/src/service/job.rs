@@ -8,8 +8,6 @@ use steel_core::server::jobs::{JobPoll, ServerJob, ServerJobContext};
 
 use super::DhService;
 use crate::DH_CHANNEL;
-use crate::session::DhSession;
-use crate::session::outgoing::tick_budget_bytes;
 
 /// One player's encoded messages for this tick.
 pub(crate) type PlayerSends = (Arc<Player>, Vec<Box<[u8]>>);
@@ -42,14 +40,6 @@ impl ServerJob for DhServiceJob {
     }
 }
 
-/// Takes this tick's messages from a session, up to its bandwidth budget.
-pub(crate) fn drain_session(session: &mut DhSession) -> Vec<Box<[u8]>> {
-    let budget = session
-        .merged
-        .and_then(|merged| tick_budget_bytes(merged.player_bandwidth_limit));
-    session.outgoing.drain_budget(budget)
-}
-
 /// Prunes finished sessions and takes every live player's messages for this tick, so they are
 /// sent without holding the session lock.
 pub(crate) fn take_sends(service: &DhService) -> Vec<PlayerSends> {
@@ -59,7 +49,7 @@ pub(crate) fn take_sends(service: &DhService) -> Vec<PlayerSends> {
         let Some(player) = session.player.upgrade() else {
             return;
         };
-        let bodies = drain_session(session);
+        let bodies = session.drain();
         if !bodies.is_empty() {
             sends.push((player, bodies));
         }
@@ -73,13 +63,13 @@ mod tests {
 
     use uuid::Uuid;
 
-    use super::{drain_session, take_sends};
+    use super::take_sends;
     use crate::config::DhConfig;
     use crate::protocol::messages::{FullDataPayload, ServerMessage};
     use crate::protocol::session_config::SessionConfig;
     use crate::service::DhService;
     use crate::session::DhSession;
-    use crate::session::outgoing::MAX_SPLIT_BYTES;
+    use crate::session::outgoing::SPLIT_OVERHEAD_BYTES;
 
     const QUEUED_BYTES: usize = 100 * 1024;
     const BANDWIDTH_KBPS: i32 = 500;
@@ -94,11 +84,12 @@ mod tests {
             .outgoing
             .push_payload(
                 0,
-                &vec![0; QUEUED_BYTES],
+                vec![0; QUEUED_BYTES],
                 &ServerMessage::FullDataSourceResponse {
                     request_id: 1,
                     payload: Some(FullDataPayload { dto_buffer_id: 0 }),
                 },
+                None,
             )
             .unwrap_or_else(|error| panic!("{error}"));
         session
@@ -108,14 +99,11 @@ mod tests {
     fn job_respects_bandwidth_budget() {
         let mut session = queued_session();
 
-        let sent: usize = drain_session(&mut session)
-            .iter()
-            .map(|body| body.len())
-            .sum();
+        let sent: usize = session.drain().iter().map(|body| body.len()).sum();
 
         assert!(sent > 0);
         assert!(
-            sent <= 25_001 + MAX_SPLIT_BYTES + 64,
+            sent <= 25_001 + SPLIT_OVERHEAD_BYTES,
             "sent {sent} bytes in one tick"
         );
         assert!(!session.outgoing.is_empty());

@@ -150,7 +150,9 @@ impl DhService {
                 None
             }
             ClientMessage::Cancel { request_id } => {
-                session.cancelled.insert(request_id);
+                if session.in_flight.contains(&request_id) {
+                    session.cancelled.insert(request_id);
+                }
                 None
             }
             ClientMessage::CloseReason(reason) => {
@@ -180,13 +182,16 @@ impl DhService {
                     &self.config,
                     Instant::now(),
                 ) {
-                    Ok(()) => Some(ValidatedRequest {
-                        request_id,
-                        world: ctx.player_world.clone(),
-                        section,
-                        client_timestamp_ms,
-                        is_sync: client_timestamp_ms.is_some(),
-                    }),
+                    Ok(()) => {
+                        session.in_flight.insert(request_id);
+                        Some(ValidatedRequest {
+                            request_id,
+                            world: ctx.player_world.clone(),
+                            section,
+                            client_timestamp_ms,
+                            is_sync: client_timestamp_ms.is_some(),
+                        })
+                    }
                     Err(kind) => {
                         queue(
                             session,
@@ -282,7 +287,7 @@ mod tests {
         service
             .sessions
             .with_session(context().player_uuid, |session| {
-                session.outgoing.drain_budget(None)
+                session.outgoing.drain(None).bodies
             })
             .unwrap_or_default()
     }
@@ -356,6 +361,39 @@ mod tests {
         assert_eq!(request.section, section);
         assert!(!request.is_sync);
         assert!(queued(&service).is_empty());
+    }
+
+    #[test]
+    fn cancel_is_ignored_for_requests_not_in_flight() {
+        let service = ready_service();
+        let ctx = context();
+        let cancel = |request_id: i32| message(5, |writer| writer.write_i32(request_id));
+
+        service.process(&ctx, &cancel(999));
+        let request = service.process(
+            &ctx,
+            &fetch(SectionPos {
+                detail: 6,
+                x: 0,
+                z: 0,
+            }),
+        );
+        service.process(&ctx, &cancel(REQUEST_ID));
+
+        assert!(request.is_some());
+        let cancelled = service
+            .sessions
+            .with_session(ctx.player_uuid, |session| {
+                let mut ids: Vec<i32> = session.cancelled.iter().copied().collect();
+                ids.sort_unstable();
+                ids
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            cancelled,
+            vec![REQUEST_ID],
+            "only the in-flight request is cancelled"
+        );
     }
 
     #[test]

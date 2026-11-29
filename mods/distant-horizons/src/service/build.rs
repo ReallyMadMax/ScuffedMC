@@ -26,6 +26,7 @@ use crate::lod::dto::encode_dto;
 use crate::lod::mapping::IdMapping;
 use crate::lod::section_pos::CHUNKS_PER_SECTION;
 use crate::protocol::messages::{DhExceptionKind, FullDataPayload, ServerMessage};
+use crate::session::outgoing::RequestSlot;
 
 /// Accumulates a section's columns chunk by chunk.
 pub(crate) struct SectionBuilder {
@@ -230,13 +231,15 @@ pub(crate) fn finish_request(
             request.section
         );
     }
+    let slot = if request.is_sync {
+        RequestSlot::Sync
+    } else {
+        RequestSlot::Fetch
+    };
     service.sessions.with_session(player_uuid, |session| {
-        if request.is_sync {
-            session.sync_limiter.release();
-        } else {
-            session.fetch_limiter.release();
-        }
+        session.in_flight.remove(&request.request_id);
         if session.cancelled.remove(&request.request_id) {
+            session.release(slot);
             return;
         }
         let rejected = ServerMessage::Exception {
@@ -245,14 +248,20 @@ pub(crate) fn finish_request(
             message: String::new(),
         };
         match outcome {
-            RequestOutcome::Missing | RequestOutcome::Failed(_) => queue(session, &rejected),
-            RequestOutcome::Unchanged => queue(
-                session,
-                &ServerMessage::FullDataSourceResponse {
-                    request_id: request.request_id,
-                    payload: None,
-                },
-            ),
+            RequestOutcome::Missing | RequestOutcome::Failed(_) => {
+                queue(session, &rejected);
+                session.release(slot);
+            }
+            RequestOutcome::Unchanged => {
+                queue(
+                    session,
+                    &ServerMessage::FullDataSourceResponse {
+                        request_id: request.request_id,
+                        payload: None,
+                    },
+                );
+                session.release(slot);
+            }
             RequestOutcome::Built(dto) => {
                 let buffer_id = session.take_buffer_id();
                 let response = ServerMessage::FullDataSourceResponse {
@@ -261,9 +270,16 @@ pub(crate) fn finish_request(
                         dto_buffer_id: buffer_id,
                     }),
                 };
-                if let Err(error) = session.outgoing.push_payload(buffer_id, &dto, &response) {
+                // The slot is freed when the response is sent, so requests cannot outrun the
+                // bandwidth limit.
+                if let Err(error) =
+                    session
+                        .outgoing
+                        .push_payload(buffer_id, dto, &response, Some(slot))
+                {
                     log::warn!("Dropping unencodable Distant Horizons payload: {error}");
                     queue(session, &rejected);
+                    session.release(slot);
                 }
             }
         }
@@ -367,7 +383,7 @@ mod tests {
     fn replies(service: &DhService, uuid: Uuid) -> Vec<Box<[u8]>> {
         service
             .sessions
-            .with_session(uuid, |session| session.outgoing.drain_budget(None))
+            .with_session(uuid, DhSession::drain)
             .unwrap_or_default()
     }
 
@@ -456,7 +472,12 @@ mod tests {
             RequestOutcome::Built(vec![1, 2, 3]),
         );
 
+        assert!(
+            !slot_released(&service, uuid),
+            "the slot waits for the response to be sent"
+        );
         let replies = replies(&service, uuid);
+        assert!(slot_released(&service, uuid));
         assert_eq!(replies.len(), 2, "one split, then the response");
         assert_eq!(
             replies[1],
@@ -472,6 +493,7 @@ mod tests {
         let uuid = Uuid::from_u128(5);
         let service = service_with_slot_taken(uuid);
         service.sessions.with_session(uuid, |session| {
+            session.in_flight.insert(REQUEST_ID);
             session.cancelled.insert(REQUEST_ID);
         });
 

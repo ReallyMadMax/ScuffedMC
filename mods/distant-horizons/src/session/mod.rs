@@ -13,7 +13,7 @@ use steel_utils::locks::SyncMutex;
 use uuid::Uuid;
 
 use self::limiter::RequestLimiter;
-use self::outgoing::OutgoingQueue;
+use self::outgoing::{OutgoingQueue, RequestSlot, tick_budget_bytes};
 use crate::protocol::session_config::SessionConfig;
 
 /// One player's DH session.
@@ -28,7 +28,9 @@ pub struct DhSession {
     pub fetch_limiter: RequestLimiter,
     /// Caps sync-on-load requests (with a client timestamp).
     pub sync_limiter: RequestLimiter,
-    /// Requests the client cancelled while they were being built.
+    /// Requests that passed their checks and have no reply queued yet.
+    pub in_flight: FxHashSet<i32>,
+    /// In-flight requests the client cancelled; always a subset of `in_flight`.
     pub cancelled: FxHashSet<i32>,
     /// Next split buffer id.
     pub next_buffer_id: i32,
@@ -48,6 +50,7 @@ impl DhSession {
             level_keys: FxHashMap::default(),
             fetch_limiter: RequestLimiter::new(1),
             sync_limiter: RequestLimiter::new(1),
+            in_flight: FxHashSet::default(),
             cancelled: FxHashSet::default(),
             next_buffer_id: 0,
             outgoing: OutgoingQueue::default(),
@@ -66,6 +69,27 @@ impl DhSession {
         let id = self.next_buffer_id;
         self.next_buffer_id = self.next_buffer_id.wrapping_add(1);
         id
+    }
+
+    /// Takes this tick's messages within the session's bandwidth budget, freeing the rate-limit
+    /// slots of responses that were sent.
+    pub fn drain(&mut self) -> Vec<Box<[u8]>> {
+        let budget = self
+            .merged
+            .and_then(|merged| tick_budget_bytes(merged.player_bandwidth_limit));
+        let drained = self.outgoing.drain(budget);
+        for slot in drained.released {
+            self.release(slot);
+        }
+        drained.bodies
+    }
+
+    /// Frees a request's rate-limit slot.
+    pub const fn release(&mut self, slot: RequestSlot) {
+        match slot {
+            RequestSlot::Fetch => self.fetch_limiter.release(),
+            RequestSlot::Sync => self.sync_limiter.release(),
+        }
     }
 
     /// Whether the session can be dropped: its player left, or it was closed and its last
@@ -135,7 +159,12 @@ mod tests {
 
     use uuid::Uuid;
 
+    use std::time::{Duration, Instant};
+
+    use super::limiter::RequestLimiter;
+    use super::outgoing::RequestSlot;
     use super::{DhSession, DhSessions};
+    use crate::protocol::messages::ServerMessage;
 
     #[test]
     fn prune_removes_sessions_of_dropped_players() {
@@ -154,6 +183,30 @@ mod tests {
 
         assert_eq!(session.take_buffer_id(), i32::MAX);
         assert_eq!(session.take_buffer_id(), i32::MIN);
+    }
+
+    #[test]
+    fn drain_releases_slots_of_sent_responses() {
+        let mut session = DhSession::new(Weak::new());
+        session.fetch_limiter = RequestLimiter::new(1);
+        let start = Instant::now();
+        assert!(session.fetch_limiter.try_acquire(start));
+        session
+            .outgoing
+            .push_payload(
+                0,
+                vec![1, 2, 3],
+                &ServerMessage::CloseReason(String::new()),
+                Some(RequestSlot::Fetch),
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
+
+        assert_eq!(session.drain().len(), 2);
+        assert!(
+            session
+                .fetch_limiter
+                .try_acquire(start + Duration::from_millis(1_001))
+        );
     }
 
     #[test]
