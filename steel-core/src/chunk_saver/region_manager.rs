@@ -33,7 +33,7 @@ use super::{
 };
 
 #[derive(Debug)]
-struct CorruptChunkData(String);
+pub(super) struct CorruptChunkData(String);
 
 impl fmt::Display for CorruptChunkData {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -47,9 +47,9 @@ impl fmt::Display for CorruptChunkData {
 /// Chunks are loaded on-demand and converted directly to runtime format.
 pub struct RegionManager {
     /// Base directory for region files (e.g., "world/region").
-    base_path: PathBuf,
+    pub(super) base_path: PathBuf,
     /// Open region file handles with their headers.
-    regions: AsyncRwLock<FxHashMap<RegionPos, RegionHandle>>,
+    pub(super) regions: AsyncRwLock<FxHashMap<RegionPos, RegionHandle>>,
 }
 
 /// Prepared chunk data ready to be saved asynchronously.
@@ -68,23 +68,23 @@ pub struct PreparedChunkSave {
 }
 
 /// An open region file with its header.
-struct RegionHandle {
+pub(super) struct RegionHandle {
     /// File handle for reading/writing.
     file: File,
     /// Chunk location header (8KB).
-    header: RegionHeader,
+    pub(super) header: RegionHeader,
     /// Number of chunks currently loaded from this region.
     loaded_chunk_count: usize,
     /// Whether the header has been modified since last save.
     header_dirty: bool,
     /// Current file size in sectors.
-    file_sectors: u32,
+    pub(super) file_sectors: u32,
     /// Last-modified sidecar file handle.
     last_modified_file: File,
     /// Last-modified sidecar entries.
-    last_modified: LastModifiedTable,
+    pub(super) last_modified: LastModifiedTable,
     /// Region file modification time when opened, the fallback for unknown entries.
-    region_mtime_ms: u64,
+    pub(super) region_mtime_ms: u64,
 }
 
 impl RegionManager {
@@ -101,7 +101,7 @@ impl RegionManager {
     }
 
     /// Gets the file path for a region.
-    fn region_path(&self, pos: RegionPos) -> PathBuf {
+    pub(super) fn region_path(&self, pos: RegionPos) -> PathBuf {
         self.base_path.join(pos.filename())
     }
 
@@ -177,7 +177,7 @@ impl RegionManager {
     }
 
     /// Gets the file path for a region's last-modified sidecar.
-    fn last_modified_path(&self, pos: RegionPos) -> PathBuf {
+    pub(super) fn last_modified_path(&self, pos: RegionPos) -> PathBuf {
         self.base_path.join(pos.last_modified_filename())
     }
 
@@ -221,7 +221,10 @@ impl RegionManager {
     }
 
     /// Replaces a sidecar's whole contents with `table`.
-    async fn write_last_modified_table(file: &mut File, table: &LastModifiedTable) -> io::Result<()> {
+    async fn write_last_modified_table(
+        file: &mut File,
+        table: &LastModifiedTable,
+    ) -> io::Result<()> {
         let bytes = table.to_bytes();
         file.set_len(0).await?;
         file.seek(io::SeekFrom::Start(0)).await?;
@@ -297,7 +300,7 @@ impl RegionManager {
     }
 
     /// Reads a chunk's compressed data from disk.
-    async fn read_chunk_data(
+    pub(super) async fn read_chunk_data(
         file: &mut File,
         sector_offset: u32,
         size: u32,
@@ -310,7 +313,7 @@ impl RegionManager {
         Ok(compressed)
     }
 
-    fn validate_chunk_entry(entry: ChunkEntry, file_sectors: u32) -> io::Result<()> {
+    pub(super) fn validate_chunk_entry(entry: ChunkEntry, file_sectors: u32) -> io::Result<()> {
         if entry.sector_offset < FIRST_DATA_SECTOR {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -629,7 +632,7 @@ impl RegionManager {
         }
     }
 
-    fn decode_chunk(
+    pub(super) fn decode_chunk(
         compressed: Vec<u8>,
         pos: ChunkPos,
         status: ChunkStatus,

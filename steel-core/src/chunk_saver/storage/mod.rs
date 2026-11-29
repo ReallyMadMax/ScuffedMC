@@ -362,6 +362,7 @@ enum EntityPersistenceMode {
 
 use super::ram_only::RamOnlyStorage;
 use super::region_manager::RegionManager;
+use super::snapshot::{ChunkMetadata, ChunkSnapshot};
 use super::{
     PersistentBiomeData, PersistentBlockEntity, PersistentBlockState, PersistentBoundingBox,
     PersistentChunk, PersistentDesertPyramidPieceData, PersistentEntity, PersistentHeightmap,
@@ -536,6 +537,38 @@ impl ChunkStorage {
         match self {
             Self::Disk(rm) => rm.close_all().await,
             Self::RamOnly(_) => Ok(()), // No-op for RAM storage
+        }
+    }
+
+    /// Reads a stored chunk's status and last-modified time without decoding it or taking
+    /// ownership of its region.
+    ///
+    /// # Errors
+    /// Returns an error when the storage cannot be read.
+    pub async fn read_chunk_metadata(&self, pos: ChunkPos) -> io::Result<Option<ChunkMetadata>> {
+        match self {
+            Self::Disk(rm) => rm.read_chunk_metadata(pos).await,
+            Self::RamOnly(ram) => Ok(ram.read_chunk_metadata(pos).await),
+        }
+    }
+
+    /// Decodes a stored chunk persisted at `Full`, read-only and detached from any world.
+    ///
+    /// # Errors
+    /// Returns `InvalidData` for a corrupt payload and other errors when storage cannot be read.
+    pub async fn read_chunk_snapshot(
+        &self,
+        pos: ChunkPos,
+        min_y: i32,
+        height: i32,
+        thread_pool: &rayon::ThreadPool,
+    ) -> io::Result<Option<ChunkSnapshot>> {
+        match self {
+            Self::Disk(rm) => {
+                rm.read_chunk_snapshot(pos, min_y, height, thread_pool)
+                    .await
+            }
+            Self::RamOnly(ram) => ram.read_chunk_snapshot(pos, min_y, height).await,
         }
     }
 

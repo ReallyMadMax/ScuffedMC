@@ -35,10 +35,13 @@ mod format;
 mod last_modified_table;
 mod ram_only;
 mod region_manager;
+pub mod registry;
 #[cfg(test)]
 mod sidecar_tests;
-pub mod registry;
+mod snapshot;
 mod storage;
+#[cfg(test)]
+mod test_util;
 
 pub use format::*;
 pub use last_modified_table::{
@@ -46,4 +49,5 @@ pub use last_modified_table::{
 };
 pub use ram_only::*;
 pub use region_manager::*;
+pub use snapshot::{ChunkMetadata, ChunkSnapshot};
 pub use storage::*;

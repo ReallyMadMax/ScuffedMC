@@ -4,6 +4,7 @@
 //! change. An entry is written before its chunk data, so the table is never older than the data
 //! on disk; a missing or unknown entry falls back to the region file's modification time.
 
+use std::fs::Metadata;
 use std::time::UNIX_EPOCH;
 
 use super::format::CHUNKS_PER_REGION;
@@ -46,14 +47,10 @@ impl LastModifiedTable {
             return None;
         }
         let mut table = Self::default();
-        for (entry, chunk) in table
-            .entries
-            .iter_mut()
-            .zip(bytes[LAST_MODIFIED_HEADER_SIZE..].chunks_exact(LAST_MODIFIED_ENTRY_SIZE))
-        {
-            let mut raw = [0; LAST_MODIFIED_ENTRY_SIZE];
-            raw.copy_from_slice(chunk);
-            *entry = u64::from_le_bytes(raw);
+        let (raw_entries, _) =
+            bytes[LAST_MODIFIED_HEADER_SIZE..].as_chunks::<LAST_MODIFIED_ENTRY_SIZE>();
+        for (entry, raw) in table.entries.iter_mut().zip(raw_entries) {
+            *entry = u64::from_le_bytes(*raw);
         }
         Some(table)
     }
@@ -65,7 +62,7 @@ impl LastModifiedTable {
         bytes.extend_from_slice(&LAST_MODIFIED_MAGIC);
         bytes.extend_from_slice(&LAST_MODIFIED_VERSION.to_le_bytes());
         bytes.resize(LAST_MODIFIED_HEADER_SIZE, 0);
-        for entry in self.entries.iter() {
+        for entry in &*self.entries {
             bytes.extend_from_slice(&entry.to_le_bytes());
         }
         bytes
@@ -109,7 +106,7 @@ pub(crate) fn effective_last_modified(
 
 /// Converts file metadata's modification time to Unix milliseconds, or the unknown marker.
 #[must_use]
-pub(crate) fn modified_millis(metadata: &std::fs::Metadata) -> u64 {
+pub(crate) fn modified_millis(metadata: &Metadata) -> u64 {
     metadata
         .modified()
         .ok()
@@ -155,11 +152,17 @@ mod tests {
         let mut table = LastModifiedTable::default();
         table.set(3, 40);
 
-        assert_eq!(effective_last_modified(Some(&table), 3, REGION_MTIME_MS), 40);
+        assert_eq!(
+            effective_last_modified(Some(&table), 3, REGION_MTIME_MS),
+            40
+        );
         assert_eq!(
             effective_last_modified(Some(&table), 4, REGION_MTIME_MS),
             REGION_MTIME_MS
         );
-        assert_eq!(effective_last_modified(None, 3, REGION_MTIME_MS), REGION_MTIME_MS);
+        assert_eq!(
+            effective_last_modified(None, 3, REGION_MTIME_MS),
+            REGION_MTIME_MS
+        );
     }
 }

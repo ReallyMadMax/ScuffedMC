@@ -67,7 +67,9 @@ fn unchanged_block_write_keeps_last_modified() {
     let pos = BlockPos::new(1, 2, 3);
     let stone = vanilla_blocks::STONE.default_state();
     assert!(world.set_block(pos, stone, UpdateFlags::UPDATE_ALL));
-    full_chunk(&holder).chunk().set_last_modified_ms(SENTINEL_MS);
+    full_chunk(&holder)
+        .chunk()
+        .set_last_modified_ms(SENTINEL_MS);
 
     world.set_block(pos, stone, UpdateFlags::UPDATE_ALL);
 

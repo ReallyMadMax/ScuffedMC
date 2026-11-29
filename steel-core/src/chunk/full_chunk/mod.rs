@@ -158,18 +158,18 @@ impl BlockRandomPositionGenerator {
     }
 }
 
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "FullChunkRef is a borrowed capability with a conventional shared-receiver API"
-)]
 impl<'a> FullChunkRef<'a> {
     /// Returns the underlying chunk storage for read access.
     #[must_use]
-    pub const fn chunk(&self) -> &'a Chunk {
+    pub const fn chunk(self) -> &'a Chunk {
         self.chunk
     }
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "FullChunkRef is a borrowed capability with a conventional shared-receiver API"
+)]
 impl FullChunkRef<'_> {
     pub(crate) const fn from_full_context(chunk: &Chunk) -> FullChunkRef<'_> {
         FullChunkRef { chunk }
