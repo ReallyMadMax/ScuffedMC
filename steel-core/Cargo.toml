@@ -52,6 +52,7 @@ bitflags.workspace = true
 glam.workspace = true
 rustc-hash.workspace = true
 smallvec.workspace = true
+indexmap.workspace = true
 small-map.workspace = true
 chrono.workspace = true
 

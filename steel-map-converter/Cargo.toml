@@ -1,0 +1,28 @@
+[package]
+name = "steel-map-converter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Offline tool that imports vanilla Minecraft maps into a stopped Steel server"
+
+[dependencies]
+# Internal crates
+steel-core.workspace = true
+steel-registry.workspace = true
+steel-utils.workspace = true
+
+# Async runtime for Steel's saved-data I/O
+tokio = { workspace = true, features = ["fs"] }
+
+# Vanilla saved data
+simdnbt.workspace = true
+flate2.workspace = true
+text_components.workspace = true
+thiserror.workspace = true
+
+# Command line
+clap = { version = "4.6.9", default-features = false, features = ["std", "help", "usage", "error-context"] }
+
+[lints]
+workspace = true

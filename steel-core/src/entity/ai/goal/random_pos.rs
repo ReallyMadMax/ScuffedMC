@@ -1,3 +1,4 @@
+use std::f32::consts::FRAC_PI_2 as FRAC_PI_2_F32;
 use std::f64::consts::{FRAC_PI_2, SQRT_2};
 
 use glam::DVec3;
@@ -12,8 +13,12 @@ use crate::entity::ai::walk::WalkPathEvaluator;
 use crate::fluid::FluidStateExt as _;
 
 const RANDOM_POS_ATTEMPTS: usize = 10;
+/// Vanilla's `(float) (Math.PI / 2)` angle limit, widened back to a double.
+pub(crate) const QUARTER_TURN_F32_RADIANS: f64 = FRAC_PI_2_F32 as f64;
+/// Vanilla `getPosAway` centers its random fallback direction's components on zero.
+const RANDOM_DIRECTION_CENTER: f64 = 0.5;
 
-pub(super) fn default_random_pos(
+pub(crate) fn default_random_pos(
     mob: &(impl PathfinderMob + ?Sized),
     horizontal_dist: i32,
     vertical_dist: i32,
@@ -25,7 +30,7 @@ pub(super) fn default_random_pos(
     })
 }
 
-pub(super) fn default_random_pos_towards(
+pub(crate) fn default_random_pos_towards(
     mob: &(impl PathfinderMob + ?Sized),
     horizontal_dist: i32,
     vertical_dist: i32,
@@ -52,7 +57,7 @@ pub(super) fn default_random_pos_towards(
     })
 }
 
-pub(super) fn default_random_pos_away(
+pub(crate) fn default_random_pos_away(
     mob: &(impl PathfinderMob + ?Sized),
     horizontal_dist: i32,
     vertical_dist: i32,
@@ -78,7 +83,7 @@ pub(super) fn default_random_pos_away(
     })
 }
 
-pub(super) fn land_random_pos(
+pub(crate) fn land_random_pos(
     mob: &(impl PathfinderMob + ?Sized),
     horizontal_dist: i32,
     vertical_dist: i32,
@@ -90,6 +95,286 @@ pub(super) fn land_random_pos(
             land_random_pos_toward_direction(mob, f64::from(horizontal_dist), restrict, direction)?;
         land_move_pos_up_out_of_solid(mob, pos)
     })
+}
+
+/// Vanilla `LandRandomPos.getPos(mob, horizontalDist, verticalDist, positionWeight)`: like
+/// [`land_random_pos`], keeping the candidate `weight` rates best instead of the one the
+/// mob would most like to walk to.
+pub(crate) fn land_random_pos_weighted(
+    mob: &(impl PathfinderMob + ?Sized),
+    horizontal_dist: i32,
+    vertical_dist: i32,
+    mut weight: impl FnMut(BlockPos) -> f64,
+) -> Option<DVec3> {
+    let restrict = mob_restricted(mob, f64::from(horizontal_dist));
+    let mut best_weight = f64::NEG_INFINITY;
+    let mut best_pos = None;
+    for _ in 0..RANDOM_POS_ATTEMPTS {
+        let direction = generate_random_direction(mob, horizontal_dist, vertical_dist);
+        let Some(pos) =
+            land_random_pos_toward_direction(mob, f64::from(horizontal_dist), restrict, direction)
+                .and_then(|pos| land_move_pos_up_out_of_solid(mob, pos))
+        else {
+            continue;
+        };
+        let value = weight(pos);
+        if value > best_weight {
+            best_weight = value;
+            best_pos = Some(pos);
+        }
+    }
+    best_pos.map(|pos| pos.get_bottom_center())
+}
+
+/// Vanilla `LandRandomPos.getPosTowards`: a walkable spot roughly towards `towards_pos`,
+/// lifted out of solid blocks.
+pub(crate) fn land_random_pos_towards(
+    mob: &(impl PathfinderMob + ?Sized),
+    horizontal_dist: i32,
+    vertical_dist: i32,
+    towards_pos: DVec3,
+) -> Option<DVec3> {
+    let dir = towards_pos - mob.position();
+    let restrict = mob_restricted(mob, f64::from(horizontal_dist));
+    land_random_pos_in_direction(
+        mob,
+        0.0,
+        f64::from(horizontal_dist),
+        vertical_dist,
+        dir,
+        restrict,
+    )
+}
+
+/// Vanilla `LandRandomPos.getPosAway`: a walkable spot up to `horizontal_dist` blocks
+/// away from `avoid_pos`.
+pub(crate) fn land_random_pos_away(
+    mob: &(impl PathfinderMob + ?Sized),
+    horizontal_dist: i32,
+    vertical_dist: i32,
+    avoid_pos: DVec3,
+) -> Option<DVec3> {
+    land_random_pos_away_between(
+        mob,
+        0.0,
+        f64::from(horizontal_dist),
+        vertical_dist,
+        avoid_pos,
+    )
+}
+
+/// Vanilla `LandRandomPos.getPosAway` with a minimum distance: a walkable spot between
+/// `min_horizontal_dist` and `max_horizontal_dist` blocks away from `avoid_pos`.
+pub(crate) fn land_random_pos_away_between(
+    mob: &(impl PathfinderMob + ?Sized),
+    min_horizontal_dist: f64,
+    max_horizontal_dist: f64,
+    vertical_dist: i32,
+    avoid_pos: DVec3,
+) -> Option<DVec3> {
+    let mut dir_away = mob.position() - avoid_pos;
+    if dir_away.length() == 0.0 {
+        dir_away = DVec3::new(
+            rand::random::<f64>() - RANDOM_DIRECTION_CENTER,
+            0.0,
+            rand::random::<f64>() - RANDOM_DIRECTION_CENTER,
+        );
+    }
+    let restrict = mob_restricted(mob, max_horizontal_dist);
+    land_random_pos_in_direction(
+        mob,
+        min_horizontal_dist,
+        max_horizontal_dist,
+        vertical_dist,
+        dir_away,
+        restrict,
+    )
+}
+
+/// Vanilla `LandRandomPos.getPosInDirection`: a walkable spot within a quarter turn of
+/// `dir`, between `min_horizontal_dist` and `max_horizontal_dist` away.
+fn land_random_pos_in_direction(
+    mob: &(impl PathfinderMob + ?Sized),
+    min_horizontal_dist: f64,
+    max_horizontal_dist: f64,
+    vertical_dist: i32,
+    dir: DVec3,
+    restrict: bool,
+) -> Option<DVec3> {
+    generate_random_pos(mob, || {
+        let direction = {
+            let mut random = LegacyRandom::from_seed(rand::random());
+            generate_random_direction_within_radians(
+                &mut random,
+                min_horizontal_dist,
+                max_horizontal_dist,
+                vertical_dist,
+                0,
+                dir.x,
+                dir.z,
+                QUARTER_TURN_F32_RADIANS,
+            )
+        }?;
+        let pos = land_random_pos_toward_direction(mob, max_horizontal_dist, restrict, direction)?;
+        land_move_pos_up_out_of_solid(mob, pos)
+    })
+}
+
+/// Vanilla `AirAndWaterRandomPos.getPos`: a random spot roughly along `x_dir`/`z_dir`,
+/// lifted out of solid blocks, that the mob may fly or swim to.
+pub(crate) fn air_and_water_random_pos(
+    mob: &(impl PathfinderMob + ?Sized),
+    horizontal_dist: i32,
+    vertical_dist: i32,
+    flying_height: i32,
+    x_dir: f64,
+    z_dir: f64,
+    max_xz_radians_difference: f64,
+) -> Option<DVec3> {
+    let restrict = mob_restricted(mob, f64::from(horizontal_dist));
+    generate_random_pos(mob, || {
+        air_and_water_generate_random_pos(
+            mob,
+            horizontal_dist,
+            vertical_dist,
+            flying_height,
+            x_dir,
+            z_dir,
+            max_xz_radians_difference,
+            restrict,
+        )
+    })
+}
+
+/// Vanilla `AirAndWaterRandomPos.generateRandomPos`: one candidate for
+/// [`air_and_water_random_pos`] and [`air_random_pos_towards`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "vanilla random position helper takes these values independently"
+)]
+fn air_and_water_generate_random_pos(
+    mob: &(impl PathfinderMob + ?Sized),
+    horizontal_dist: i32,
+    vertical_dist: i32,
+    flying_height: i32,
+    x_dir: f64,
+    z_dir: f64,
+    max_xz_radians_difference: f64,
+    restrict: bool,
+) -> Option<BlockPos> {
+    let direction = {
+        let mut random = LegacyRandom::from_seed(rand::random());
+        generate_random_direction_within_radians(
+            &mut random,
+            0.0,
+            f64::from(horizontal_dist),
+            vertical_dist,
+            flying_height,
+            x_dir,
+            z_dir,
+            max_xz_radians_difference,
+        )
+    }?;
+    let pos = generate_random_pos_toward_direction(mob, f64::from(horizontal_dist), direction);
+    if is_outside_limits(mob, pos) || is_restricted(restrict, mob, pos) {
+        return None;
+    }
+    let pos = move_up_out_of_solid(mob, pos)?;
+    (!has_malus(mob, pos)).then_some(pos)
+}
+
+/// Vanilla `AirRandomPos.getPosTowards`: a dry spot roughly towards `towards_pos`, lifted
+/// out of solid blocks, that the mob may fly to.
+pub(crate) fn air_random_pos_towards(
+    mob: &(impl PathfinderMob + ?Sized),
+    horizontal_dist: i32,
+    vertical_dist: i32,
+    flying_height: i32,
+    towards_pos: DVec3,
+    max_xz_radians_from_dir: f64,
+) -> Option<DVec3> {
+    let dir = towards_pos - mob.position();
+    let restrict = mob_restricted(mob, f64::from(horizontal_dist));
+    generate_random_pos(mob, || {
+        air_and_water_generate_random_pos(
+            mob,
+            horizontal_dist,
+            vertical_dist,
+            flying_height,
+            dir.x,
+            dir.z,
+            max_xz_radians_from_dir,
+            restrict,
+        )
+        .filter(|&pos| !is_water(mob, pos))
+    })
+}
+
+/// Vanilla `HoverRandomPos.getPos`: a walkable spot roughly along `x_dir`/`z_dir`, lifted
+/// to between `hover_min_height` and `hover_max_height` blocks above the ground.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "vanilla random position helper takes these values independently"
+)]
+pub(crate) fn hover_random_pos(
+    mob: &(impl PathfinderMob + ?Sized),
+    horizontal_dist: i32,
+    vertical_dist: i32,
+    x_dir: f64,
+    z_dir: f64,
+    max_xz_radians_difference: f64,
+    hover_max_height: i32,
+    hover_min_height: i32,
+) -> Option<DVec3> {
+    let restrict = mob_restricted(mob, f64::from(horizontal_dist));
+    generate_random_pos(mob, || {
+        let direction = {
+            let mut random = LegacyRandom::from_seed(rand::random());
+            generate_random_direction_within_radians(
+                &mut random,
+                0.0,
+                f64::from(horizontal_dist),
+                vertical_dist,
+                0,
+                x_dir,
+                z_dir,
+                max_xz_radians_difference,
+            )
+        }?;
+        let pos =
+            land_random_pos_toward_direction(mob, f64::from(horizontal_dist), restrict, direction)?;
+        let above_solid_amount =
+            rand::random_range(0..=hover_max_height - hover_min_height) + hover_min_height;
+        let pos = move_up_to_above_solid(mob, pos, above_solid_amount)?;
+        (!is_water(mob, pos) && !has_malus(mob, pos)).then_some(pos)
+    })
+}
+
+/// Vanilla `RandomPos.moveUpToAboveSolid`: out of solid blocks, then up to
+/// `above_solid_amount` more blocks while those stay clear.
+fn move_up_to_above_solid(
+    mob: &(impl PathfinderMob + ?Sized),
+    pos: BlockPos,
+    above_solid_amount: i32,
+) -> Option<BlockPos> {
+    if !is_solid(mob, pos) {
+        return Some(pos);
+    }
+
+    let max_y = mob.level()?.get_max_y();
+    let mut pos = pos.above();
+    while pos.y() <= max_y && is_solid(mob, pos) {
+        pos = pos.above();
+    }
+    let first_non_solid_y = pos.y();
+    while pos.y() <= max_y && pos.y() - first_non_solid_y < above_solid_amount {
+        pos = pos.above();
+        if is_solid(mob, pos) {
+            pos = pos.below();
+            break;
+        }
+    }
+    Some(pos)
 }
 
 fn generate_random_pos(
@@ -247,7 +532,7 @@ fn move_up_out_of_solid(mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> O
     Some(pos)
 }
 
-fn mob_restricted(mob: &(impl PathfinderMob + ?Sized), horizontal_dist: f64) -> bool {
+pub(crate) fn mob_restricted(mob: &(impl PathfinderMob + ?Sized), horizontal_dist: f64) -> bool {
     mob.has_home()
         && block_center_distance_sqr(mob.home_position(), mob.position())
             < (f64::from(mob.home_radius()) + horizontal_dist + 1.0).powi(2)
@@ -260,6 +545,15 @@ fn is_outside_limits(mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> bool
 
 fn is_restricted(restrict: bool, mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> bool {
     restrict && !mob.is_within_home_pos(pos)
+}
+
+/// Vanilla `GoalUtils.isRestricted(boolean, PathfinderMob, Vec3)`.
+pub(crate) fn is_restricted_vec(
+    restrict: bool,
+    mob: &(impl PathfinderMob + ?Sized),
+    pos: DVec3,
+) -> bool {
+    restrict && !mob.is_within_home_vec(pos)
 }
 
 fn is_water(mob: &(impl PathfinderMob + ?Sized), pos: BlockPos) -> bool {

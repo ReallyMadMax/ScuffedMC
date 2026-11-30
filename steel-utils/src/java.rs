@@ -1,5 +1,7 @@
 //! Java standard-library behavior used by vanilla parsing.
 
+use std::iter::repeat;
+
 /// Returns whether Java's `Character.isWhitespace` recognizes `character`.
 #[must_use]
 pub const fn is_whitespace(character: char) -> bool {
@@ -50,7 +52,9 @@ pub fn float_to_string(value: f32) -> String {
     )
 }
 
-pub(crate) fn double_to_string(value: f64) -> String {
+/// Formats an `f64` like Java's `Double.toString`.
+#[must_use]
+pub fn double_to_string(value: f64) -> String {
     floating_to_string(
         value.is_sign_negative(),
         value.is_nan(),
@@ -60,6 +64,56 @@ pub(crate) fn double_to_string(value: f64) -> String {
         17,
         |precision| format!("{:.*e}", precision, value.abs()),
         |candidate| candidate.parse::<f64>().ok().map(f64::to_bits) == Some(value.abs().to_bits()),
+    )
+}
+
+/// Formats an `f64` like Java's `String.format(Locale.ROOT, "%.2f", value)`.
+///
+/// Java rounds the shortest round-trip decimal digits half-up, so `0.125` gives `0.13`, and
+/// prints non-finite values as `NaN`, `Infinity` and `-Infinity`. Negative values, including
+/// `-0.0` and those that round to zero, keep their sign.
+#[must_use]
+pub fn format_two_decimals(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".to_owned();
+    }
+    if value.is_infinite() {
+        return if value < 0.0 { "-Infinity" } else { "Infinity" }.to_owned();
+    }
+    let shortest = format!("{}", value.abs());
+    let (integer, fraction) = shortest.split_once('.').unwrap_or((&shortest, ""));
+    let mut digits: Vec<u8> = integer
+        .bytes()
+        .chain(fraction.bytes().chain(repeat(b'0')).take(3))
+        .map(|digit| digit - b'0')
+        .collect();
+    let round_up = digits.pop().is_some_and(|digit| digit >= 5);
+    if round_up {
+        let mut carry = true;
+        for digit in digits.iter_mut().rev() {
+            if !carry {
+                break;
+            }
+            *digit += 1;
+            carry = *digit == 10;
+            if carry {
+                *digit = 0;
+            }
+        }
+        if carry {
+            digits.insert(0, 1);
+        }
+    }
+    let split = digits.len() - 2;
+    let text: String = digits
+        .iter()
+        .map(|digit| char::from(b'0' + digit))
+        .collect();
+    format!(
+        "{}{}.{}",
+        if value.is_sign_negative() { "-" } else { "" },
+        &text[..split],
+        &text[split..]
     )
 }
 
@@ -111,11 +165,12 @@ fn floating_to_string(
             break;
         }
     }
-    let Some((mut digits, decimal_exponent)) = selected else {
+    let Some((mut digits, mut decimal_exponent)) = selected else {
         panic!("full-precision Rust decimal did not round-trip");
     };
     while digits.ends_with('0') {
         digits.pop();
+        decimal_exponent += 1;
     }
     let scientific_exponent = digits.len() as i32 + decimal_exponent - 1;
     let mut output = if (-3..0).contains(&scientific_exponent) {
@@ -151,7 +206,41 @@ fn floating_to_string(
 
 #[cfg(test)]
 mod tests {
-    use super::{float_to_string, is_blank, is_space_char, is_whitespace};
+    use super::{
+        double_to_string, float_to_string, format_two_decimals, is_blank, is_space_char,
+        is_whitespace,
+    };
+
+    #[test]
+    fn two_decimals_match_java_format() {
+        assert_eq!(format_two_decimals(f64::INFINITY), "Infinity");
+        assert_eq!(format_two_decimals(f64::NEG_INFINITY), "-Infinity");
+        assert_eq!(format_two_decimals(f64::NAN), "NaN");
+        assert_eq!(format_two_decimals(0.125), "0.13");
+        assert_eq!(format_two_decimals(1.005), "1.01");
+        assert_eq!(format_two_decimals(5.0), "5.00");
+        assert_eq!(format_two_decimals(6.54321), "6.54");
+        assert_eq!(format_two_decimals(9.999), "10.00");
+        assert_eq!(format_two_decimals(0.0), "0.00");
+        assert_eq!(format_two_decimals(-2.5), "-2.50");
+    }
+
+    #[test]
+    fn two_decimals_keep_the_sign_of_negative_values_that_round_to_zero() {
+        assert_eq!(format_two_decimals(-0.0), "-0.00");
+        assert_eq!(format_two_decimals(-0.001), "-0.00");
+        assert_eq!(format_two_decimals(-1e-10), "-0.00");
+        assert_eq!(format_two_decimals(1e-10), "0.00");
+    }
+
+    #[test]
+    fn two_decimals_print_extreme_magnitudes_in_plain_notation() {
+        assert_eq!(format_two_decimals(1e20), "100000000000000000000.00");
+        assert_eq!(
+            format_two_decimals(f64::MAX),
+            "179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.00"
+        );
+    }
 
     #[test]
     fn matches_java_whitespace_exclusions() {
@@ -184,5 +273,15 @@ mod tests {
         assert_eq!(float_to_string(-0.0), "-0.0");
         assert_eq!(float_to_string(90.0), "90.0");
         assert_eq!(float_to_string(45.5), "45.5");
+    }
+
+    #[test]
+    fn short_decimals_that_are_not_exact_keep_their_magnitude() {
+        assert_eq!(float_to_string(0.1), "0.1");
+        assert_eq!(double_to_string(0.1), "0.1");
+        assert_eq!(double_to_string(1.0e-5), "1.0E-5");
+        assert_eq!(double_to_string(1.0e49), "1.0E49");
+        assert_eq!(double_to_string(1.0e23), "1.0E23");
+        assert_eq!(double_to_string(f64::from_bits(1)), "4.9E-324");
     }
 }

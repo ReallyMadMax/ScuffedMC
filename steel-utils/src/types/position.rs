@@ -769,6 +769,27 @@ impl SectionPos {
             self.relative_to_block_z(relative),
         ))
     }
+
+    /// Vanilla `SectionPos.center`: the block half a section into this one on every axis.
+    #[must_use]
+    pub const fn center(&self) -> BlockPos {
+        let half = Self::SECTION_SIZE / 2;
+        BlockPos(IVec3::new(
+            Self::section_to_block_coord(self.0.x, half),
+            Self::section_to_block_coord(self.0.y, half),
+            Self::section_to_block_coord(self.0.z, half),
+        ))
+    }
+
+    /// Vanilla `SectionPos.cube`: every section at most `radius` away from `center` on
+    /// each axis, x fastest, then y, then z, in the order vanilla's `Cursor3D` walks them.
+    pub fn cube(center: Self, radius: i32) -> impl Iterator<Item = Self> {
+        (center.z() - radius..=center.z() + radius).flat_map(move |z| {
+            (center.y() - radius..=center.y() + radius).flat_map(move |y| {
+                (center.x() - radius..=center.x() + radius).map(move |x| Self::new(x, y, z))
+            })
+        })
+    }
 }
 
 impl ReadFrom for SectionPos {

@@ -3,7 +3,6 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use rand::Rng;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -15,6 +14,7 @@ use steel_registry::{vanilla_blocks, vanilla_entities};
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::random::RandomSource;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, UuidExt};
 use uuid::Uuid;
@@ -28,8 +28,11 @@ use crate::entity::{
 use crate::player::Player;
 use crate::world::{LevelReader, World};
 
-const PARENT_AGE_AFTER_BREEDING: i32 = 6000;
-const IN_LOVE_TIME: i32 = 600;
+/// Vanilla `finalizeSpawnChildFromBreeding`: both parents wait this long, in ticks,
+/// before breeding again.
+pub(crate) const PARENT_AGE_AFTER_BREEDING: i32 = 6000;
+/// Vanilla `Animal.setInLove`: ticks an animal stays in love.
+pub(crate) const IN_LOVE_TIME: i32 = 600;
 const BREEDING_XP: RangeInclusive<i32> = 1..=7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,15 +184,11 @@ pub trait Animal: AgeableMob {
 
     /// Returns how attractive `pos` is as an AI walk target: favors grass
     /// blocks, otherwise falls back to light-level pathfinding cost.
-    fn animal_walk_target_value(&self, pos: BlockPos) -> f32 {
-        let Some(world) = self.level() else {
-            return 0.0;
-        };
-
-        if world.get_block_state(pos.below()).get_block() == &vanilla_blocks::GRASS_BLOCK {
+    fn animal_walk_target_value(&self, pos: BlockPos, level: &dyn LevelReader) -> f32 {
+        if level.get_block_state(pos.below()).get_block() == &vanilla_blocks::GRASS_BLOCK {
             10.0
         } else {
-            world.pathfinding_cost_from_light_levels(pos)
+            level.pathfinding_cost_from_light_levels(pos)
         }
     }
 
@@ -209,7 +208,7 @@ pub trait Animal: AgeableMob {
         level: &(impl LevelReader + ?Sized),
         spawn_reason: EntitySpawnReason,
         pos: BlockPos,
-        _random: &mut dyn Rng,
+        _random: &mut RandomSource,
     ) -> bool
     where
         Self: Sized,
@@ -319,17 +318,23 @@ pub trait Animal: AgeableMob {
         partner.reset_love();
         self.broadcast_entity_event(EntityStatus::InLoveHearts);
 
-        if world.get_game_rule(&MOB_DROPS) {
-            let orb: SharedEntity = Arc::new(ExperienceOrbEntity::with_value(
-                &vanilla_entities::EXPERIENCE_ORB,
-                next_entity_id(),
-                self.position(),
-                rand::random_range(BREEDING_XP),
-                Arc::downgrade(world),
-            ));
-            if let Err(error) = world.try_add_entity(orb) {
-                log::debug!("failed to add breeding experience orb: {error}");
-            }
+        self.drop_breeding_experience(world);
+    }
+
+    /// Drops the one to seven experience a breeding pair yields, when mobs drop loot.
+    fn drop_breeding_experience(&self, world: &Arc<World>) {
+        if !world.get_game_rule(&MOB_DROPS) {
+            return;
+        }
+        let orb: SharedEntity = Arc::new(ExperienceOrbEntity::with_value(
+            &vanilla_entities::EXPERIENCE_ORB,
+            next_entity_id(),
+            self.position(),
+            rand::random_range(BREEDING_XP),
+            Arc::downgrade(world),
+        ));
+        if let Err(error) = world.try_add_entity(orb) {
+            log::debug!("failed to add breeding experience orb: {error}");
         }
     }
 
@@ -386,6 +391,7 @@ mod tests {
 
     use super::*;
     use crate::entity::entities::PigEntity;
+    use crate::test_support::legacy_random;
 
     struct SpawnRuleLevel {
         below_pos: BlockPos,
@@ -437,7 +443,7 @@ mod tests {
             &level,
             EntitySpawnReason::Natural,
             BlockPos::new(0, 64, 0),
-            &mut rand::rng(),
+            &mut legacy_random(0),
         ));
     }
 
@@ -451,7 +457,7 @@ mod tests {
             &level,
             EntitySpawnReason::Natural,
             BlockPos::new(0, 64, 0),
-            &mut rand::rng(),
+            &mut legacy_random(0),
         ));
 
         let level = spawn_rule_level(vanilla_blocks::GRASS_BLOCK.default_state(), 9);
@@ -461,7 +467,7 @@ mod tests {
             &level,
             EntitySpawnReason::Natural,
             BlockPos::new(0, 64, 0),
-            &mut rand::rng(),
+            &mut legacy_random(0),
         ));
     }
 
@@ -475,7 +481,7 @@ mod tests {
             &level,
             EntitySpawnReason::TrialSpawner,
             BlockPos::new(0, 64, 0),
-            &mut rand::rng(),
+            &mut legacy_random(0),
         ));
     }
 }

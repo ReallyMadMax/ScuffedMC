@@ -21,11 +21,11 @@ use steel_registry::vanilla_entity_data::PigEntityData;
 use steel_registry::vanilla_item_tags::ItemTag;
 use steel_registry::{
     REGISTRY, RegistryExt, RegistryReference, TaggedRegistryExt, sound_events, vanilla_attributes,
-    vanilla_items,
+    vanilla_entities, vanilla_items,
 };
 use steel_utils::locks::SyncMutex;
 use steel_utils::random::legacy_random::LegacyRandom;
-use steel_utils::types::InteractionHand;
+use steel_utils::types::{Difficulty, InteractionHand};
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, Identifier};
 
 use crate::behavior::InteractionResult;
@@ -34,15 +34,16 @@ use crate::entity::ai::goal::{
     TemptGoal, WaterAvoidingRandomStrollGoal,
 };
 use crate::entity::damage::DamageSource;
+use crate::entity::entities::LightningBoltEntity;
 use crate::entity::{
-    AgeableMob, AgeableMobBase, Animal, AnimalBase, DefaultEntityPush, Entity, EntityBase,
-    EntityBaseLoad, EntityPose, EntitySpawnReason, EntitySyncedData, ItemBasedSteering,
+    AgeableMob, AgeableMobBase, Animal, AnimalBase, ConversionParams, DefaultEntityPush, Entity,
+    EntityBase, EntityBaseLoad, EntityPose, EntitySpawnReason, EntitySyncedData, ItemBasedSteering,
     ItemSteerable, LivingEntity, LivingEntityBase, LivingEntitySyncedData, Mob, MobBase,
     MoveResult, PathfinderMob, SharedEntity, SpawnGroupData, SpawnRule, sync_dirty_mob_effects,
 };
 use crate::inventory::equipment::EquipmentSlot;
 use crate::player::Player;
-use crate::world::{DifficultyInstance, World};
+use crate::world::{DifficultyInstance, ServerLevelAccessor, World};
 
 const PIG_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
     [EntityAttachmentPoint::new(0.0, 0.5, 0.0)];
@@ -241,6 +242,30 @@ impl Entity for PigEntity {
         if let Some(sound_variant) = item_stack.get(PIG_SOUND_VARIANT) {
             self.set_sound_variant(sound_variant.value());
         }
+    }
+
+    /// Vanilla `Pig.thunderHit`: outside peaceful, lightning turns it into a persistent,
+    /// armed zombified piglin; otherwise, or when that fails, it burns as usual.
+    fn thunder_hit(&self, world: &Arc<World>, lightning_bolt: &LightningBoltEntity) {
+        if world.difficulty() != Difficulty::Peaceful {
+            let finalize = |zombified_piglin: &dyn Mob| {
+                zombified_piglin.populate_default_equipment_slots(
+                    world.get_current_difficulty_at(self.block_position()),
+                );
+                zombified_piglin.set_persistence_required();
+            };
+            if self
+                .convert_to(
+                    &vanilla_entities::ZOMBIFIED_PIGLIN,
+                    ConversionParams::single(false, true),
+                    Some(&finalize),
+                )
+                .is_some()
+            {
+                return;
+            }
+        }
+        self.default_thunder_hit(world, lightning_bolt);
     }
 
     fn base_tick(&self) {
@@ -474,7 +499,7 @@ impl Mob for PigEntity {
         PathfinderMob::tick_pathfinder_path_navigation(self);
     }
 
-    fn custom_server_ai_step(&self) {
+    fn custom_server_ai_step(&self, _entity: &SharedEntity) {
         Animal::custom_server_ai_step_animal(self);
     }
 
@@ -484,12 +509,12 @@ impl Mob for PigEntity {
 
     fn finalize_spawn(
         &self,
-        world: &Arc<World>,
+        level: &dyn ServerLevelAccessor,
         difficulty: DifficultyInstance,
         spawn_reason: EntitySpawnReason,
         group_data: Option<SpawnGroupData>,
     ) -> Option<SpawnGroupData> {
-        let biome = world.biome_at(self.block_position());
+        let biome = level.biome_at(self.block_position());
         let (variant, sound_variant) = {
             let mut random = LegacyRandom::from_seed(rand::random());
             let variant = biome.and_then(|biome| {
@@ -509,7 +534,7 @@ impl Mob for PigEntity {
             self.set_sound_variant(sound_variant);
         }
 
-        self.finalize_spawn_ageable_mob(world, difficulty, spawn_reason, group_data)
+        self.finalize_spawn_ageable_mob(level, difficulty, spawn_reason, group_data)
     }
 
     fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {

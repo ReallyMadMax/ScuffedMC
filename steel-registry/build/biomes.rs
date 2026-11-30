@@ -71,13 +71,6 @@ pub struct BiomeJson {
 
     effects: BiomeEffects,
 
-    #[serde(default)]
-    creature_spawn_probability: f32,
-    #[serde(default)]
-    spawners: FxHashMap<String, Vec<SpawnerData>>,
-    #[serde(default)]
-    spawn_costs: FxHashMap<Identifier, SpawnCost>,
-
     carvers: VecOrSingle<Identifier>,
     features: Vec<Vec<Identifier>>,
 }
@@ -149,23 +142,6 @@ impl From<BiomeEffectsJson> for BiomeEffects {
             particle: None,        // Will be populated from attributes
         }
     }
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-pub struct SpawnerData {
-    #[serde(rename = "type")]
-    entity_type: Identifier,
-    weight: i32,
-    #[serde(rename = "minCount")]
-    min_count: i32,
-    #[serde(rename = "maxCount")]
-    max_count: i32,
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-pub struct SpawnCost {
-    energy_budget: f64,
-    charge: f64,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -262,6 +238,67 @@ struct AmbientParticle {
     probability: f32,
 }
 
+/// The `snow_golem_melts` environment attribute, a plain boolean override in vanilla data.
+const SNOW_GOLEM_MELTS_ATTRIBUTE: &str = "minecraft:gameplay/snow_golem_melts";
+/// The `can_pillager_patrol_spawn` environment attribute, a plain boolean override.
+const CAN_PILLAGER_PATROL_SPAWN_ATTRIBUTE: &str = "minecraft:gameplay/can_pillager_patrol_spawn";
+const NATURAL_MOB_SPAWNS_ATTRIBUTE: &str = "minecraft:gameplay/natural_mob_spawns";
+const CREATURE_WORLD_GEN_SPAWN_PROBABILITY_ATTRIBUTE: &str =
+    "minecraft:gameplay/creature_world_gen_spawn_probability";
+/// The only modifier vanilla's `MOB_SPAWN_SETTINGS` attribute type accepts.
+const OVERLAY_MODIFIER: &str = "overlay";
+
+/// The biome's `natural_mob_spawns`, as the attribute value it yields.
+///
+/// Vanilla overlays the biome's argument onto the attribute default `MobSpawnSettings.EMPTY`,
+/// and an overlay onto empty settings returns the argument unchanged.
+fn generate_natural_mob_spawns(
+    attributes: &FxHashMap<String, Value>,
+    biome_name: &str,
+) -> TokenStream {
+    let Some(value) = attributes.get(NATURAL_MOB_SPAWNS_ATTRIBUTE) else {
+        return quote! { crate::mob_spawn_settings::MobSpawnSettings::EMPTY };
+    };
+    let argument = match value.get("modifier").and_then(Value::as_str) {
+        Some(OVERLAY_MODIFIER) => value
+            .get("argument")
+            .unwrap_or_else(|| panic!("{biome_name}: overlay without an argument")),
+        Some(other) => {
+            panic!("{biome_name}: unsupported `{NATURAL_MOB_SPAWNS_ATTRIBUTE}` modifier {other}")
+        }
+        // A plain value overrides the default.
+        None => value,
+    };
+    crate::mob_spawn_settings::generate_mob_spawn_settings(argument, biome_name)
+}
+
+/// A float environment attribute the biome sets, as a plain override.
+fn float_attribute(
+    attributes: &FxHashMap<String, Value>,
+    attribute: &str,
+    biome_name: &str,
+) -> Option<f32> {
+    match attributes.get(attribute)? {
+        Value::Number(value) => value.as_f64().map(|value| value as f32),
+        other => panic!("{biome_name}: unsupported `{attribute}` value {other}"),
+    }
+}
+
+/// A boolean environment attribute the biome sets, as a plain override.
+///
+/// Attribute modifiers (`{"modifier": ..., "argument": ...}`) are not supported yet, so the
+/// build fails on one rather than dropping it.
+fn bool_attribute(
+    attributes: &FxHashMap<String, Value>,
+    attribute: &str,
+    biome_name: &str,
+) -> Option<bool> {
+    match attributes.get(attribute)? {
+        Value::Bool(value) => Some(*value),
+        other => panic!("{biome_name}: unsupported `{attribute}` value {other}"),
+    }
+}
+
 fn extract_attributes_to_effects(
     effects: &mut BiomeEffects,
     attributes: &FxHashMap<String, Value>,
@@ -333,69 +370,6 @@ fn generate_grass_color_modifier(modifier: &GrassColorModifier) -> TokenStream {
         GrassColorModifier::None => quote! { GrassColorModifier::None },
         GrassColorModifier::DarkForest => quote! { GrassColorModifier::DarkForest },
         GrassColorModifier::Swamp => quote! { GrassColorModifier::Swamp },
-    }
-}
-
-fn generate_hashmap_string<T, F>(map: &FxHashMap<String, T>, f: F) -> TokenStream
-where
-    F: Fn(&T) -> TokenStream,
-{
-    if map.is_empty() {
-        return quote! { rustc_hash::FxHashMap::default() };
-    }
-    let entries: Vec<_> = map
-        .iter()
-        .map(|(k, v)| {
-            let val = f(v);
-            quote! { (#k.to_string(), #val) }
-        })
-        .collect();
-    quote! { rustc_hash::FxHashMap::from_iter([#(#entries),*]) }
-}
-
-fn generate_hashmap_resource<T, F>(map: &FxHashMap<Identifier, T>, f: F) -> TokenStream
-where
-    F: Fn(&T) -> TokenStream,
-{
-    if map.is_empty() {
-        return quote! { rustc_hash::FxHashMap::default() };
-    }
-    let entries: Vec<_> = map
-        .iter()
-        .map(|(k, v)| {
-            let key = generate_identifier(k);
-            let val = f(v);
-            quote! { (#key, #val) }
-        })
-        .collect();
-    quote! { rustc_hash::FxHashMap::from_iter([#(#entries),*]) }
-}
-
-fn generate_spawner_data(data: &SpawnerData) -> TokenStream {
-    let entity_type = generate_identifier(&data.entity_type);
-    let weight = data.weight;
-    let min_count = data.min_count;
-    let max_count = data.max_count;
-
-    quote! {
-        SpawnerData {
-            entity_type: #entity_type,
-            weight: #weight,
-            min_count: #min_count,
-            max_count: #max_count,
-        }
-    }
-}
-
-fn generate_spawn_cost(cost: &SpawnCost) -> TokenStream {
-    let energy_budget = cost.energy_budget;
-    let charge = cost.charge;
-
-    quote! {
-        SpawnCost {
-            energy_budget: #energy_budget,
-            charge: #charge,
-        }
     }
 }
 
@@ -531,10 +505,11 @@ pub(crate) fn build() -> TokenStream {
     stream.extend(quote! {
         use crate::biome::{
             Biome, BiomeEffects, BiomeRegistry, TemperatureModifier, GrassColorModifier,
-            SpawnerData, SpawnCost, WeightedMusic, Music, AdditionsSound, MoodSound,
+            WeightedMusic, Music, AdditionsSound, MoodSound,
             Particle, ParticleOptions,
         };
         use steel_utils::Identifier;
+        use steel_utils::value_providers::IntProvider;
         use std::borrow::Cow;
         use std::sync::{LazyLock, OnceLock};
         use rustc_hash::FxHashMap;
@@ -552,14 +527,35 @@ pub(crate) fn build() -> TokenStream {
         let downfall = biome.downfall;
         let temperature_modifier = generate_temperature_modifier(&biome.temperature_modifier);
         let effects = generate_biome_effects(&biome.effects);
-        let creature_spawn_probability = biome.creature_spawn_probability;
-        let spawners =
-            generate_hashmap_string(&biome.spawners, |v| generate_vec(v, generate_spawner_data));
-        let spawn_costs = generate_hashmap_resource(&biome.spawn_costs, generate_spawn_cost);
+        let natural_mob_spawns = generate_natural_mob_spawns(&biome.attributes, &biome_name_str);
+        let creature_world_gen_spawn_probability = generate_option(
+            &float_attribute(
+                &biome.attributes,
+                CREATURE_WORLD_GEN_SPAWN_PROBABILITY_ATTRIBUTE,
+                &biome_name_str,
+            ),
+            |probability| quote! { #probability },
+        );
         let carvers = generate_vec(&biome.carvers.clone().into_vec(), generate_identifier);
         let features = generate_vec(&biome.features, |inner_vec| {
             generate_vec(inner_vec, generate_identifier)
         });
+        let snow_golem_melts = generate_option(
+            &bool_attribute(
+                &biome.attributes,
+                SNOW_GOLEM_MELTS_ATTRIBUTE,
+                &biome_name_str,
+            ),
+            |melts| quote! { #melts },
+        );
+        let can_pillager_patrol_spawn = generate_option(
+            &bool_attribute(
+                &biome.attributes,
+                CAN_PILLAGER_PATROL_SPAWN_ATTRIBUTE,
+                &biome_name_str,
+            ),
+            |can_spawn| quote! { #can_spawn },
+        );
 
         stream.extend(quote! {
             pub static #biome_ident: LazyLock<Biome> = LazyLock::new(|| Biome {
@@ -569,11 +565,12 @@ pub(crate) fn build() -> TokenStream {
                 downfall: #downfall,
                 temperature_modifier: #temperature_modifier,
                 effects: #effects,
-                creature_spawn_probability: #creature_spawn_probability,
-                spawners: #spawners,
-                spawn_costs: #spawn_costs,
+                natural_mob_spawns: #natural_mob_spawns,
+                creature_world_gen_spawn_probability: #creature_world_gen_spawn_probability,
                 carvers: #carvers,
                 features: #features,
+                snow_golem_melts: #snow_golem_melts,
+                can_pillager_patrol_spawn: #can_pillager_patrol_spawn,
                 id: OnceLock::new(),
             });
         });

@@ -2,7 +2,9 @@
 
 use steel_macros::item_behavior;
 use steel_registry::{
+    REGISTRY,
     blocks::{BlockRef, block_state_ext::BlockStateExt, shapes::OffsetVoxelShape},
+    data_components::vanilla_components::BLOCK_STATE,
     sound_event::SoundEventRef,
     vanilla_blocks, vanilla_game_events,
 };
@@ -130,8 +132,9 @@ impl BlockItem {
             return InteractionResult::Fail;
         }
 
-        let placed_state = context.world.get_block_state(place_pos);
+        let mut placed_state = context.world.get_block_state(place_pos);
         if placed_state.get_block() == new_state.get_block() {
+            placed_state = Self::update_block_state_from_tag(&context, place_pos, placed_state);
             Self::update_block_entity_components(&context, place_pos);
             let placed_behavior = BLOCK_BEHAVIORS.get_behavior(placed_state.get_block());
             placed_behavior.set_placed_by(placed_state, context.world, place_pos, context.source());
@@ -163,6 +166,28 @@ impl BlockItem {
     /// Places this block using an already constructed placement context.
     pub fn place(&self, context: BlockPlaceContext<'_>) -> InteractionResult {
         self.place_with(context, Self::place_block)
+    }
+
+    /// Vanilla `updateBlockStateFromTag`: applies the stack's `block_state` component.
+    fn update_block_state_from_tag(
+        context: &BlockPlaceContext<'_>,
+        pos: BlockPos,
+        placed_state: BlockStateId,
+    ) -> BlockStateId {
+        let modified_state = context.with_item(|item| {
+            item.get(BLOCK_STATE)
+                .filter(|properties| !properties.is_empty())
+                .map(|properties| properties.apply(&REGISTRY.blocks, placed_state))
+        });
+        let Some(modified_state) = modified_state else {
+            return placed_state;
+        };
+        if modified_state != placed_state {
+            context
+                .world
+                .set_block(pos, modified_state, UpdateFlags::UPDATE_CLIENTS);
+        }
+        modified_state
     }
 
     fn update_block_entity_components(context: &BlockPlaceContext<'_>, pos: BlockPos) {

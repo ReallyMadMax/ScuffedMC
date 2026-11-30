@@ -69,6 +69,13 @@ fn sample_player_file(data_version: i32) -> PlayerDataFile {
         enchantment_seed: 1234,
         score: 9,
         seen_credits: true,
+        warden_spawn_tracker: WardenSpawnTrackerFile {
+            ticks_since_last_warning: 40,
+            warning_level: 3,
+            cooldown_ticks: 160,
+        },
+        shoulder_entity_left: Vec::new(),
+        shoulder_entity_right: Vec::new(),
         root_vehicle: None,
         respawn_config: None,
         ender_pearls: Vec::new(),
@@ -457,6 +464,10 @@ fn player_file_roundtrip_preserves_domain_world_data() {
     assert_eq!(decoded.enchantment_seed, 1234);
     assert_eq!(decoded.score, 9);
     assert!(decoded.seen_credits);
+    assert_eq!(
+        decoded.warden_spawn_tracker.into_runtime(),
+        WardenSpawnTracker::new(40, 3, 160)
+    );
 }
 
 #[test]

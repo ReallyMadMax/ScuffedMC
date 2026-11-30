@@ -1591,12 +1591,17 @@ fn bench_end_structure_starts(c: &mut Criterion) {
 }
 
 /// No-op filler for `ChunkStep::task`; `generate_structure_references` never dispatches through it.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "chunk status tasks report whether they did their work"
+)]
 fn noop_task(
     _ctx: Arc<WorldGenContext>,
     _step: &ChunkStep,
     _cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
     _holder: Arc<ChunkHolder>,
-) {
+) -> Option<()> {
+    Some(())
 }
 
 fn dummy_step() -> ChunkStep {

@@ -1,9 +1,58 @@
 use super::*;
+use crate::entity::ai::fly::FlyNodeEvaluator;
+use crate::entity::ai::node_evaluator::NodeEvaluator;
+use crate::entity::mob::block_pos_distance_sqr;
+
+/// Vanilla `Creaking.HomeNodeEvaluator.MAX_DISTANCE_TO_HOME_SQ`.
+const MAX_DISTANCE_TO_HOME_SQ: f64 = 1024.0;
+/// Capacity of a neighbor list, vanilla `PathFinder.neighbors.length`.
+const MAX_NEIGHBORS: usize = 32;
+/// Vanilla `AmphibiousNodeEvaluator.prepare` pathfinding maluses.
+const AMPHIBIOUS_WALKABLE_MALUS: f32 = 6.0;
+const AMPHIBIOUS_WATER_BORDER_MALUS: f32 = 4.0;
+const AMPHIBIOUS_WATER_MALUS: f32 = 0.0;
+/// Water this far below sea level costs shallow-swimming mobs one extra point.
+const SHALLOW_SWIMMING_DEPTH: i32 = 10;
+const SHALLOW_SWIMMING_EXTRA_COST: f32 = 1.0;
+/// Vanilla `AmphibiousNodeEvaluator.getStart` lifts the start this far into the water.
+const AMPHIBIOUS_START_Y_OFFSET: f64 = 0.5;
+
+/// The movement model a [`WalkNodeEvaluator`] implements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkNodeKind {
+    /// Vanilla `WalkNodeEvaluator`.
+    Walk,
+    /// Vanilla `AmphibiousNodeEvaluator`: also swims through water.
+    Amphibious { prefers_shallow_swimming: bool },
+    /// Vanilla `Frog.FrogNodeEvaluator`: amphibious, preferring shallow water, starting
+    /// at its feet in water, and treating space above frog jump targets as open.
+    Frog,
+    /// Vanilla `FlyNodeEvaluator`'s path types, which its search in
+    /// [`FlyNodeEvaluator`](crate::entity::ai::fly::FlyNodeEvaluator) classifies with.
+    Fly,
+}
+
+impl WalkNodeKind {
+    const fn is_amphibious(self) -> bool {
+        matches!(self, Self::Amphibious { .. } | Self::Frog)
+    }
+
+    const fn prefers_shallow_swimming(self) -> bool {
+        match self {
+            Self::Walk | Self::Fly => false,
+            Self::Amphibious {
+                prefers_shallow_swimming,
+            } => prefers_shallow_swimming,
+            Self::Frog => true,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct WalkNodeEvaluator {
     settings: MobPathSettings,
     nodes: NodeStore,
+    kind: WalkNodeKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -17,7 +66,7 @@ pub struct AcceptedNodeRequest {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WalkNeighbors {
-    nodes: [Option<i32>; 8],
+    nodes: [Option<i32>; MAX_NEIGHBORS],
     len: usize,
 }
 
@@ -25,7 +74,7 @@ impl WalkNeighbors {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            nodes: [None; 8],
+            nodes: [None; MAX_NEIGHBORS],
             len: 0,
         }
     }
@@ -44,7 +93,7 @@ impl WalkNeighbors {
         self.nodes[..self.len].iter().copied().flatten()
     }
 
-    const fn push(&mut self, node: i32) {
+    pub(crate) const fn push(&mut self, node: i32) {
         self.nodes[self.len] = Some(node);
         self.len += 1;
     }
@@ -69,6 +118,49 @@ impl WalkNodeEvaluator {
         Self {
             settings,
             nodes: NodeStore::new(),
+            kind: WalkNodeKind::Walk,
+        }
+    }
+
+    /// Vanilla `AmphibiousNodeEvaluator`, with its walking and water-border maluses
+    /// applied for this search. Vanilla also zeroes the mob's own water malus, which
+    /// callers apply to the mob before building `settings`.
+    #[must_use]
+    pub fn amphibious(settings: MobPathSettings, prefers_shallow_swimming: bool) -> Self {
+        Self::with_amphibious_kind(
+            settings,
+            WalkNodeKind::Amphibious {
+                prefers_shallow_swimming,
+            },
+        )
+    }
+
+    /// Vanilla `Frog.FrogNodeEvaluator`; see [`Self::amphibious`].
+    #[must_use]
+    pub fn frog(settings: MobPathSettings) -> Self {
+        Self::with_amphibious_kind(settings, WalkNodeKind::Frog)
+    }
+
+    /// The path-type classification of vanilla `FlyNodeEvaluator`, whose search
+    /// [`FlyNodeEvaluator`](crate::entity::ai::fly::FlyNodeEvaluator) runs.
+    #[must_use]
+    pub fn fly(settings: MobPathSettings) -> Self {
+        Self {
+            settings,
+            nodes: NodeStore::new(),
+            kind: WalkNodeKind::Fly,
+        }
+    }
+
+    fn with_amphibious_kind(settings: MobPathSettings, kind: WalkNodeKind) -> Self {
+        let settings = settings
+            .with_pathfinding_malus(PathType::Water, AMPHIBIOUS_WATER_MALUS)
+            .with_pathfinding_malus(PathType::Walkable, AMPHIBIOUS_WALKABLE_MALUS)
+            .with_pathfinding_malus(PathType::WaterBorder, AMPHIBIOUS_WATER_BORDER_MALUS);
+        Self {
+            settings,
+            nodes: NodeStore::new(),
+            kind,
         }
     }
 
@@ -100,6 +192,21 @@ impl WalkNodeEvaluator {
 
     #[must_use]
     pub fn get_start(&mut self, context: &mut PathfindingContext<'_>) -> i32 {
+        if self.kind.is_amphibious() && self.settings.in_water() {
+            let bounding_box = self.settings.bounding_box();
+            let start_y = if self.kind == WalkNodeKind::Frog {
+                bounding_box.min_y()
+            } else {
+                bounding_box.min_y() + AMPHIBIOUS_START_Y_OFFSET
+            };
+            let start = BlockPos::new(
+                fast_floor(bounding_box.min_x()),
+                fast_floor(start_y),
+                fast_floor(bounding_box.min_z()),
+            );
+            return self.get_start_node(context, start);
+        }
+
         let position = self.settings.mob_position_vec();
         let mut start_y = self.settings.mob_position().y();
         let mut reusable_pos = BlockPos::containing(position.x, f64::from(start_y), position.z);
@@ -238,12 +345,92 @@ impl WalkNodeEvaluator {
             }
         }
 
+        if self.kind.is_amphibious() {
+            self.add_amphibious_neighbors(
+                context,
+                collision,
+                &mut neighbors,
+                AcceptedNodeRequest {
+                    pos: pos_block,
+                    jump_size,
+                    node_height: pos_height,
+                    travel_direction: Direction::Up,
+                    current_path_type,
+                },
+                pos_cost_malus,
+            );
+        }
+
         neighbors
+    }
+
+    /// Vanilla `AmphibiousNodeEvaluator.getNeighbors`: swims straight up and down
+    /// through water, and makes deep water dearer for shallow swimmers.
+    fn add_amphibious_neighbors(
+        &mut self,
+        context: &mut PathfindingContext<'_>,
+        collision: &mut impl WalkNodeCollision,
+        neighbors: &mut WalkNeighbors,
+        current: AcceptedNodeRequest,
+        current_cost_malus: f32,
+    ) {
+        let up = self.find_accepted_node(
+            context,
+            collision,
+            AcceptedNodeRequest {
+                pos: current.pos.above(),
+                jump_size: (current.jump_size - 1).max(0),
+                travel_direction: Direction::Up,
+                ..current
+            },
+        );
+        let down = self.find_accepted_node(
+            context,
+            collision,
+            AcceptedNodeRequest {
+                pos: current.pos.below(),
+                travel_direction: Direction::Down,
+                ..current
+            },
+        );
+        if self.is_vertical_neighbor_valid(up, current_cost_malus)
+            && let Some(up) = up
+        {
+            neighbors.push(up);
+        }
+        if self.is_vertical_neighbor_valid(down, current_cost_malus)
+            && current.current_path_type != PathType::Trapdoor
+            && let Some(down) = down
+        {
+            neighbors.push(down);
+        }
+
+        if !self.kind.prefers_shallow_swimming() {
+            return;
+        }
+        let deep_water_y = context.level().sea_level() - SHALLOW_SWIMMING_DEPTH;
+        for hash in neighbors.iter().collect::<Vec<_>>() {
+            if let Some(neighbor) = self.nodes.get_mut(hash)
+                && neighbor.path_type == PathType::Water
+                && neighbor.y < deep_water_y
+            {
+                neighbor.cost_malus += SHALLOW_SWIMMING_EXTRA_COST;
+            }
+        }
+    }
+
+    fn is_vertical_neighbor_valid(&self, node: Option<i32>, current_cost_malus: f32) -> bool {
+        self.is_neighbor_valid(node, current_cost_malus)
+            && node
+                .and_then(|hash| self.node(hash))
+                .is_some_and(|node| node.path_type == PathType::Water)
     }
 
     #[must_use]
     pub fn get_floor_level(&self, context: &PathfindingContext<'_>, pos: BlockPos) -> f64 {
-        if self.settings.can_float() && context.get_block_state(pos).get_fluid_state().is_water() {
+        if (self.settings.can_float() || self.kind.is_amphibious())
+            && context.get_block_state(pos).get_fluid_state().is_water()
+        {
             return f64::from(pos.y()) + 0.5;
         }
 
@@ -263,6 +450,56 @@ impl WalkNodeEvaluator {
             } else {
                 shape.max(Axis::Y)
             }
+    }
+
+    /// Vanilla `WalkNodeEvaluator.getPathType`, which `Creaking.HomeNodeEvaluator`
+    /// overrides to block nodes farther than [`MAX_DISTANCE_TO_HOME_SQ`] from home,
+    /// unless the mob already stands farther away.
+    fn path_type(&self, context: &mut PathfindingContext<'_>, x: i32, y: i32, z: i32) -> PathType {
+        if self.kind == WalkNodeKind::Fly {
+            return FlyNodeEvaluator::path_type(context, x, y, z);
+        }
+        if self.kind == WalkNodeKind::Frog
+            && context
+                .get_block_state(BlockPos::new(x, y - 1, z))
+                .get_block()
+                .has_tag(&BlockTag::FROG_PREFER_JUMP_TO)
+        {
+            return PathType::Open;
+        }
+        if self.kind.is_amphibious() && context.get_path_type_from_state(x, y, z) == PathType::Water
+        {
+            return Self::amphibious_water_path_type(context, x, y, z);
+        }
+        if let Some(home) = self.settings.home() {
+            let home_distance = block_pos_distance_sqr(home, BlockPos::new(x, y, z));
+            if home_distance > MAX_DISTANCE_TO_HOME_SQ
+                && home_distance >= block_pos_distance_sqr(home, context.mob_position())
+            {
+                return PathType::Blocked;
+            }
+        }
+        WalkPathEvaluator::path_type(context, x, y, z)
+    }
+
+    /// Water touching a blocked block is a water border (vanilla
+    /// `AmphibiousNodeEvaluator.getPathType`).
+    fn amphibious_water_path_type(
+        context: &mut PathfindingContext<'_>,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> PathType {
+        let touches_blocked = Direction::ALL.into_iter().any(|direction| {
+            let (step_x, step_y, step_z) = direction.offset();
+            context.get_path_type_from_state(x + step_x, y + step_y, z + step_z)
+                == PathType::Blocked
+        });
+        if touches_blocked {
+            PathType::WaterBorder
+        } else {
+            PathType::Water
+        }
     }
 
     #[must_use]
@@ -299,7 +536,7 @@ impl WalkNodeEvaluator {
             }
         }
 
-        let current_node_path_type = WalkPathEvaluator::path_type(context, x, y, z);
+        let current_node_path_type = self.path_type(context, x, y, z);
         if self.settings.entity_width() > 1 {
             let current_is_cheaper =
                 self.settings.pathfinding_malus(current_node_path_type) < highest_malus;
@@ -356,7 +593,9 @@ impl WalkNodeEvaluator {
             }
         }
 
-        if path_type == PathType::Walkable {
+        if path_type == PathType::Walkable
+            || self.kind.is_amphibious() && path_type == PathType::Water
+        {
             return best;
         }
 
@@ -403,8 +642,7 @@ impl WalkNodeEvaluator {
         for dx in 0..self.settings.entity_width() {
             for dy in 0..self.settings.entity_height() {
                 for dz in 0..self.settings.entity_depth() {
-                    let mut block_type =
-                        WalkPathEvaluator::path_type(context, x + dx, y + dy, z + dz);
+                    let mut block_type = self.path_type(context, x + dx, y + dy, z + dz);
                     block_type =
                         self.adjust_path_type_for_mob(context, block_type, &mut mob_on_rail);
                     block_types.insert(block_type);
@@ -439,13 +677,13 @@ impl WalkNodeEvaluator {
         if mob_on_rail.is_none() {
             let mob_position = self.settings.mob_position();
             *mob_on_rail = Some(
-                WalkPathEvaluator::path_type(
+                self.path_type(
                     context,
                     mob_position.x(),
                     mob_position.y(),
                     mob_position.z(),
                 ) == PathType::Rail
-                    || WalkPathEvaluator::path_type(
+                    || self.path_type(
                         context,
                         mob_position.x(),
                         mob_position.y() - 1,
@@ -727,4 +965,35 @@ impl WalkNodeEvaluator {
 
 const fn clockwise_direction_index(index: usize) -> usize {
     (index + 1) % VANILLA_HORIZONTAL_DIRECTIONS.len()
+}
+
+impl NodeEvaluator for WalkNodeEvaluator {
+    fn get_start(&mut self, context: &mut PathfindingContext<'_>) -> i32 {
+        Self::get_start(self, context)
+    }
+
+    fn get_neighbors(
+        &mut self,
+        context: &mut PathfindingContext<'_>,
+        collision: &mut impl WalkNodeCollision,
+        pos_hash: i32,
+    ) -> WalkNeighbors {
+        Self::get_neighbors(self, context, collision, pos_hash)
+    }
+
+    fn node(&self, hash: i32) -> Option<&Node> {
+        Self::node(self, hash)
+    }
+
+    fn node_mut(&mut self, hash: i32) -> Option<&mut Node> {
+        Self::node_mut(self, hash)
+    }
+
+    fn nodes_mut(&mut self) -> &mut NodeStore {
+        Self::nodes_mut(self)
+    }
+
+    fn reset_search_state(&mut self) {
+        Self::reset_search_state(self);
+    }
 }

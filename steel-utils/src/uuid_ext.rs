@@ -17,6 +17,10 @@ pub trait UuidExt {
     ///
     /// Returns `None` if the slice doesn't have exactly 4 elements.
     fn from_int_array(arr: &[i32]) -> Option<Uuid>;
+
+    /// Java's `UUID.hashCode`: the exclusive or of the high and low halves, folded to
+    /// 32 bits.
+    fn java_hash_code(&self) -> i32;
 }
 
 impl UuidExt for Uuid {
@@ -42,6 +46,12 @@ impl UuidExt for Uuid {
             b0[0], b0[1], b0[2], b0[3], b1[0], b1[1], b1[2], b1[3], b2[0], b2[1], b2[2], b2[3],
             b3[0], b3[1], b3[2], b3[3],
         ]))
+    }
+
+    fn java_hash_code(&self) -> i32 {
+        let (most_significant, least_significant) = self.as_u64_pair();
+        let hilo = most_significant ^ least_significant;
+        ((hilo >> 32) as i32) ^ (hilo as i32)
     }
 }
 

@@ -2,7 +2,6 @@ use std::iter::empty;
 use std::sync::Weak;
 
 use glam::DVec3;
-use rand::Rng;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
@@ -12,7 +11,7 @@ use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_entity_data::BlazeEntityData;
 use steel_registry::{sound_events, vanilla_attributes};
 use steel_utils::locks::SyncMutex;
-use steel_utils::{BlockPos, DowncastType, DowncastTypeKey};
+use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::entity::ai::goal::{
     BlazeAttackGoal, HurtByTargetGoal, LookAtPlayerGoal, MoveTowardsRestrictionGoal,
@@ -22,12 +21,12 @@ use crate::entity::ai::path::PathType;
 use crate::entity::damage::DamageSource;
 use crate::entity::projectile::triangle_random;
 use crate::entity::{
-    DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityPose, EntitySpawnReason,
-    EntitySyncedData, LivingEntity, LivingEntityBase, Mob, MobBase, Monster, PathfinderMob,
-    SharedEntity, SpawnRule, sync_dirty_mob_effects,
+    DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityPose, EntitySyncedData,
+    LivingEntity, LivingEntityBase, Mob, MobBase, Monster, PathfinderMob, SharedEntity, SpawnRule,
+    sync_dirty_mob_effects,
 };
 use crate::physics::MoveResult;
-use crate::world::{LevelReader, World};
+use crate::world::World;
 
 const DEFAULT_STEP_HEIGHT: f32 = 0.6;
 const FALL_SPEED_MULTIPLIER: f64 = 0.6;
@@ -70,20 +69,7 @@ unsafe impl DowncastType for BlazeEntity {
 }
 
 impl BlazeEntity {
-    /// Vanilla `SpawnPlacements` predicate: `Monster.checkAnyLightMonsterSpawnRules`,
-    /// which only delegates to `Mob.checkMobSpawnRules`.
-    pub(crate) const SPAWN_RULE: SpawnRule = Self::check_blaze_spawn_rules;
-
-    /// Checks the Blaze placement predicate for the spawner-only dispatcher.
-    pub(crate) fn check_blaze_spawn_rules(
-        entity_type: EntityTypeRef,
-        level: &dyn LevelReader,
-        spawn_reason: EntitySpawnReason,
-        pos: BlockPos,
-        _random: &mut dyn Rng,
-    ) -> bool {
-        <Self as Mob>::check_mob_spawn_rules(entity_type, level, spawn_reason, pos)
-    }
+    pub(crate) const SPAWN_RULE: SpawnRule = <Self as Monster>::check_any_light_monster_spawn_rules;
 
     /// Creates a new blaze entity instance.
     #[must_use]
@@ -351,7 +337,7 @@ impl Mob for BlazeEntity {
         Some(&sound_events::ENTITY_BLAZE_AMBIENT)
     }
 
-    fn custom_server_ai_step(&self) {
+    fn custom_server_ai_step(&self, _entity: &SharedEntity) {
         self.tick_height_offset();
         self.apply_rise_impulse();
     }

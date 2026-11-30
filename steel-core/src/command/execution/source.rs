@@ -12,7 +12,7 @@ use crate::{
         PermissionContext, PermissionExpr, PermissionKey, PermissionMetadataExpression,
         PermissionRuleExpression, PermissionSet, PermissionState,
     },
-    player::{DomainResidenceToken, KnownPlayer, Player},
+    player::{DomainResidenceToken, KnownPlayer, Player, chat::OutgoingChatMessage},
     scoreboard::Scoreboard,
     server::Server,
     world::World,
@@ -21,6 +21,7 @@ use glam::DVec3;
 use steel_math::{DEGREE_90, RAD_TO_DEG_F64, trig, wrap_degrees};
 use steel_protocol::packets::game::ChatTypeBound;
 use steel_registry::{
+    attribute::AttributeRef,
     vanilla_game_rules::{
         LOG_ADMIN_COMMANDS, MAX_COMMAND_FORKS, MAX_COMMAND_SEQUENCE_LENGTH, SEND_COMMAND_FEEDBACK,
     },
@@ -121,6 +122,15 @@ pub(crate) trait CommandArgumentSource: Send + Sync {
     }
 
     fn entity_tag_suggestions(&self, _targets: &EntitySelector) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Returns the ids of the modifiers on `attribute` of the single entity `targets` selects.
+    fn attribute_modifier_suggestions(
+        &self,
+        _targets: &EntitySelector,
+        _attribute: AttributeRef,
+    ) -> Vec<String> {
         Vec::new()
     }
 
@@ -467,6 +477,25 @@ impl CommandSource {
         }
     }
 
+    /// Delivers a chat message to the sender: players receive the chat packet, other
+    /// senders (console, Rcon) a decorated system message.
+    pub(crate) fn send_chat_message(
+        &self,
+        message: &OutgoingChatMessage,
+        chat_type: &ChatTypeBound,
+    ) {
+        if self.silent {
+            return;
+        }
+
+        match &self.sender {
+            CommandSender::Player(player) => message.send_to_player(player, chat_type),
+            CommandSender::Console | CommandSender::Rcon => {
+                self.sender.send_message(&message.decorate(chat_type));
+            }
+        }
+    }
+
     pub(crate) fn send_success(&self, message: &TextComponent, broadcast_to_admins: bool) {
         if self.silent {
             return;
@@ -590,6 +619,33 @@ impl CommandArgumentSource for CommandSource {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
+    }
+
+    fn attribute_modifier_suggestions(
+        &self,
+        targets: &EntitySelector,
+        attribute: AttributeRef,
+    ) -> Vec<String> {
+        let Ok(entities) = targets.find_entities(self) else {
+            return Vec::new();
+        };
+        let [entity] = entities.as_slice() else {
+            return Vec::new();
+        };
+        let Some(living) = entity.as_living_entity() else {
+            return Vec::new();
+        };
+        living
+            .attributes()
+            .lock()
+            .get_instance(attribute)
+            .map_or_else(Vec::new, |instance| {
+                instance
+                    .modifiers()
+                    .iter()
+                    .map(|modifier| modifier.id.to_string())
+                    .collect()
+            })
     }
 
     fn default_world_clock(&self) -> Option<WorldClockRef> {

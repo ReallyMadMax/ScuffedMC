@@ -47,6 +47,20 @@ impl LegacyRandom {
         self.next_gaussian = f64::NAN;
     }
 
+    /// Vanilla `WorldgenRandom.setDecorationSeed` on a `WorldgenRandom` wrapping a legacy
+    /// source, which draws exactly like the legacy source itself.
+    pub fn set_decoration_seed(&mut self, seed: i64, block_x: i32, block_z: i32) -> i64 {
+        self.set_seed(seed);
+        let x_scale = self.next_i64() | 1;
+        let z_scale = self.next_i64() | 1;
+        let decoration_seed = i64::from(block_x)
+            .wrapping_mul(x_scale)
+            .wrapping_add(i64::from(block_z).wrapping_mul(z_scale))
+            ^ seed;
+        self.set_seed(decoration_seed);
+        decoration_seed
+    }
+
     /// Re-seeds this generator for a large feature at a chunk position,
     /// mixing the chunk coordinates into the seed.
     pub fn set_large_feature_seed(&mut self, seed: i64, chunk_x: i32, chunk_z: i32) {

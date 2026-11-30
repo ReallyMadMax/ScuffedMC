@@ -1,5 +1,5 @@
 //! Mob-effect behaviors: one small module per vanilla `MobEffect` subtype
-//! under `net/minecraft/world/effect`.
+//! under `net/minecraft/world/effect`, plus vanilla's `MobEffectUtil` helpers.
 
 mod absorption;
 mod bad_omen;
@@ -11,6 +11,7 @@ mod poison;
 mod raid_omen;
 mod regeneration;
 mod saturation;
+mod util;
 mod weaving;
 mod wind_charged;
 mod wither;
@@ -27,13 +28,17 @@ pub use poison::PoisonBehavior;
 pub use raid_omen::RaidOmenBehavior;
 pub use regeneration::RegenerationBehavior;
 pub use saturation::SaturationBehavior;
+pub use util::add_effect_to_players_around;
 pub use weaving::WeavingBehavior;
 pub use wind_charged::WindChargedBehavior;
 pub use wither::WitherBehavior;
 
+use std::sync::Arc;
+
 use steel_registry::mob_effect::MobEffectRef;
 
 use crate::entity::LivingEntity;
+use crate::entity::RemovalReason;
 use crate::entity::SharedEntity;
 use crate::world::World;
 
@@ -60,6 +65,17 @@ pub trait MobEffectBehavior: Send + Sync {
 
     /// Called when the effect starts.
     fn on_effect_started(&self, _user: &dyn LivingEntity, _amplifier: i32) {}
+
+    /// Called for each active effect when `user` is killed or discarded, before it leaves
+    /// the world.
+    fn on_mob_removed(
+        &self,
+        _world: &Arc<World>,
+        _user: &dyn LivingEntity,
+        _amplifier: i32,
+        _reason: RemovalReason,
+    ) {
+    }
 
     /// Called when `effect` is newly added to `user`
     fn on_effect_added(&self, user: &dyn LivingEntity, effect: MobEffectRef, _amplifier: i32) {

@@ -70,6 +70,19 @@ impl World {
             .is_block_ticking_full_chunk_loaded(Self::chunk_pos_for_block(pos))
     }
 
+    /// The block entities of a loaded full chunk (vanilla
+    /// `getChunkSource().getChunkNow(x, z).getBlockEntities()`).
+    pub(crate) fn block_entities_in_chunk(&self, pos: ChunkPos) -> Option<Vec<SharedBlockEntity>> {
+        self.chunk_map
+            .with_full_chunk(pos, |chunk| chunk.get_block_entities())
+    }
+
+    /// Vanilla `Level.isLoaded`: `pos` is inside the world bounds and its chunk is
+    /// loaded.
+    pub(crate) fn is_loaded(&self, pos: BlockPos) -> bool {
+        self.is_in_valid_bounds(pos) && self.is_full_chunk_loaded_at(pos)
+    }
+
     pub(crate) fn is_full_chunk_loaded_at(&self, pos: BlockPos) -> bool {
         self.chunk_map
             .with_full_chunk(Self::chunk_pos_for_block(pos), |_| ())
@@ -369,9 +382,11 @@ impl World {
                 continue;
             }
 
+            // `can_update_path` reads the navigation itself, so ask before locking it.
+            let can_update_path = pathfinder.can_update_path();
             let request = {
                 let mut navigation = pathfinder.mob_base().navigation().lock();
-                navigation.request_recompute_path(game_time, pathfinder.can_update_path())
+                navigation.request_recompute_path(game_time, can_update_path)
             };
             if let Some(request) = request {
                 pathfinder.recompute_path(request);

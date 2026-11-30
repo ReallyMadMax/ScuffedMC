@@ -4,7 +4,7 @@ use crate::java_block_pos_set::JavaBlockPosSet;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_vegetation_patch_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &mut impl WorldGenLevel,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
@@ -13,11 +13,14 @@ impl FeatureDecorationRunner {
     ) -> bool {
         let x_radius = config.xz_radius.sample(random) + 1;
         let z_radius = config.xz_radius.sample(random) + 1;
+        if !Self::vegetation_patch_footprint_writable(level, origin, x_radius, z_radius) {
+            return false;
+        }
         let surface = Self::place_vegetation_patch_ground(
-            region, registry, random, config, origin, x_radius, z_radius,
+            level, registry, random, config, origin, x_radius, z_radius,
         );
         Self::distribute_vegetation_patch(
-            region,
+            level,
             registry,
             random,
             config,
@@ -29,7 +32,7 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn place_waterlogged_vegetation_patch_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &mut impl WorldGenLevel,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
@@ -38,12 +41,15 @@ impl FeatureDecorationRunner {
     ) -> bool {
         let x_radius = config.xz_radius.sample(random) + 1;
         let z_radius = config.xz_radius.sample(random) + 1;
+        if !Self::vegetation_patch_footprint_writable(level, origin, x_radius, z_radius) {
+            return false;
+        }
         let surface = Self::place_vegetation_patch_ground(
-            region, registry, random, config, origin, x_radius, z_radius,
+            level, registry, random, config, origin, x_radius, z_radius,
         );
-        let water_surface = Self::waterlogged_vegetation_patch_surface(region, &surface);
+        let water_surface = Self::waterlogged_vegetation_patch_surface(level, &surface);
         for surface_pos in water_surface.java_order().copied() {
-            let _ = region.set_block_state(
+            let _ = level.set_block_state(
                 surface_pos,
                 vanilla_blocks::WATER.default_state(),
                 UpdateFlags::UPDATE_CLIENTS,
@@ -51,7 +57,7 @@ impl FeatureDecorationRunner {
         }
 
         Self::distribute_vegetation_patch(
-            region,
+            level,
             registry,
             random,
             config,
@@ -62,8 +68,30 @@ impl FeatureDecorationRunner {
         !water_surface.is_empty()
     }
 
+    /// Live worlds reject a patch whose footprint reaches an unwritable chunk, so the
+    /// patch is never half placed (as with the tree write preflight). Every ground,
+    /// water and vegetation write stays inside the `x_radius` by `z_radius` columns.
+    fn vegetation_patch_footprint_writable(
+        level: &impl LevelAccessor,
+        origin: BlockPos,
+        x_radius: i32,
+        z_radius: i32,
+    ) -> bool {
+        if !level.requires_live_write_preflight() {
+            return true;
+        }
+
+        let min_chunk_x = SectionPos::block_to_section_coord(origin.x() - x_radius);
+        let max_chunk_x = SectionPos::block_to_section_coord(origin.x() + x_radius);
+        let min_chunk_z = SectionPos::block_to_section_coord(origin.z() - z_radius);
+        let max_chunk_z = SectionPos::block_to_section_coord(origin.z() + z_radius);
+        (min_chunk_x..=max_chunk_x).all(|chunk_x| {
+            (min_chunk_z..=max_chunk_z).all(|chunk_z| level.can_write_to_chunk(chunk_x, chunk_z))
+        })
+    }
+
     fn place_vegetation_patch_ground(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
@@ -95,21 +123,21 @@ impl FeatureDecorationRunner {
 
                 let mut pos = origin.offset(dx, 0, dz);
                 for _ in 0..config.vertical_range {
-                    if !region.block_state(pos).is_air() {
+                    if !level.get_block_state(pos).is_air() {
                         break;
                     }
                     pos = pos.relative(inwards);
                 }
                 for _ in 0..config.vertical_range {
-                    if region.block_state(pos).is_air() {
+                    if level.get_block_state(pos).is_air() {
                         break;
                     }
                     pos = pos.relative(outwards);
                 }
 
                 let below_pos = pos.relative(inwards);
-                let below_state = region.block_state(below_pos);
-                if !region.block_state(pos).is_air()
+                let below_state = level.get_block_state(below_pos);
+                if !level.get_block_state(pos).is_air()
                     || !below_state.is_face_sturdy_at(below_pos, outwards)
                 {
                     continue;
@@ -123,7 +151,7 @@ impl FeatureDecorationRunner {
                 let depth = sampled_depth + extra_depth;
                 let mut ground_cursor = below_pos;
                 if Self::place_vegetation_patch_ground_column(
-                    region,
+                    level,
                     registry,
                     random,
                     config,
@@ -140,7 +168,7 @@ impl FeatureDecorationRunner {
     }
 
     fn place_vegetation_patch_ground_column(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
@@ -150,13 +178,13 @@ impl FeatureDecorationRunner {
     ) -> bool {
         for i in 0..depth {
             let state_to_place = BlockStateProviderEvaluator::sample_block_state_provider(
-                region,
+                level,
                 registry,
                 random,
                 &config.ground_state,
                 *pos,
             );
-            let current_state = region.block_state(*pos);
+            let current_state = level.get_block_state(*pos);
             if state_to_place.get_block() != current_state.get_block() {
                 if !registry
                     .blocks
@@ -165,7 +193,7 @@ impl FeatureDecorationRunner {
                     return i != 0;
                 }
 
-                let _ = region.set_block_state(*pos, state_to_place, UpdateFlags::UPDATE_CLIENTS);
+                let _ = level.set_block_state(*pos, state_to_place, UpdateFlags::UPDATE_CLIENTS);
                 *pos = (*pos).relative(inwards);
             }
         }
@@ -174,7 +202,7 @@ impl FeatureDecorationRunner {
     }
 
     fn distribute_vegetation_patch(
-        region: &mut WorldGenRegion<'_>,
+        level: &mut impl WorldGenLevel,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &VegetationPatchConfiguration,
@@ -198,7 +226,7 @@ impl FeatureDecorationRunner {
                 surface_pos.relative(outwards)
             };
             let placed = Self::place_placed_feature_ref(
-                region,
+                level,
                 registry,
                 random,
                 vegetation_origin,
@@ -206,9 +234,9 @@ impl FeatureDecorationRunner {
                 biome_zoom_seed,
             );
             if waterlogged && placed {
-                let state = region.block_state(surface_pos);
+                let state = level.get_block_state(surface_pos);
                 if let Some(false) = state.try_get_value(&BlockStateProperties::WATERLOGGED) {
-                    let _ = region.set_block_state(
+                    let _ = level.set_block_state(
                         surface_pos,
                         state.set_value(&BlockStateProperties::WATERLOGGED, true),
                         UpdateFlags::UPDATE_CLIENTS,
@@ -219,19 +247,19 @@ impl FeatureDecorationRunner {
     }
 
     fn waterlogged_vegetation_patch_surface(
-        region: &WorldGenRegion<'_>,
+        level: &impl LevelReader,
         surface: &JavaBlockPosSet,
     ) -> JavaBlockPosSet {
         let mut water_surface = JavaBlockPosSet::default();
         for pos in surface.java_order().copied() {
-            if !Self::vegetation_patch_surface_exposed(region, pos) {
+            if !Self::vegetation_patch_surface_exposed(level, pos) {
                 water_surface.insert(pos);
             }
         }
         water_surface
     }
 
-    fn vegetation_patch_surface_exposed(region: &WorldGenRegion<'_>, pos: BlockPos) -> bool {
+    fn vegetation_patch_surface_exposed(level: &impl LevelReader, pos: BlockPos) -> bool {
         [
             Direction::North,
             Direction::East,
@@ -242,8 +270,8 @@ impl FeatureDecorationRunner {
         .into_iter()
         .any(|direction| {
             let neighbor_pos = pos.relative(direction);
-            !region
-                .block_state(neighbor_pos)
+            !level
+                .get_block_state(neighbor_pos)
                 .is_face_sturdy_at(neighbor_pos, direction.opposite())
         })
     }

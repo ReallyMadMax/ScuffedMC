@@ -2,9 +2,10 @@ use super::super::prelude::*;
 use super::super::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
-    pub(in crate::worldgen::feature) fn place_end_gateway_feature(
-        region: &WorldGenRegion<'_>,
-        config: &EndGatewayConfiguration,
+    /// Vanilla `EndGatewayFeature.place`'s blocks, into a worldgen region or the live
+    /// world. The gateway block entity's exit is written by the caller.
+    pub(in crate::worldgen::feature) fn place_end_gateway_blocks<L: LevelAccessor>(
+        level: &L,
         origin: BlockPos,
     ) -> bool {
         for dy in -2..=2 {
@@ -17,23 +18,21 @@ impl FeatureDecorationRunner {
                     let end = dy.abs() == 2;
                     if same_x && same_y && same_z {
                         let state = vanilla_blocks::END_GATEWAY.default_state();
-                        let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
-                        let exit = config.exit.map(BlockPos);
-                        Self::set_end_gateway_block_entity(region, pos, state, exit, config.exact);
+                        let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
                     } else if same_y {
-                        let _ = region.set_block_state(
+                        let _ = level.set_block_state(
                             pos,
                             vanilla_blocks::AIR.default_state(),
                             UpdateFlags::UPDATE_ALL,
                         );
                     } else if (end && same_x && same_z) || ((same_x || same_z) && !end) {
-                        let _ = region.set_block_state(
+                        let _ = level.set_block_state(
                             pos,
                             vanilla_blocks::BEDROCK.default_state(),
                             UpdateFlags::UPDATE_ALL,
                         );
                     } else {
-                        let _ = region.set_block_state(
+                        let _ = level.set_block_state(
                             pos,
                             vanilla_blocks::AIR.default_state(),
                             UpdateFlags::UPDATE_ALL,

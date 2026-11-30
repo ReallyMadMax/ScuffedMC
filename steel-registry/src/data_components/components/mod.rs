@@ -40,7 +40,7 @@ mod rarity;
 mod recipes;
 mod recursive_items;
 mod registry_holder_sets;
-mod rgb_color;
+pub(crate) mod rgb_color;
 mod sign_text;
 mod suspicious_stew;
 mod swing_animation;

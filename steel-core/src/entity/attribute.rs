@@ -88,6 +88,8 @@ impl AttributeModifier {
 pub struct AttributeInstance {
     attribute: AttributeRef,
     base_value: f64,
+    /// The entity type's default base value, restored by `AttributeMap::reset_base_value`.
+    default_base_value: f64,
     materialized: bool,
     modifiers: Vec<AttributeModifier>,
     /// Parallel to `modifiers` `true` means the modifier survives serialization
@@ -101,6 +103,7 @@ impl AttributeInstance {
         Self {
             attribute,
             base_value,
+            default_base_value: base_value,
             materialized: false,
             modifiers: Vec::new(),
             persistent: Vec::new(),
@@ -155,6 +158,18 @@ impl AttributeInstance {
     #[must_use]
     pub fn has_modifier(&self, id: &Identifier) -> bool {
         self.modifiers.iter().any(|modifier| modifier.id == *id)
+    }
+
+    /// Returns the modifier with the given ID.
+    #[must_use]
+    pub fn modifier(&self, id: &Identifier) -> Option<&AttributeModifier> {
+        self.modifiers.iter().find(|modifier| modifier.id == *id)
+    }
+
+    /// Returns every modifier applied to this attribute.
+    #[must_use]
+    pub fn modifiers(&self) -> &[AttributeModifier] {
+        &self.modifiers
     }
 
     /// Adds or replaces a modifier. Returns `true` if the value actually changed.
@@ -462,6 +477,32 @@ impl AttributeMap {
     pub fn has_modifier(&self, attribute: AttributeRef, modifier_id: &Identifier) -> bool {
         self.get_instance(attribute)
             .is_some_and(|instance| instance.has_modifier(modifier_id))
+    }
+
+    /// Returns the amount of the modifier with the given ID on an attribute.
+    #[must_use]
+    pub fn get_modifier_value(
+        &self,
+        attribute: AttributeRef,
+        modifier_id: &Identifier,
+    ) -> Option<f64> {
+        self.get_instance(attribute)?
+            .modifier(modifier_id)
+            .map(|modifier| modifier.amount)
+    }
+
+    /// Resets an attribute's base value to the entity type's default. Returns `false` if the
+    /// entity has no such attribute.
+    pub fn reset_base_value(&mut self, attribute: AttributeRef) -> bool {
+        let Some(instance) = self.get_instance(attribute) else {
+            return false;
+        };
+        // An untouched instance still holds the default.
+        if instance.materialized {
+            let default_base_value = instance.default_base_value;
+            self.set_base_value(attribute, default_base_value);
+        }
+        true
     }
 
     /// Sets the base value of an attribute

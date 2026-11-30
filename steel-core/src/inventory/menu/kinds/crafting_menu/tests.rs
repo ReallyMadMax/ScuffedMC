@@ -318,3 +318,67 @@ fn throwing_the_result_awards_vanilla_counts() {
     );
     assert_eq!(crafted_count(&player, &vanilla_items::OAK_PLANKS), 5);
 }
+
+/// Replaces the result without telling the menu, like vanilla code that changes
+/// the result stack in place.
+fn set_result_silently(menu: &Menu, stack: ItemStack) {
+    let Some(kind) = menu.kind().downcast_ref::<CraftingKind>() else {
+        panic!("crafting builder should create a crafting menu");
+    };
+    *kind.result_container.lock().get_item_mut(0) = stack;
+}
+
+fn click(menu: &mut Menu, player: &Player, slot: usize) {
+    menu.clicked(
+        Click::Pickup {
+            slot,
+            button: MouseButton::Left,
+        },
+        player,
+    );
+}
+
+// Vanilla `TransientCraftingContainer` calls `slotsChanged` from `setItem` and
+// `removeItem` only, so clicks that don't change a grid slot keep the result.
+#[test]
+fn only_grid_item_changes_recompute_the_result() {
+    /// Menu index of the first main-inventory slot.
+    const FIRST_MAIN_SLOT: usize = 10;
+    /// An empty grid slot next to the seeded one.
+    const EMPTY_GRID_SLOT: usize = 2;
+    let (_world, player, mut menu) = crafting_fixture("crafting_menu_change_notifications");
+    seed_crafting_input(&mut menu, &player, 1);
+    set_result_silently(&menu, ItemStack::new(&vanilla_items::STICK));
+
+    click(&mut menu, &player, FIRST_MAIN_SLOT);
+    click(&mut menu, &player, EMPTY_GRID_SLOT);
+    assert!(result_stack(&menu).is(&vanilla_items::STICK));
+
+    click(&mut menu, &player, 1);
+    assert!(menu.behavior().carried().is(&vanilla_items::OAK_LOG));
+    assert!(result_stack(&menu).is_empty());
+}
+
+// Ctrl+Q keeps throwing while vanilla's grid change refills the result.
+#[test]
+fn throwing_the_whole_result_repeats_while_the_grid_refills_it() {
+    const LOGS: i32 = 3;
+    const PLANKS_PER_LOG: i32 = 4;
+    let (_world, player, mut menu) = crafting_fixture("crafting_menu_throw_all");
+    seed_crafting_input(&mut menu, &player, LOGS);
+
+    menu.clicked(
+        Click::Throw {
+            slot: 0,
+            whole_stack: true,
+        },
+        &player,
+    );
+
+    assert_eq!(
+        crafted_count(&player, &vanilla_items::OAK_PLANKS),
+        PLANKS_PER_LOG * LOGS
+    );
+    assert_eq!(crafting_input_count(&menu), 0);
+    assert!(result_stack(&menu).is_empty());
+}

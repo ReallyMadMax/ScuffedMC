@@ -6,7 +6,7 @@ use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::data_components::vanilla_components::{
     BANNER_PATTERNS, BASE_COLOR, DYE, DYED_COLOR, DyedItemColor, ENCHANTMENTS, FIREWORK_EXPLOSION,
-    FIREWORKS, FireworkExplosion, FireworkExplosionShape, Fireworks, ItemEnchantments,
+    FIREWORKS, FireworkExplosion, FireworkExplosionShape, Fireworks, ItemEnchantments, MAP_ID,
     MAP_POST_PROCESSING, MAX_DAMAGE, MapPostProcessing, POT_DECORATIONS, POTION_CONTENTS,
     PotDecorations, WRITTEN_BOOK_CONTENT,
 };
@@ -350,7 +350,9 @@ impl CraftingRecipe {
             Self::FireworkStar(recipe) => assemble_firework_star(recipe, input),
             Self::FireworkStarFade(recipe) => assemble_firework_fade(recipe, input),
             Self::MapExtending(recipe) => {
-                let source = input.get(1, 1);
+                let Some(source) = input.find_filled_map() else {
+                    return ItemStack::empty();
+                };
                 let mut result = match &recipe.result {
                     Some(result) => result.apply(result.count(), source.components_patch()),
                     None => source.copy_with_count(1),
@@ -602,10 +604,11 @@ impl RecipeData for CraftingRecipe {
     }
 }
 
-/// Saved-map facts needed by the vanilla map-extending matcher.
+/// Saved-map facts the vanilla map-extending matcher reads from the level.
+///
+/// Vanilla 26.3 no longer refuses exploration maps, so only the scale matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MapRecipeData {
-    pub exploration_map: bool,
     pub scale: u8,
 }
 
@@ -653,6 +656,16 @@ impl CraftingInput {
     #[must_use]
     pub fn map_data(&self, slot: usize) -> Option<MapRecipeData> {
         self.map_data.get(slot).copied().flatten()
+    }
+
+    /// Vanilla `MapExtendingRecipe.findFilledMap`: the first stack with a map id,
+    /// whatever its item.
+    fn find_filled_map_slot(&self) -> Option<usize> {
+        self.items.iter().position(|stack| stack.has(MAP_ID))
+    }
+
+    fn find_filled_map(&self) -> Option<&ItemStack> {
+        self.find_filled_map_slot().map(|slot| &self.items[slot])
     }
 
     #[must_use]

@@ -1,10 +1,8 @@
 use std::{
-    convert::Infallible,
     io::Cursor,
     sync::{Arc, Weak},
 };
 
-use rand::TryRng;
 use simdnbt::{
     borrow::read_compound,
     owned::{NbtList, NbtTag},
@@ -16,30 +14,14 @@ use steel_utils::nbt::{compare_nbt_compounds, parse_snbt_compound};
 
 use crate::entity::init_entities;
 use crate::player::ResetReason;
-use crate::test_support::{TestPlayerBuilder, fresh_test_world};
+use steel_utils::random::Random as _;
+
+use crate::test_support::{
+    TestPlayerBuilder, fresh_test_world, legacy_random, legacy_random_where,
+};
 
 use super::base_spawner::choose_weighted;
 use super::*;
-
-#[derive(Debug)]
-struct FixedRng(u64);
-
-impl TryRng for FixedRng {
-    type Error = Infallible;
-
-    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
-        Ok(self.0 as u32)
-    }
-
-    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
-        Ok(self.0)
-    }
-
-    fn try_fill_bytes(&mut self, bytes: &mut [u8]) -> Result<(), Self::Error> {
-        bytes.fill(self.0 as u8);
-        Ok(())
-    }
-}
 
 fn entity(id: &str) -> NbtCompound {
     let mut entity = NbtCompound::new();
@@ -143,7 +125,7 @@ fn unsupported_spawn_data_delays_and_reselects_without_inserting() {
     root.insert("MaxSpawnDelay", 10_i32);
     root.insert("SpawnCount", 1_i32);
 
-    root.insert("SpawnData", spawn_data("minecraft:zombie").to_nbt());
+    root.insert("SpawnData", spawn_data("minecraft:mannequin").to_nbt());
 
     let mut potential = NbtCompound::new();
     potential.insert("data", spawn_data("minecraft:pig").to_nbt());
@@ -195,9 +177,12 @@ fn weighted_selection_skips_zero_weights_and_preserves_order() {
         },
     ];
 
-    for (random, expected) in [(0, "minecraft:zombie"), (1_u64 << 62, "minecraft:skeleton")] {
+    // Vanilla rolls `nextInt(total weight)` and walks the cumulative weights.
+    for (roll, expected) in [(0, "minecraft:zombie"), (1, "minecraft:skeleton")] {
+        let mut random = legacy_random_where(|random| random.next_i32_bounded(4) == roll);
         assert_eq!(
-            choose_weighted(&entries, &mut FixedRng(random)).map(|index| &entries[index].data),
+            choose_weighted(&entries, |entry| entry.weight, &mut random)
+                .map(|index| &entries[index].data),
             Some(&spawn_data(expected))
         );
     }
@@ -389,4 +374,33 @@ fn delay_reset_events_preserve_repeated_resets_and_allow_state_reads() {
     });
 
     assert_eq!(observed_delays, [0, 0]);
+}
+
+#[test]
+fn random_spawn_positions_draw_vanilla_doubles_and_a_height_roll() {
+    const SPAWN_RANGE: i32 = 4;
+    let spawner_pos = BlockPos::new(10, 64, -20);
+    for seed in 0..64 {
+        let mut random = legacy_random(seed);
+        let mut reference = legacy_random(seed);
+        // Vanilla `BaseSpawner.serverTick`: x and z spread by the difference of two doubles,
+        // y by `nextInt(3) - 1`.
+        let x = f64::from(spawner_pos.x())
+            + (reference.next_f64() - reference.next_f64()) * f64::from(SPAWN_RANGE)
+            + 0.5;
+        let y = f64::from(spawner_pos.y() + reference.next_i32_bounded(3) - 1);
+        let z = f64::from(spawner_pos.z())
+            + (reference.next_f64() - reference.next_f64()) * f64::from(SPAWN_RANGE)
+            + 0.5;
+
+        let position = configured_or_random_position(
+            &entity("minecraft:pig"),
+            spawner_pos,
+            SPAWN_RANGE,
+            &mut random,
+        );
+
+        assert_eq!(position, glam::DVec3::new(x, y, z), "seed {seed}");
+        assert_eq!(random.next_i64(), reference.next_i64(), "seed {seed}");
+    }
 }

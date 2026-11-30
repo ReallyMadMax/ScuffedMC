@@ -147,6 +147,12 @@ pub(crate) fn build() -> TokenStream {
     println!("cargo:rerun-if-changed={timeline_dir}");
     let mut timelines: Vec<(String, TimelineJson)> = Vec::new();
 
+    /// Steel takes these spawn attributes from the biome alone.
+    const SPAWN_ATTRIBUTES_WITHOUT_TIMELINE_LAYERS: [&str; 2] = [
+        "minecraft:gameplay/natural_mob_spawns",
+        "minecraft:gameplay/creature_world_gen_spawn_probability",
+    ];
+
     // Read all timeline JSON files
     for entry in fs::read_dir(timeline_dir).unwrap() {
         let entry = entry.unwrap();
@@ -157,6 +163,12 @@ pub(crate) fn build() -> TokenStream {
             let content = fs::read_to_string(&path).unwrap();
             let timeline_data: TimelineJson = serde_json::from_str(&content)
                 .unwrap_or_else(|e| panic!("Failed to parse {timeline_name}: {e}"));
+            for attribute in SPAWN_ATTRIBUTES_WITHOUT_TIMELINE_LAYERS {
+                assert!(
+                    !timeline_data.tracks.contains_key(attribute),
+                    "{timeline_name}: timeline layers of {attribute} are not modeled"
+                );
+            }
 
             timelines.push((timeline_name, timeline_data));
         }

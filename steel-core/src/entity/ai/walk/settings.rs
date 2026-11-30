@@ -18,6 +18,7 @@ pub struct MobPathSettings {
     can_open_doors: bool,
     can_float: bool,
     can_walk_over_fences: bool,
+    home: Option<BlockPos>,
 }
 
 impl MobPathSettings {
@@ -34,6 +35,7 @@ impl MobPathSettings {
         let can_open_doors = navigation.can_open_doors();
         let can_walk_over_fences = navigation.can_walk_over_fences();
         drop(navigation);
+        let home = mob.pathfinding_home();
 
         Self {
             entity_width: fast_floor(bounding_box.width() + 1.0),
@@ -52,6 +54,7 @@ impl MobPathSettings {
             can_open_doors,
             can_float,
             can_walk_over_fences,
+            home,
         }
     }
 
@@ -98,7 +101,28 @@ impl MobPathSettings {
             can_open_doors: false,
             can_float: false,
             can_walk_over_fences: false,
+            home: None,
         }
+    }
+
+    /// Overrides one pathfinding malus for this search.
+    #[must_use]
+    pub const fn with_pathfinding_malus(mut self, path_type: PathType, malus: f32) -> Self {
+        self.malus[path_type.index()] = malus;
+        self
+    }
+
+    /// Restricts paths to the area around `home`, see [`Self::home`].
+    #[must_use]
+    pub const fn with_home(mut self, home: Option<BlockPos>) -> Self {
+        self.home = home;
+        self
+    }
+
+    /// The position paths may not stray far from (vanilla `Creaking.HomeNodeEvaluator`).
+    #[must_use]
+    pub const fn home(&self) -> Option<BlockPos> {
+        self.home
     }
 
     #[must_use]

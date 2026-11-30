@@ -3,10 +3,10 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use steel_registry::item_stack::ItemStack;
-use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_items;
 use steel_utils::{DowncastType, DowncastTypeKey};
 
+use crate::behavior::ITEM_BEHAVIORS;
 use crate::block_entity::entities::{FurnaceContainer, pop_furnace_experience};
 use crate::entity::Entity as _;
 use crate::inventory::fuel_values::VANILLA_FUEL_VALUES;
@@ -100,10 +100,10 @@ impl FurnaceResultSlot {
         }
     }
 
-    fn check_take_achievements(&self, stack: &ItemStack, player: &Player) {
+    fn check_take_achievements(&self, stack: &mut ItemStack, player: &Player) {
         let count = self.remove_count.swap(0, Ordering::Relaxed);
         if count > 0 {
-            player.award_stat_with_count(&vanilla_stat_types::ITEM_CRAFTED, stack.item(), count);
+            ITEM_BEHAVIORS.on_crafted_by(stack, player, count);
         }
     }
 }
@@ -144,7 +144,7 @@ impl Slot for FurnaceResultSlot {
     fn on_quick_craft(&self, stack: &ItemStack, player: &Player) {
         self.remove_count
             .fetch_add(stack.count(), Ordering::Relaxed);
-        self.check_take_achievements(stack, player);
+        self.check_take_achievements(&mut stack.clone(), player);
     }
 
     fn remove(&self, guard: &mut ContainerLockGuard, amount: i32) -> ItemStack {
@@ -161,7 +161,7 @@ impl Slot for FurnaceResultSlot {
     fn on_take(
         &self,
         guard: &mut ContainerLockGuard,
-        stack: &ItemStack,
+        stack: &mut ItemStack,
         player: &Player,
     ) -> Option<ItemStack> {
         self.check_take_achievements(stack, player);

@@ -57,7 +57,9 @@ impl ItemBehavior for EndCrystalItem {
             above,
             &GameEventContext::new(Some(context.player.as_ref()), None),
         );
-        // TODO: Call `EnderDragonFight.tryRespawn` once the dragon fight exists.
+        if let Some(fight) = world.dragon_fight() {
+            fight.try_respawn(world);
+        }
 
         context.inv.with_item(ItemStack::shrink_one);
         InteractionResult::Success

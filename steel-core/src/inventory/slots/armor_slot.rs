@@ -1,4 +1,7 @@
+use std::sync::{Arc, Weak};
+
 use crate::{
+    entity::{SharedEntity, WeakEntity},
     inventory::{
         lock::{ContainerLockGuard, ContainerRef},
         slots::{NormalSlot, Slot, SlotStorage},
@@ -15,6 +18,9 @@ use steel_utils::{DowncastType, DowncastTypeKey};
 pub struct ArmorSlot {
     base: NormalSlot,
     slot: EquipmentSlot,
+    /// The entity wearing the equipment when it is not the menu's player, like the
+    /// mount of vanilla `HorseInventoryMenu`'s armor slots.
+    owner: Option<WeakEntity>,
 }
 
 // SAFETY: This key uniquely identifies Steel's `ArmorSlot`.
@@ -28,7 +34,29 @@ impl ArmorSlot {
         Self {
             base: NormalSlot::new(container, index),
             slot,
+            owner: None,
         }
+    }
+
+    /// Creates an armor slot for `owner`'s equipment, which must accept what goes in
+    /// (vanilla `owner.isEquippableInSlot`) and hears of what changes.
+    pub fn for_owner(
+        container: impl Into<ContainerRef>,
+        index: usize,
+        slot: EquipmentSlot,
+        owner: &SharedEntity,
+    ) -> Self {
+        Self {
+            base: NormalSlot::new(container, index),
+            slot,
+            owner: Some(Arc::downgrade(owner)),
+        }
+    }
+
+    /// The entity wearing this slot's equipment when it is not the menu's player.
+    #[must_use]
+    pub fn owner(&self) -> Option<SharedEntity> {
+        self.owner.as_ref().and_then(Weak::upgrade)
     }
 
     /// Returns the equipment slot this armor slot accepts.
@@ -62,7 +90,14 @@ impl Slot for ArmorSlot {
     }
 
     fn may_place(&self, stack: &ItemStack) -> bool {
-        stack.is_equippable_in_slot(self.slot)
+        let Some(owner) = &self.owner else {
+            return stack.is_equippable_in_slot(self.slot);
+        };
+        owner
+            .upgrade()
+            .as_ref()
+            .and_then(|owner| owner.as_living_entity())
+            .is_some_and(|owner| owner.is_equippable_in_slot(stack, self.slot))
     }
 
     fn may_pickup(&self, guard: &ContainerLockGuard, player: &Player) -> bool {

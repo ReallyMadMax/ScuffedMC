@@ -998,10 +998,28 @@ impl Player {
                     self.stop_sleep_in_bed(false, true);
                 }
             }
-            PlayerCommandAction::StartRidingJump
-            | PlayerCommandAction::StopRidingJump
-            | PlayerCommandAction::OpenVehicleInventory => {
-                // TODO: Implement once controlled vehicle jumping and vehicle inventory interfaces exist.
+            PlayerCommandAction::StartRidingJump => {
+                if let Some(vehicle) = self.controlled_vehicle()
+                    && let Some(jumping) = vehicle.as_player_rideable_jumping()
+                    && jumping.can_jump()
+                    && packet.data > 0
+                {
+                    jumping.handle_start_jump(packet.data);
+                }
+            }
+            PlayerCommandAction::StopRidingJump => {
+                if let Some(vehicle) = self.controlled_vehicle()
+                    && let Some(jumping) = vehicle.as_player_rideable_jumping()
+                {
+                    jumping.handle_stop_jump();
+                }
+            }
+            PlayerCommandAction::OpenVehicleInventory => {
+                if let Some(vehicle) = self.vehicle()
+                    && let Some(vehicle) = vehicle.as_has_custom_inventory_screen()
+                {
+                    vehicle.open_custom_inventory_screen(self);
+                }
             }
         }
 

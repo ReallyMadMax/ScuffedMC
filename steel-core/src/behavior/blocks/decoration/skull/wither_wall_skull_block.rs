@@ -1,6 +1,8 @@
-use crate::behavior::blocks::WallSkullBlock;
 use crate::behavior::blocks::decoration::skull::abstract_skull_block::AbstractSkullBlock;
-use crate::behavior::{BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext};
+use crate::behavior::blocks::{WallSkullBlock, WitherSkullBlock};
+use crate::behavior::{
+    BlockBehavior, BlockEntityCreation, BlockLootContext, BlockPlaceContext, PlacementSource,
+};
 use crate::block_entity::SharedBlockEntity;
 use crate::entity::ai::path::PathComputationType;
 use crate::world::World;
@@ -28,6 +30,17 @@ impl WitherWallSkullBlock {
 impl BlockBehavior for WitherWallSkullBlock {
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
         self.base.get_state_for_placement(context)
+    }
+
+    /// Vanilla `setPlacedBy`: the placed skull may finish a wither.
+    fn set_placed_by(
+        &self,
+        _state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        _source: &PlacementSource<'_>,
+    ) {
+        WitherSkullBlock::check_spawn(world, pos);
     }
 
     fn handle_neighbor_changed(
@@ -73,7 +86,6 @@ impl BlockBehavior for WitherWallSkullBlock {
     ) -> Option<Vec<ItemStack>> {
         self.base.get_drops(state, context)
     }
-    // TODO implement set_placed_by (requires WitherSkullBlock::check_spawn to be implemented)
 }
 
 impl AbstractSkullBlock for WitherWallSkullBlock {

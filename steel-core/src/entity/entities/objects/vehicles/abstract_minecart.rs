@@ -3,14 +3,14 @@ use std::sync::Arc;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
-use simdnbt::owned::{NbtCompound, NbtTag};
+use simdnbt::owned::NbtCompound;
 use steel_math::trig;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{Direction, RailShape};
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_block_tags::BlockTag;
-use steel_registry::{vanilla_blocks, vanilla_entities};
+use steel_registry::{REGISTRY, vanilla_blocks, vanilla_entities};
 use steel_utils::axis::Axis;
 use steel_utils::block_util::FoundRectangle;
 use steel_utils::locks::SyncMutex;
@@ -19,7 +19,6 @@ use steel_utils::{BlockPos, BlockStateId};
 
 use super::minecart_behavior::MinecartBehavior;
 use super::vehicle_entity::VehicleEntity;
-use crate::block_entity::block_state_nbt;
 use crate::entity::reset_forward_direction_of_relative_portal_position;
 use crate::entity::{Entity, EntityMovementEmission};
 use crate::entity::{
@@ -433,10 +432,7 @@ pub trait AbstractMinecart: VehicleEntity + AbstractMinecartEventSource {
     /// Saves display settings, flipped rotation, and first-tick state to NBT.
     fn save_abstract_minecart_data(&self, nbt: &mut NbtCompound) {
         if let Some(display_state) = self.custom_display_block() {
-            nbt.insert(
-                "DisplayState",
-                NbtTag::Compound(block_state_nbt::save(display_state)),
-            );
+            nbt.insert("DisplayState", REGISTRY.blocks.state_to_nbt(display_state));
         }
         if self.display_offset() != self.default_display_offset() {
             nbt.insert("DisplayOffset", self.display_offset());
@@ -447,7 +443,10 @@ pub trait AbstractMinecart: VehicleEntity + AbstractMinecartEventSource {
 
     /// Loads display settings, flipped rotation, and first-tick state from NBT.
     fn load_abstract_minecart_data(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
-        self.set_custom_display_block(nbt.compound("DisplayState").and_then(block_state_nbt::load));
+        self.set_custom_display_block(
+            nbt.get("DisplayState")
+                .and_then(|state| REGISTRY.blocks.state_from_nbt(state).ok()),
+        );
         self.set_display_offset(
             nbt.get("DisplayOffset")
                 .and_then(|tag| tag.int_value())

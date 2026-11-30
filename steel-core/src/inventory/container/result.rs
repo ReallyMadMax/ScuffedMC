@@ -9,6 +9,10 @@ use crate::inventory::container::Container;
 /// A simple container for holding a single crafting result.
 pub struct ResultContainer {
     result: ItemStack,
+    /// `set_changed` calls so far. Vanilla's own `ResultContainer.setChanged` does
+    /// nothing, but the cartography table and item combiner menus build theirs to
+    /// report it to `slotsChanged`; only those menus listen to this count.
+    times_changed: u32,
 }
 
 // SAFETY: This key is owned by Steel and uniquely identifies `ResultContainer`.
@@ -22,6 +26,7 @@ impl ResultContainer {
     pub fn new() -> Self {
         Self {
             result: ItemStack::empty(),
+            times_changed: 0,
         }
     }
 }
@@ -62,7 +67,11 @@ impl Container for ResultContainer {
     }
 
     fn set_changed(&mut self) {
-        // Result container doesn't track dirty state.
+        self.times_changed = self.times_changed.wrapping_add(1);
+    }
+
+    fn menu_change_count(&self) -> u32 {
+        self.times_changed
     }
 
     fn items(&self) -> &[ItemStack] {

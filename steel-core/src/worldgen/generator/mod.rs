@@ -111,6 +111,15 @@ pub trait ChunkGenerator: Send + Sync {
 
     /// Applies structure piece placement and biome feature decorations.
     fn apply_biome_decorations(&self, region: &mut WorldGenRegion<'_>);
+
+    /// Vanilla `spawnOriginalMobs`: the creatures a chunk starts with. Flat and debug
+    /// generators place none.
+    ///
+    /// `level_random` is the region's own random (vanilla `getRandom()`), passed apart from
+    /// the region so both can be borrowed at once.
+    fn spawn_original_mobs(&self, region: &WorldGenRegion<'_>, level_random: &mut RandomSource) {
+        let _ = (region, level_random);
+    }
 }
 
 pub(crate) fn worldgen_region_random_from_splitter(

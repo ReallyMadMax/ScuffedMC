@@ -13,6 +13,7 @@ use crate::block_entity::init_block_entities;
 use crate::entity::Entity as _;
 use crate::inventory::click::{Click, MouseButton};
 use crate::inventory::container::Container as _;
+use crate::inventory::lock::ContainerId;
 use crate::inventory::menu::Menu;
 use crate::player::Player;
 use crate::test_support::{
@@ -276,4 +277,27 @@ fn books_become_enchanted_books_with_stored_enchantments() {
             .get(STORED_ENCHANTMENTS)
             .is_some_and(|stored| !stored.is_empty())
     );
+}
+
+// Vanilla `EnchantmentMenu.slotsChanged` ignores every container but the table's,
+// like the player inventory a bundle reports.
+#[test]
+fn only_the_table_container_rerolls_the_offers() {
+    let (world_fixture, player, pos, mut menu) = test_table("enchant_menu_other_container", SEED);
+    place_in_table(&mut menu, &player, sword(), 0);
+    let full_ring_costs = kind(&menu).costs;
+    set_bookshelf_ring(
+        &world_fixture.world,
+        pos,
+        vanilla_blocks::AIR.default_state(),
+    );
+    let inventory = ContainerId::from_arc(&player.inventory);
+
+    menu.slots_changed(inventory, &player);
+    assert_eq!(kind(&menu).costs, full_ring_costs);
+
+    // A table change made outside the menu is handled before the direct call.
+    kind(&menu).enchant_slots.lock().set_changed();
+    menu.slots_changed(inventory, &player);
+    assert!(kind(&menu).costs[HIGH_OFFER_INDEX] <= NO_BOOKSHELVES_MAX_COST);
 }

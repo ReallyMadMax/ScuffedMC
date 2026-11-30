@@ -10,20 +10,22 @@ use std::{
     time::Instant,
 };
 
+use glam::DVec3;
 use parking_lot::{RwLockReadGuard, RwLockWriteGuard};
 use simdnbt::owned::NbtCompound;
 use small_map::FxSmallMap;
 use smallvec::SmallVec;
 use steel_registry::{
-    REGISTRY, block_entity_type::BlockEntityTypeRef, blocks::BlockRef,
-    blocks::block_state_ext::BlockStateExt as _, blocks::properties::Direction,
+    REGISTRY, RegistryExt as _, biome::BiomeRef, block_entity_type::BlockEntityTypeRef,
+    blocks::BlockRef, blocks::block_state_ext::BlockStateExt as _, blocks::properties::Direction,
     blocks::shapes::SupportType, fluid::FluidRef, vanilla_blocks,
 };
 use steel_utils::random::RandomSource;
 use steel_utils::{
-    BlockPos, BlockStateId, ChunkPos, PackedChunkPos, PackedSectionBlockPos, SectionPos,
+    BlockPos, BlockStateId, ChunkPos, PackedChunkPos, PackedSectionBlockPos, SectionPos, WorldAabb,
     types::UpdateFlags,
 };
+use steel_worldgen::biomes::obfuscate_biome_seed;
 use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
 
 use crate::behavior::{BLOCK_BEHAVIORS, FLUID_BEHAVIORS};
@@ -38,11 +40,17 @@ use crate::chunk::{
     section::{SectionHolder, SectionWriteGuard, Sections},
     status::ChunkStatus,
 };
-use crate::entity::SharedEntity;
+use crate::entity::{Entity, SharedEntity};
+use crate::physics::collision::has_level_block_collision;
+use crate::player::Player;
 use crate::world::tick_scheduler::TickPriority;
-use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
+use crate::world::{
+    DifficultyInstance, LevelAccessor, LevelReader, ScheduledTickAccess, ServerLevelAccessor,
+    World, WorldGenLevel,
+};
 use crate::worldgen::feature::instrumentation::OreFeatureStats;
 use crate::worldgen::generator::context::WorldGenContext;
+use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 
 /// Chunk-cache backed worldgen view for the current generation step.
 ///
@@ -51,6 +59,8 @@ use crate::worldgen::generator::context::WorldGenContext;
 /// That keeps generation deterministic and makes missing dependency declarations fail at
 /// the region boundary instead of silently reading farther chunks.
 pub struct WorldGenRegion<'a> {
+    /// The world being generated, held for the region's job.
+    world: &'a Arc<World>,
     context: &'a WorldGenContext,
     step: &'a ChunkStep,
     cache: &'a StaticCache2D<Arc<ChunkHolder>>,
@@ -218,6 +228,7 @@ impl<'a> WorldGenRegion<'a> {
     /// Creates a new region over the chunks collected for a generation step.
     #[must_use]
     pub fn new(
+        world: &'a Arc<World>,
         context: &'a WorldGenContext,
         step: &'a ChunkStep,
         cache: &'a StaticCache2D<Arc<ChunkHolder>>,
@@ -235,6 +246,7 @@ impl<'a> WorldGenRegion<'a> {
             .collect();
 
         Self {
+            world,
             context,
             step,
             cache,
@@ -290,7 +302,7 @@ impl<'a> WorldGenRegion<'a> {
     /// Returns the world seed.
     #[must_use]
     pub fn seed(&self) -> i64 {
-        self.context.world().seed()
+        self.world.seed()
     }
 
     /// Returns the weak world reference used by generated chunks and entities.
@@ -1505,7 +1517,7 @@ impl LevelReader for WorldGenRegion<'_> {
     }
 
     fn raw_brightness(&self, pos: BlockPos, sky_darkening: u8) -> u8 {
-        let sky_light = if self.context.world().dimension_type.has_skylight {
+        let sky_light = if self.world.dimension_type.has_skylight {
             15_u8.saturating_sub(sky_darkening)
         } else {
             0
@@ -1515,7 +1527,7 @@ impl LevelReader for WorldGenRegion<'_> {
     }
 
     fn can_see_sky(&self, pos: BlockPos) -> bool {
-        if !self.context.world().dimension_type.has_skylight {
+        if !self.world.dimension_type.has_skylight {
             return false;
         }
 
@@ -1523,7 +1535,7 @@ impl LevelReader for WorldGenRegion<'_> {
     }
 
     fn ambient_light(&self) -> f32 {
-        self.context.world().dimension_type.ambient_light
+        self.world.dimension_type.ambient_light
     }
 
     fn height_at(&self, heightmap_type: HeightmapType, x: i32, z: i32) -> i32 {
@@ -1545,9 +1557,7 @@ impl LevelReader for WorldGenRegion<'_> {
 
 impl ScheduledTickAccess for WorldGenRegion<'_> {
     fn fluid_tick_delay(&self, fluid: FluidRef) -> i32 {
-        FLUID_BEHAVIORS
-            .get_behavior(fluid)
-            .tick_delay(&self.context.world())
+        FLUID_BEHAVIORS.get_behavior(fluid).tick_delay(self.world)
     }
 
     fn schedule_block_tick_default(&self, pos: BlockPos, block: BlockRef, delay: i32) -> bool {
@@ -1578,6 +1588,75 @@ impl LevelAccessor for WorldGenRegion<'_> {
             vanilla_blocks::AIR.default_state(),
             UpdateFlags::UPDATE_ALL,
         )
+    }
+}
+
+impl ServerLevelAccessor for WorldGenRegion<'_> {
+    fn get_level(&self) -> Arc<World> {
+        Arc::clone(self.world)
+    }
+
+    fn biome_at(&self, pos: BlockPos) -> Option<BiomeRef> {
+        let biome_zoom_seed = obfuscate_biome_seed(self.seed());
+        let biome_id = fuzzed_biome_at_block(biome_zoom_seed, pos, |quart| {
+            self.noise_biome_id(quart.x, quart.y, quart.z)
+        });
+        REGISTRY.biomes.by_id(usize::from(biome_id))
+    }
+
+    fn current_difficulty_at(&self, _pos: BlockPos) -> DifficultyInstance {
+        self.world.generating_chunk_difficulty()
+    }
+
+    /// A region tracks no players, so this always returns `None`.
+    fn get_nearest_player(
+        &self,
+        _position: DVec3,
+        _max_distance: f64,
+        _filter_out_creative: bool,
+    ) -> Option<Arc<Player>> {
+        None
+    }
+
+    /// A region lists no entities, so nothing obstructs.
+    fn is_unobstructed(&self, _entity: &dyn Entity) -> bool {
+        true
+    }
+
+    /// A region lists no entities, so only blocks collide.
+    fn no_collision(&self, aabb: WorldAabb) -> bool {
+        !has_level_block_collision(self, aabb)
+    }
+
+    /// Vanilla's `ProtoChunk.addEntity` skips passengers, which their root saves, so only a
+    /// root is stored.
+    fn add_fresh_entity_with_passengers(&self, entity: SharedEntity) -> bool {
+        if entity.is_passenger() {
+            return true;
+        }
+        self.add_fresh_entity(entity)
+    }
+}
+
+impl WorldGenLevel for WorldGenRegion<'_> {
+    fn noise_biome_id(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> u16 {
+        WorldGenRegion::noise_biome_id(self, quart_x, quart_y, quart_z)
+    }
+
+    fn generation_min_y(&self) -> i32 {
+        WorldGenRegion::generation_min_y(self)
+    }
+
+    fn generation_height(&self) -> i32 {
+        WorldGenRegion::generation_height(self)
+    }
+
+    fn with_level_random<R>(&mut self, f: impl FnOnce(&mut RandomSource) -> R) -> R {
+        f(self.random_mut())
+    }
+
+    fn with_region<R>(&mut self, f: impl FnOnce(&mut WorldGenRegion<'_>) -> R) -> Option<R> {
+        Some(f(self))
     }
 }
 

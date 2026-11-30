@@ -7,6 +7,7 @@ use crate::{
         shapes::{OffsetVoxelShape, SupportType},
     },
     fluid::FluidState,
+    map_color::MapColor,
 };
 use glam::DVec3;
 use steel_utils::BlockPos;
@@ -80,6 +81,8 @@ pub trait BlockStateExt {
     /// occlusion shape rather than collision shape.
     fn is_solid_render(&self) -> bool;
     fn is_suffocating(&self) -> bool;
+    /// Returns the extracted color this state shows on maps.
+    fn get_map_color(&self) -> MapColor;
     /// Returns the extracted static `BlockState.isRedstoneConductor` value.
     /// Dynamic behavior queries must also receive the live level and position.
     fn is_static_redstone_conductor(&self) -> bool;
@@ -261,6 +264,10 @@ impl BlockStateExt for BlockStateId {
 
     fn is_suffocating(&self) -> bool {
         REGISTRY.blocks.is_suffocating(*self)
+    }
+
+    fn get_map_color(&self) -> MapColor {
+        REGISTRY.blocks.get_map_color(*self)
     }
 
     fn is_static_redstone_conductor(&self) -> bool {

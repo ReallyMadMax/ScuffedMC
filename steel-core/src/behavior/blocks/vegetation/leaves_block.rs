@@ -29,8 +29,11 @@ const DISTANCE: &IntProperty = &BlockStateProperties::DISTANCE;
 const PERSISTENT: &BoolProperty = &BlockStateProperties::PERSISTENT;
 const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 
-/// Shared behavior for vanilla leaves blocks.
-pub(crate) struct LeavesBlock {
+/// Vanilla `LeavesBlock`: distance tracking, decay, and placement.
+///
+/// Registered directly for spruce leaves. The particle-leaves subclasses delegate to it.
+#[block_behavior]
+pub struct LeavesBlock {
     block: BlockRef,
 }
 
@@ -170,7 +173,7 @@ impl BlockBehavior for UntintedParticleLeavesBlock {
             .update_shape(state, world, pos, direction, neighbor_pos, neighbor_state)
     }
 }
-/// Used for oak, spruce, jungle... tree leaves.
+/// Used for oak, birch, jungle... tree leaves.
 #[block_behavior]
 pub struct TintedParticleLeavesBlock {
     block: BlockRef,
@@ -326,6 +329,33 @@ mod tests {
         );
 
         assert_eq!(updated.get_value(DISTANCE), 1);
+    }
+
+    #[test]
+    fn spruce_leaves_registered_behavior_schedules_distance_update() {
+        init_vanilla_registry();
+        init_behaviors();
+        let behavior = BLOCK_BEHAVIORS.get_behavior(&vanilla_blocks::SPRUCE_LEAVES);
+        let state = vanilla_blocks::SPRUCE_LEAVES
+            .default_state()
+            .set_value(DISTANCE, 1);
+        let neighbor_pos = BlockPos::ZERO.relative(Direction::East);
+        let level = TestLevel::default();
+
+        behavior.update_shape(
+            state,
+            &level,
+            BlockPos::ZERO,
+            Direction::East,
+            neighbor_pos,
+            vanilla_blocks::AIR.default_state(),
+        );
+
+        let scheduled = level.scheduled_block_ticks.borrow();
+        assert_eq!(scheduled.len(), 1);
+        assert_eq!(scheduled[0].pos, BlockPos::ZERO);
+        assert_eq!(scheduled[0].block, &vanilla_blocks::SPRUCE_LEAVES);
+        assert_eq!(scheduled[0].delay, 1);
     }
 
     #[test]

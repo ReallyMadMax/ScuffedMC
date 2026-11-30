@@ -45,7 +45,13 @@ impl ItemBehavior for BucketItem {
         if self.content.is_empty {
             return use_empty_bucket(context);
         }
-        use_filled_bucket(self.content, context)
+        let bucket_fluid = self.content;
+        use_filled_bucket(
+            bucket_fluid,
+            context,
+            &|context, pos| play_empty_sound_and_event(context, pos, bucket_fluid),
+            &|_, _| {},
+        )
     }
 }
 
@@ -131,7 +137,16 @@ fn use_empty_bucket(context: &mut UseItemContext) -> InteractionResult {
     InteractionResult::Success
 }
 
-fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> InteractionResult {
+/// Vanilla `BucketItem.use` for a bucket holding `fluid`, emptying it where the player
+/// looks. `play_empty_sound` is vanilla `playEmptySound`, and `check_extra_content`
+/// (vanilla `checkExtraContent`) runs at the primary placement position once emptied.
+/// A bucket of the empty fluid places nothing, as in vanilla `MobBucketItem`.
+pub(crate) fn use_filled_bucket(
+    fluid: FluidRef,
+    context: &mut UseItemContext,
+    play_empty_sound: &dyn Fn(&UseItemContext, BlockPos),
+    check_extra_content: &dyn Fn(&UseItemContext, BlockPos),
+) -> InteractionResult {
     let (start, end) = context.player.get_ray_endpoints();
     let (ray_block, ray_dir) = context.world.raytrace(start, end, |pos, world| {
         let state = world.get_block_state(pos);
@@ -163,6 +178,10 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
 
     // `check_sneak` is false for the secondary attempt, which ignores sneaking.
     let try_place_fluid = |pos: BlockPos, check_sneak: bool| -> bool {
+        if fluid.is_empty {
+            play_empty_sound(context, pos);
+            return true;
+        }
         if !context.world.is_in_valid_bounds(pos) {
             return false;
         }
@@ -198,7 +217,7 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
         if is_water_bucket && is_liquid_container {
             let source_water = FluidState::source(&vanilla_fluids::WATER);
             behavior.place_liquid(context.world, pos, state, source_water);
-            play_empty_sound_and_event(context, pos, fluid);
+            play_empty_sound(context, pos);
             return true;
         }
 
@@ -209,7 +228,7 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
             .is_same(fluid_state.fluid_id);
 
         if is_same_fluid && fluid_state.is_source() {
-            play_empty_sound_and_event(context, pos, fluid);
+            play_empty_sound(context, pos);
             return true;
         }
 
@@ -230,7 +249,7 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
                 .world
                 .schedule_fluid_tick_default(pos, fluid, tick_delay);
 
-            play_empty_sound_and_event(context, pos, fluid);
+            play_empty_sound(context, pos);
 
             return true;
         }
@@ -247,6 +266,7 @@ fn use_filled_bucket(fluid: FluidRef, context: &mut UseItemContext) -> Interacti
     {
         return InteractionResult::Fail;
     }
+    check_extra_content(context, primary_pos);
 
     let result_stack = filled_bucket_success_stack(context);
     create_filled_result(context, result_stack, true);

@@ -103,6 +103,16 @@ pub trait LivingEntitySyncedData: EntitySyncedData {
 
     /// Clears synchronized vanilla sleeping position.
     fn clear_sleeping_pos(&self);
+
+    /// Sets synchronized vanilla arrow count.
+    fn set_arrow_count(&self, count: i32);
+
+    /// Sets synchronized vanilla stinger count.
+    fn set_stinger_count(&self, count: i32);
+
+    /// Vanilla `LivingEntity.setLivingEntityFlag`: sets or clears `flag` in
+    /// `DATA_LIVING_ENTITY_FLAGS`.
+    fn set_living_entity_flag(&self, flag: i8, value: bool);
 }
 
 impl<T> LivingEntitySyncedData for SyncMutex<T>
@@ -118,6 +128,21 @@ where
 
     fn clear_sleeping_pos(&self) {
         self.lock().living_entity_mut().sleeping_pos.set(None);
+    }
+
+    fn set_arrow_count(&self, count: i32) {
+        self.lock().living_entity_mut().arrow_count.set(count);
+    }
+
+    fn set_stinger_count(&self, count: i32) {
+        self.lock().living_entity_mut().stinger_count.set(count);
+    }
+
+    fn set_living_entity_flag(&self, flag: i8, value: bool) {
+        let mut data = self.lock();
+        let flags = *data.living_entity().living_entity_flags.get();
+        let flags = if value { flags | flag } else { flags & !flag };
+        data.living_entity_mut().living_entity_flags.set(flags);
     }
 }
 

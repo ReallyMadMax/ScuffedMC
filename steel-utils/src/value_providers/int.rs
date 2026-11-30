@@ -6,7 +6,7 @@ use crate::random::Random;
 ///
 /// Mirrors vanilla's `IntProvider` hierarchy used by feature placement and
 /// feature configuration data.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum IntProvider {
     /// Always returns the same value.
     Constant(i32),
@@ -68,7 +68,7 @@ pub enum IntProvider {
 }
 
 /// A weighted int-provider entry.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WeightedIntProvider {
     /// Provider data.
     pub data: IntProvider,

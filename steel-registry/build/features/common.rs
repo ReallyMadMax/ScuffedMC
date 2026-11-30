@@ -7,7 +7,7 @@ use super::{
 
 /// Recursively collects every `.json` file under `dir`, sorted for
 /// deterministic codegen output.
-pub(super) fn sorted_json_files(dir: &str) -> Vec<PathBuf> {
+pub(crate) fn sorted_json_files(dir: &str) -> Vec<PathBuf> {
     fn walk(dir: &Path, files: &mut Vec<PathBuf>) {
         let entries = fs::read_dir(dir).unwrap_or_else(|err| panic!("{dir:?} missing: {err}"));
         for entry in entries.filter_map(Result::ok) {
@@ -28,7 +28,7 @@ pub(super) fn sorted_json_files(dir: &str) -> Vec<PathBuf> {
 
 /// Derives the vanilla resource path (e.g. `coral/tube_block`) for a file
 /// found under `dir` by `sorted_json_files`.
-pub(super) fn resource_name(dir: &str, path: &Path) -> String {
+pub(crate) fn resource_name(dir: &str, path: &Path) -> String {
     path.with_extension("")
         .strip_prefix(dir)
         .unwrap_or_else(|_| panic!("{path:?} is not under {dir}"))
@@ -37,7 +37,7 @@ pub(super) fn resource_name(dir: &str, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-pub(super) fn generate_identifier(identifier: &Identifier) -> TokenStream {
+pub(crate) fn generate_identifier(identifier: &Identifier) -> TokenStream {
     let namespace = identifier.namespace.as_ref();
     let path = identifier.path.as_ref();
     if namespace == Identifier::VANILLA_NAMESPACE {

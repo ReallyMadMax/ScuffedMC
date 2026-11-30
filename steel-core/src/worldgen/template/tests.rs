@@ -593,3 +593,20 @@ fn data_markers_read_igloo_chest_structure_block() {
 
     assert_eq!(markers, ["chest"]);
 }
+
+#[test]
+fn pillager_outpost_allay_cage_template_holds_allays() {
+    let registry = test_registry();
+    let template = StructureTemplate::load_vanilla(
+        &registry,
+        &Identifier::vanilla_static("pillager_outpost/feature_cage_with_allays"),
+    )
+    .expect("allay cage template should be bundled");
+
+    let allays = template
+        .entities
+        .iter()
+        .filter(|entity| entity.entity_type.key == vanilla_entities::ALLAY.key)
+        .count();
+    assert!(allays > 0, "the cage holds allays");
+}

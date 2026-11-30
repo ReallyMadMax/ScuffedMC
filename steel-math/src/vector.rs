@@ -2,9 +2,11 @@
 //!
 //! Axis rotations use Steel trig lookup table X and Z rotate in the opposite direction from `glam`'s built-in methods.
 
+use std::f32::consts::PI;
+
 use glam::DVec3;
 
-use crate::trig;
+use crate::{DEG_TO_RAD, trig};
 
 /// length below which mc normalization returns zero
 pub const NORMALIZE_EPSILON: f64 = 1.0e-5_f32 as f64;
@@ -63,6 +65,21 @@ pub fn z_rot(vector: DVec3, radians: f32) -> DVec3 {
     )
 }
 
+/// The unit vector pointing along pitch `rot_x` and yaw `rot_y`, both in degrees
+/// (vanilla `Vec3.directionFromRotation`).
+#[must_use]
+pub fn direction_from_rotation(rot_x: f32, rot_y: f32) -> DVec3 {
+    let y_cos = trig::cos(-rot_y * DEG_TO_RAD - PI);
+    let y_sin = trig::sin(-rot_y * DEG_TO_RAD - PI);
+    let x_cos = -trig::cos(-rot_x * DEG_TO_RAD);
+    let x_sin = trig::sin(-rot_x * DEG_TO_RAD);
+    DVec3::new(
+        f64::from(y_sin * x_cos),
+        f64::from(x_sin),
+        f64::from(y_cos * x_cos),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +125,13 @@ mod tests {
 
         let vector = DVec3::new(1.0, 0.0, 0.5);
         assert_close(y_rot(vector, radians), vector.rotate_y(f64::from(radians)));
+    }
+
+    /// Yaw 0 faces south (+Z), yaw 90 west (-X), and negative pitch looks up.
+    #[test]
+    fn direction_from_rotation_follows_vanilla_facing() {
+        assert_close(direction_from_rotation(0.0, 0.0), DVec3::Z);
+        assert_close(direction_from_rotation(0.0, 90.0), DVec3::NEG_X);
+        assert_close(direction_from_rotation(-90.0, 0.0), DVec3::Y);
     }
 }

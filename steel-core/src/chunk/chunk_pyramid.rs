@@ -205,8 +205,15 @@ const fn const_max_status(a: Option<ChunkStatus>, b: Option<ChunkStatus>) -> Opt
 }
 
 /// A task that generates a chunk.
-pub type ChunkStatusTask =
-    fn(Arc<WorldGenContext>, &ChunkStep, &Arc<StaticCache2D<Arc<ChunkHolder>>>, Arc<ChunkHolder>);
+///
+/// A task returns `None` when it gave up without doing its work, as it does once its world is
+/// gone.
+pub type ChunkStatusTask = fn(
+    Arc<WorldGenContext>,
+    &ChunkStep,
+    &Arc<StaticCache2D<Arc<ChunkHolder>>>,
+    Arc<ChunkHolder>,
+) -> Option<()>;
 
 /// A chunk step (const-compatible).
 #[derive(Clone, Copy)]
@@ -244,12 +251,17 @@ impl ChunkStep {
     }
 }
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "every chunk status task reports whether it did its work"
+)]
 fn noop_task(
     _context: Arc<WorldGenContext>,
     _step: &ChunkStep,
     _cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
     _holder: Arc<ChunkHolder>,
-) {
+) -> Option<()> {
+    Some(())
 }
 
 /// Represents the hierarchy and dependencies for chunk generation or loading.

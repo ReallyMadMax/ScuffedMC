@@ -7,6 +7,7 @@ use std::slice;
 use std::sync::{Arc, OnceLock, Weak};
 
 use glam::DVec3;
+use steel_registry::biome::BiomeRef;
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt};
 use steel_registry::data_components::vanilla_components::ENCHANTMENTS;
 use steel_registry::dimension_type::DimensionTypeRef;
@@ -17,9 +18,10 @@ use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
 use steel_registry::sound_event::SoundEventRef;
 use steel_registry::{
-    init_vanilla_registry, vanilla_blocks, vanilla_dimension_types, vanilla_entities,
-    vanilla_fluids,
+    RegistryEntry, init_vanilla_registry, vanilla_blocks, vanilla_dimension_types,
+    vanilla_entities, vanilla_fluids,
 };
+use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
 use steel_utils::types::{Difficulty, GameType, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId, Identifier, WorldAabb};
 use steel_worldgen::density_functions::{
@@ -31,6 +33,7 @@ use toml::map::Map;
 use crate::chunk::Chunk;
 use crate::chunk::chunk_holder::{ChunkHolder, TickingReadiness};
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
+use crate::chunk::paletted_container::{BiomePalette, BlockPalette};
 use crate::chunk::section::{ChunkSection, Sections};
 use crate::chunk::status::ChunkStatus;
 use crate::entity::{Entity, EntityBase, SharedEntity};
@@ -40,9 +43,13 @@ use crate::world::game_event::GameEventContext;
 use crate::world::{
     LevelAccessor, LevelReader, ScheduledTickAccess, World, WorldConfig, WorldStorageConfig,
 };
-use crate::worldgen::{ChunkGeneratorType, EmptyChunkGenerator};
+use crate::worldgen::structure::StructureGenerator;
+use crate::worldgen::{ChunkGeneratorType, EmptyChunkGenerator, FlatChunkGenerator};
 use steel_utils::ChunkPos;
+use steel_worldgen::biomes::BiomeSourceKind;
+use steel_worldgen::structure::placement::load_vanilla_structure_sets;
 
+pub(crate) mod command;
 mod connection;
 mod player;
 
@@ -95,6 +102,27 @@ impl Entity for TestEntity {
 pub(crate) fn test_world() -> &'static Arc<World> {
     static WORLD: OnceLock<Arc<World>> = OnceLock::new();
     WORLD.get_or_init(|| create_static_test_world("test", Difficulty::Normal))
+}
+
+/// A vanilla legacy random seeded with `seed`.
+pub(crate) fn legacy_random(seed: u64) -> RandomSource {
+    RandomSource::Legacy(LegacyRandom::from_seed(seed))
+}
+
+/// Legacy seeds [`legacy_random_where`] tries before giving up.
+const RANDOM_SEARCH_LIMIT: u64 = 1 << 20;
+
+/// The first [`legacy_random`] whose upcoming draws satisfy `accept`, for tests that need a
+/// particular roll from vanilla's own random.
+///
+/// `accept` draws from a throwaway copy; the returned random is fresh.
+pub(crate) fn legacy_random_where(
+    mut accept: impl FnMut(&mut RandomSource) -> bool,
+) -> RandomSource {
+    let Some(seed) = (0..RANDOM_SEARCH_LIMIT).find(|&seed| accept(&mut legacy_random(seed))) else {
+        panic!("no legacy seed below {RANDOM_SEARCH_LIMIT} gives the wanted draws");
+    };
+    legacy_random(seed)
 }
 
 pub(crate) fn enchanted_item(item: ItemRef, enchantment: Identifier, level: u32) -> ItemStack {
@@ -158,10 +186,33 @@ pub(crate) fn insert_full_chunk(
     pos: ChunkPos,
     block_ticking_ready: bool,
 ) -> Arc<ChunkHolder> {
+    insert_full_chunk_with_sections(world, pos, block_ticking_ready, ChunkSection::new_empty)
+}
+
+/// Like [`insert_ready_full_chunk`], with every section in `biome`.
+pub(crate) fn insert_ready_full_chunk_with_biome(
+    world: &Arc<World>,
+    pos: ChunkPos,
+    biome: BiomeRef,
+) -> Arc<ChunkHolder> {
+    insert_full_chunk_with_sections(world, pos, true, || {
+        ChunkSection::new_with_biomes(
+            BlockPalette::Homogeneous(BlockStateId(0)),
+            BiomePalette::Homogeneous(RegistryEntry::id(biome) as u16),
+        )
+    })
+}
+
+fn insert_full_chunk_with_sections(
+    world: &Arc<World>,
+    pos: ChunkPos,
+    block_ticking_ready: bool,
+    new_section: impl Fn() -> ChunkSection,
+) -> Arc<ChunkHolder> {
     let min_y = world.get_min_y();
     let height = world.get_height();
     let sections = (0..height / 16)
-        .map(|_| ChunkSection::new_empty())
+        .map(|_| new_section())
         .collect::<Vec<_>>()
         .into_boxed_slice();
     let proto = Chunk::new(
@@ -297,13 +348,9 @@ fn create_static_test_world(key: &'static str, difficulty: Difficulty) -> Arc<Wo
     )
 }
 
-pub(crate) fn create_test_world_with_time_source(
-    key: Identifier,
-    difficulty: Difficulty,
-    dimension_type: DimensionTypeRef,
-    game_time_source: GameTimeSource,
-) -> TestWorld {
-    let history = DAMAGE_HISTORY.with(|slot| {
+/// The damage history this thread's test worlds share.
+fn thread_damage_history() -> Arc<DamageHistory> {
+    DAMAGE_HISTORY.with(|slot| {
         let mut weak = slot.borrow_mut();
         if let Some(history) = weak.upgrade() {
             return history;
@@ -311,7 +358,16 @@ pub(crate) fn create_test_world_with_time_source(
         let history = Arc::new(DamageHistory::default());
         *weak = Arc::downgrade(&history);
         history
-    });
+    })
+}
+
+pub(crate) fn create_test_world_with_time_source(
+    key: Identifier,
+    difficulty: Difficulty,
+    dimension_type: DimensionTypeRef,
+    game_time_source: GameTimeSource,
+) -> TestWorld {
+    let history = thread_damage_history();
     let world = create_test_world_with_damage_history(
         key,
         difficulty,
@@ -329,11 +385,127 @@ pub(crate) fn create_test_world_with_damage_history(
     game_time_source: GameTimeSource,
     history: &Arc<DamageHistory>,
 ) -> Arc<World> {
+    create_test_world_with_generator(
+        key,
+        difficulty,
+        dimension_type,
+        game_time_source,
+        history,
+        TestWorldGeneration::default(),
+    )
+}
+
+/// How a test world generates chunks and how far its players load and simulate them.
+struct TestWorldGeneration {
+    generator: Arc<ChunkGeneratorType>,
+    view_distance: u8,
+    simulation_distance: u8,
+}
+
+impl Default for TestWorldGeneration {
+    fn default() -> Self {
+        Self {
+            generator: Arc::new(ChunkGeneratorType::Empty(EmptyChunkGenerator::new())),
+            view_distance: TEST_VIEW_DISTANCE,
+            simulation_distance: TEST_VIEW_DISTANCE,
+        }
+    }
+}
+
+/// The view and simulation distance of test worlds, in chunks.
+const TEST_VIEW_DISTANCE: u8 = 2;
+
+/// A fresh vanilla-default superflat overworld (grass on two dirt layers on bedrock) whose
+/// players load and simulate `distance` chunks around them.
+pub(crate) fn fresh_flat_test_world(key: &'static str, distance: u8) -> TestWorld {
+    init_vanilla_registry();
+    let history = thread_damage_history();
+    let generator = FlatChunkGenerator::new(
+        vanilla_blocks::BEDROCK.default_state(),
+        vanilla_blocks::DIRT.default_state(),
+        vanilla_blocks::GRASS_BLOCK.default_state(),
+    );
+    let world = create_test_world_with_generator(
+        Identifier::vanilla_static(key),
+        Difficulty::Normal,
+        &vanilla_dimension_types::OVERWORLD,
+        GameTimeSource::Primary,
+        &history,
+        TestWorldGeneration {
+            generator: Arc::new(ChunkGeneratorType::Flat(generator)),
+            view_distance: distance,
+            simulation_distance: distance,
+        },
+    );
+    TestWorld { world, history }
+}
+
+/// A fresh superflat overworld of `layers` whose generator locates the vanilla
+/// `structure_sets` as if its biome source were `structure_biome`, with players loading and
+/// simulating `distance` chunks around them.
+///
+/// Like Steel's `minecraft:flat` generator, chunks only generate structures that fit plains.
+pub(crate) fn fresh_flat_test_world_with_structures(
+    key: &'static str,
+    distance: u8,
+    layers: Vec<BlockStateId>,
+    structure_biome: BiomeRef,
+    structure_sets: &[Identifier],
+) -> TestWorld {
+    /// The seed `create_test_world_with_generator` gives the world.
+    const TEST_WORLD_SEED: i64 = 0;
+    init_vanilla_registry();
+    let history = thread_damage_history();
+    let sets = load_vanilla_structure_sets()
+        .into_iter()
+        .filter(|(key, _)| structure_sets.contains(key))
+        .collect();
+    let structure_generator = StructureGenerator::vanilla_flat_with_structure_sets(
+        TEST_WORLD_SEED,
+        None,
+        &BiomeSourceKind::fixed(structure_biome),
+        sets,
+        &test_world_resources().generation_pool,
+    );
+    let generator = FlatChunkGenerator::new_layers_with_structures(
+        layers,
+        TEST_WORLD_SEED,
+        FlatChunkGenerator::SEA_LEVEL,
+        Some(structure_generator),
+    );
+    let world = create_test_world_with_generator(
+        Identifier::vanilla_static(key),
+        Difficulty::Normal,
+        &vanilla_dimension_types::OVERWORLD,
+        GameTimeSource::Primary,
+        &history,
+        TestWorldGeneration {
+            generator: Arc::new(ChunkGeneratorType::Flat(generator)),
+            view_distance: distance,
+            simulation_distance: distance,
+        },
+    );
+    TestWorld { world, history }
+}
+
+fn create_test_world_with_generator(
+    key: Identifier,
+    difficulty: Difficulty,
+    dimension_type: DimensionTypeRef,
+    game_time_source: GameTimeSource,
+    history: &Arc<DamageHistory>,
+    generation: TestWorldGeneration,
+) -> Arc<World> {
     use crate::loot::random_sequences::RandomSequences;
+    use crate::map::MapDataStorage;
 
     init_vanilla_registry();
     let resources = test_world_resources();
-    let generator = Arc::new(ChunkGeneratorType::Empty(EmptyChunkGenerator::new()));
+    let TestWorldGeneration {
+        generator,
+        view_distance,
+        simulation_distance,
+    } = generation;
     let generator_config = toml::Value::Table(Map::new());
     let generation_settings = WorldGenerationSettings::from_generator_config(
         Identifier::vanilla_static("empty"),
@@ -364,8 +536,8 @@ pub(crate) fn create_test_world_with_damage_history(
                 level_data_path: None,
                 generator,
                 generation_settings,
-                view_distance: 2,
-                simulation_distance: 2,
+                view_distance,
+                simulation_distance,
                 max_chained_neighbor_updates: 1_000_000,
                 compression: None,
                 is_flat: false,
@@ -381,6 +553,8 @@ pub(crate) fn create_test_world_with_damage_history(
     *world.random_sequences.write() = Some(Arc::new(RandomSequences::new_for_test(
         world.level_data.read().seed(),
     )));
+    // Domain fixtures rebind through DomainMaps::load, just as the server does.
+    *world.maps.write() = Some(Arc::new(MapDataStorage::standalone(&world)));
     world
 }
 

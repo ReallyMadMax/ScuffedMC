@@ -15,15 +15,17 @@ mod components;
 mod control;
 mod count;
 mod deferred;
+mod enchant;
 
 pub use bonus::ApplyBonus;
-pub use components::{CopyComponents, SetDamage, SetEnchantments, SetInstrument, SetPotion};
+pub use components::{
+    CopyComponents, CopyState, SetDamage, SetEnchantments, SetInstrument, SetPotion, SetRandomDyes,
+    SetRandomPotion, SetStewEffect,
+};
 pub use control::{Discard, ExplosionDecay, Filtered, FurnaceSmelt, Sequence};
 pub use count::{EnchantedCountIncrease, LimitCount, SetCount, SetOminousBottleAmplifier};
-pub use deferred::{
-    CopyState, EnchantRandomly, EnchantWithLevels, ExplorationMap, SetComponents, SetName,
-    SetStewEffect,
-};
+pub use deferred::{ExplorationMap, SetComponents, SetName};
+pub use enchant::{EnchantRandomly, EnchantWithLevels};
 
 impl Compiler {
     pub(super) fn modifier(&mut self, modifier: Option<&Modifier>) -> Ident {
@@ -113,6 +115,8 @@ conditioned!(
     SetName,
     SetOminousBottleAmplifier,
     SetPotion,
+    SetRandomDyes,
+    SetRandomPotion,
     SetStewEffect,
 );
 
@@ -149,7 +153,7 @@ impl<'de> Deserialize<'de> for Modifier {
 // TODO: Add vanilla modifiers: copy_custom_data, copy_name, fill_player_head,
 // modify_contents, set_attributes, set_banner_pattern, set_book_cover, set_contents,
 // set_custom_data, set_custom_model_data, set_firework_explosion, set_fireworks,
-// set_item, set_loot_table, set_lore, set_random_dyes, set_random_potion,
+// set_item, set_loot_table, set_lore,
 // set_writable_book_pages, set_written_book_pages, and toggle_tooltips.
 #[enum_dispatch(CompileModifier, Conditioned)]
 #[derive(Deserialize)]
@@ -201,13 +205,16 @@ pub enum ModifierFunction {
     SetName(SetName),
     #[serde(rename = "minecraft:set_stew_effect")]
     SetStewEffect(SetStewEffect),
+    #[serde(rename = "minecraft:set_random_dyes")]
+    SetRandomDyes(SetRandomDyes),
+    #[serde(rename = "minecraft:set_random_potion")]
+    SetRandomPotion(SetRandomPotion),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StewEffect {
     #[serde(rename = "type")]
-    _effect: String,
-    #[serde(rename = "duration")]
-    _duration: ContextIntProvider,
+    pub effect: String,
+    pub duration: ContextIntProvider,
 }

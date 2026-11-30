@@ -176,6 +176,92 @@ impl BlockEntityRegistryLock {
 /// Access via deref: `BLOCK_ENTITIES.create(type, pos, state)`
 pub static BLOCK_ENTITIES: BlockEntityRegistryLock = BlockEntityRegistryLock(OnceLock::new());
 
+/// Registers block entities of interactive workstation blocks.
+fn register_workstations(registry: &mut BlockEntityRegistry) {
+    registry.register(&vanilla_block_entity_types::VAULT, |level, pos, state| {
+        Arc::new(VaultBlockEntity::new(level, pos, state))
+    });
+    registry.register(&vanilla_block_entity_types::CRAFTER, |level, pos, state| {
+        Arc::new(CrafterBlockEntity::new(level, pos, state))
+    });
+    registry.register(&vanilla_block_entity_types::SHELF, |level, pos, state| {
+        Arc::new(ShelfBlockEntity::new(level, pos, state))
+    });
+    registry.register(&vanilla_block_entity_types::LECTERN, |level, pos, state| {
+        Arc::new(LecternBlockEntity::new(level, pos, state))
+    });
+    registry.register(
+        &vanilla_block_entity_types::BREWING_STAND,
+        |level, pos, state| Arc::new(BrewingStandBlockEntity::new(level, pos, state)),
+    );
+    registry.register(
+        &vanilla_block_entity_types::DECORATED_POT,
+        |level, pos, state| Arc::new(DecoratedPotBlockEntity::new(level, pos, state)),
+    );
+}
+
+/// Registers vanilla `ChestBlockEntity` and its `TrappedChestBlockEntity` subclass.
+fn register_chests(registry: &mut BlockEntityRegistry) {
+    registry.register(&vanilla_block_entity_types::CHEST, |level, pos, state| {
+        Arc::new(ChestBlockEntity::new(level, pos, state))
+    });
+    registry.register(
+        &vanilla_block_entity_types::TRAPPED_CHEST,
+        |level, pos, state| Arc::new(ChestBlockEntity::new_trapped(level, pos, state)),
+    );
+}
+
+/// Registers vanilla `DispenserBlockEntity` and its `DropperBlockEntity` subclass.
+fn register_dispensers(registry: &mut BlockEntityRegistry) {
+    registry.register(
+        &vanilla_block_entity_types::DISPENSER,
+        |level, pos, state| Arc::new(DispenserBlockEntity::new(level, pos, state)),
+    );
+    registry.register(&vanilla_block_entity_types::DROPPER, |level, pos, state| {
+        Arc::new(DispenserBlockEntity::new_dropper(level, pos, state))
+    });
+}
+
+/// Registers block entities of vanilla sculk blocks.
+fn register_sculk(registry: &mut BlockEntityRegistry) {
+    registry.register(
+        &vanilla_block_entity_types::SCULK_CATALYST,
+        |level, pos, state| Arc::new(SculkCatalystBlockEntity::new(level, pos, state)),
+    );
+    registry.register(
+        &vanilla_block_entity_types::SCULK_SENSOR,
+        |level, pos, state| SculkSensorBlockEntity::new(level, pos, state),
+    );
+    registry.register(
+        &vanilla_block_entity_types::CALIBRATED_SCULK_SENSOR,
+        |level, pos, state| SculkSensorBlockEntity::new_calibrated(level, pos, state),
+    );
+    registry.register(
+        &vanilla_block_entity_types::SCULK_SHRIEKER,
+        |level, pos, state| SculkShriekerBlockEntity::new(level, pos, state),
+    );
+}
+
+/// Registers block entities that spawn mobs or that mobs turn into.
+fn register_mob_spawners(registry: &mut BlockEntityRegistry) {
+    registry.register(
+        &vanilla_block_entity_types::COPPER_GOLEM_STATUE,
+        |level, pos, state| Arc::new(CopperGolemStatueBlockEntity::new(level, pos, state)),
+    );
+    registry.register(
+        &vanilla_block_entity_types::MOB_SPAWNER,
+        |level, pos, state| Arc::new(SpawnerBlockEntity::new(level, pos, state)),
+    );
+    registry.register(
+        &vanilla_block_entity_types::TRIAL_SPAWNER,
+        |level, pos, state| Arc::new(TrialSpawnerBlockEntity::new(level, pos, state)),
+    );
+    registry.register(
+        &vanilla_block_entity_types::CREAKING_HEART,
+        |level, pos, state| Arc::new(CreakingHeartBlockEntity::new(level, pos, state)),
+    );
+}
+
 /// Initializes the global block entity registry.
 ///
 /// This should be called after the main registry is frozen. Repeated calls are a no-op.
@@ -194,13 +280,18 @@ pub fn init_block_entities() {
             |level, pos, state| Arc::new(SignBlockEntity::new_hanging(level, pos, state)),
         );
 
-        registry.register(&vanilla_block_entity_types::CHEST, |level, pos, state| {
-            Arc::new(ChestBlockEntity::new(level, pos, state))
-        });
+        register_chests(&mut registry);
+        register_dispensers(&mut registry);
+        register_workstations(&mut registry);
+        register_sculk(&mut registry);
 
         // Register barrel block entity factory
         registry.register(&vanilla_block_entity_types::BARREL, |level, pos, state| {
             Arc::new(BarrelBlockEntity::new(level, pos, state))
+        });
+
+        registry.register(&vanilla_block_entity_types::HOPPER, |level, pos, state| {
+            Arc::new(HopperBlockEntity::new(level, pos, state))
         });
 
         registry.register(&vanilla_block_entity_types::BEACON, |level, pos, state| {
@@ -286,6 +377,10 @@ pub fn init_block_entities() {
             |level, pos, state| Arc::new(EnderChestBlockEntity::new(level, pos, state)),
         );
 
+        registry.register(&vanilla_block_entity_types::BANNER, |level, pos, state| {
+            Arc::new(BannerBlockEntity::new(level, pos, state))
+        });
+
         // Register enchanting table block entity factory
         registry.register(
             &vanilla_block_entity_types::ENCHANTING_TABLE,
@@ -303,10 +398,7 @@ pub fn init_block_entities() {
             |level, pos, state| Arc::new(ShulkerBoxBlockEntity::new(level, pos, state)),
         );
 
-        registry.register(
-            &vanilla_block_entity_types::MOB_SPAWNER,
-            |level, pos, state| Arc::new(SpawnerBlockEntity::new(level, pos, state)),
-        );
+        register_mob_spawners(&mut registry);
 
         // Register skull block entity factory
         registry.register(&vanilla_block_entity_types::SKULL, |level, pos, state| {

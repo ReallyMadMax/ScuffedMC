@@ -17,6 +17,7 @@ use crate::behavior::block::{BlockBehavior, BlockEntityCreation};
 use crate::behavior::context::{BlockHitResult, BlockPlaceContext, InteractionResult};
 use crate::block_entity::{BLOCK_ENTITIES, entities::BarrelBlockEntity};
 use crate::entity::Entity as _;
+use crate::entity::entities::PiglinAi;
 use crate::inventory::container::calculate_redstone_signal_from_containers;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::menu::kinds::generic_9x_menu;
@@ -103,7 +104,7 @@ impl BlockBehavior for BarrelBlock {
             generic_9x_menu(inventory, context.container_id, container_ref, 3)
         });
 
-        // TODO: Anger nearby piglins (PiglinAi.angerNearbyPiglins)
+        PiglinAi::anger_nearby_piglins(world, player, true);
         // TODO: Implement ContainerOpenersCounter to track open state, play sounds,
         //       and update OPEN block property. Requires scheduled block ticks (scheduleTick)
         //       for recheck functionality. See vanilla BarrelBlockEntity and ContainerOpenersCounter.

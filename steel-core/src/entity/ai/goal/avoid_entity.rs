@@ -48,6 +48,40 @@ impl AvoidEntityGoal {
     }
 }
 
+impl AvoidEntityGoal {
+    /// Like [`Self::with_selector`], with a selector that also reads the avoiding mob, as
+    /// vanilla's predicates bound to it do.
+    #[must_use]
+    pub(crate) fn with_targeter_selector(
+        max_dist: f32,
+        walk_speed_modifier: f64,
+        sprint_speed_modifier: f64,
+        selector: impl Fn(&dyn LivingEntity, &World, Option<&dyn LivingEntity>) -> bool
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self {
+            to_avoid: None,
+            path: None,
+            max_dist,
+            walk_speed_modifier,
+            sprint_speed_modifier,
+            avoid_entity_targeting: TargetingConditions::for_combat()
+                .range(f64::from(max_dist))
+                .targeter_selector(selector),
+        }
+    }
+}
+
+impl AvoidEntityGoal {
+    /// Vanilla `toAvoid`: the entity `can_use` last chose to flee.
+    #[must_use]
+    pub(crate) const fn to_avoid(&self) -> Option<&SharedEntity> {
+        self.to_avoid.as_ref()
+    }
+}
+
 impl Goal for AvoidEntityGoal {
     fn controls(&self) -> GoalControls {
         GoalControls::MOVE

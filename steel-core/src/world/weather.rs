@@ -16,8 +16,14 @@ use super::{
     RegistryEntry, RegistryExt, TemperatureModifier, World, environment, fuzzed_biome_at_block,
     obfuscate_biome_seed, vanilla_dimension_types,
 };
+use crate::entity::ai::brain::Activity;
+
+use glam::DVec3;
 
 use crate::chunk::light::MAX_LIGHT_LEVEL;
+
+/// Block coordinates shift right by this many bits into biome quart coordinates.
+const QUART_SHIFT: i32 = 2;
 
 static BIOME_TEMPERATURE_NOISE: LazyLock<PerlinSimplexNoise> = LazyLock::new(|| {
     let mut random = RandomSource::Legacy(LegacyRandom::from_seed(1234));
@@ -255,6 +261,29 @@ impl World {
         environment::sky_darkening(self.sky_light_level())
     }
 
+    /// The alpha of the vanilla `CLOUD_COLOR` environment attribute; zero means the
+    /// dimension has no clouds.
+    pub fn cloud_alpha(&self) -> f32 {
+        let level_data = self.level_data.read();
+        environment::cloud_alpha(self.dimension_type, level_data.world_clocks())
+    }
+
+    /// The vanilla `CLOUD_HEIGHT` environment attribute: the bottom of the cloud layer.
+    pub fn cloud_height(&self) -> f32 {
+        let level_data = self.level_data.read();
+        environment::cloud_height(self.dimension_type, level_data.world_clocks())
+    }
+
+    /// Whether rain or snow falls at `pos` (vanilla `precipitationAt(pos)` is not
+    /// `NONE`): it rains, the sky is open, and the biome has precipitation.
+    pub fn has_precipitation_at(&self, pos: BlockPos) -> bool {
+        self.is_raining()
+            && self.can_see_sky_for_precipitation(pos)
+            && self
+                .biome_at(pos)
+                .is_some_and(|biome| biome.has_precipitation)
+    }
+
     /// Returns the current vanilla `SUN_ANGLE` environment attribute in degrees.
     pub fn sun_angle_degrees(&self) -> f32 {
         let level_data = self.level_data.read();
@@ -265,6 +294,67 @@ impl World {
     pub fn monsters_burn(&self) -> bool {
         let level_data = self.level_data.read();
         environment::monsters_burn(self.dimension_type, level_data.world_clocks())
+    }
+
+    /// Samples an activity environment attribute such as vanilla `VILLAGER_ACTIVITY`,
+    /// whose default is `IDLE`.
+    ///
+    /// Vanilla samples it at a position, but only the dimension's timelines set it.
+    #[must_use]
+    pub fn activity_attribute(&self, attribute: &str) -> Activity {
+        let level_data = self.level_data.read();
+        environment::timeline_string_attribute(
+            self.dimension_type,
+            level_data.world_clocks(),
+            attribute,
+        )
+        .and_then(Activity::from_id)
+        .unwrap_or(Activity::IDLE)
+    }
+
+    /// Whether the environment currently wakes creaking hearts (vanilla `CREAKING_ACTIVE`).
+    ///
+    /// Vanilla samples it at a position, but only the dimension's day timeline sets it.
+    pub fn creaking_active(&self) -> bool {
+        let level_data = self.level_data.read();
+        environment::creaking_active(self.dimension_type, level_data.world_clocks())
+    }
+
+    /// Whether bees keep to their hives (vanilla `BEES_STAY_IN_HIVE`): at night and in
+    /// full rain or thunder.
+    ///
+    /// Vanilla samples it at a position, but only the dimension's day timeline and the
+    /// weather set it.
+    pub fn bees_stay_in_hive(&self) -> bool {
+        let (rain_level, thunder_level) = {
+            let weather = self.weather.lock();
+            (weather.rain_level, weather.thunder_level)
+        };
+        let level_data = self.level_data.read();
+        environment::bees_stay_in_hive(
+            self.dimension_type,
+            level_data.world_clocks(),
+            rain_level,
+            thunder_level,
+            self.can_have_weather(),
+        )
+    }
+
+    /// The chance a natural slime spawn on the surface of a slimy biome goes ahead
+    /// (vanilla `SURFACE_SLIME_SPAWN_CHANCE`).
+    ///
+    /// Vanilla samples it at a position, but only the dimension's moon timeline sets it.
+    pub fn surface_slime_spawn_chance(&self) -> f32 {
+        let level_data = self.level_data.read();
+        environment::surface_slime_spawn_chance(self.dimension_type, level_data.world_clocks())
+    }
+
+    /// Vanilla `CAT_WAKING_UP_GIFT_CHANCE`: how likely a cat that slept on its owner brings
+    /// a gift when the owner wakes.
+    #[must_use]
+    pub fn cat_waking_up_gift_chance(&self) -> f32 {
+        let level_data = self.level_data.read();
+        environment::cat_waking_up_gift_chance(self.dimension_type, level_data.world_clocks())
     }
 
     /// Returns sky-layer light after the current sky darkening is subtracted.
@@ -329,6 +419,49 @@ impl World {
         }
 
         REGISTRY.biomes.by_id(usize::from(biome_id))
+    }
+
+    /// Vanilla `BiomeManager.getNoiseBiomeAtPosition(x, y, z)`: the stored biome of the
+    /// quart holding `pos`, without the fuzzy zoom of [`Self::biome_at`].
+    pub(crate) fn noise_biome_at_position(&self, pos: DVec3) -> Option<BiomeRef> {
+        let block = BlockPos::containing(pos.x, pos.y, pos.z);
+        let biome_id = self.noise_biome_id(
+            block.x() >> QUART_SHIFT,
+            block.y() >> QUART_SHIFT,
+            block.z() >> QUART_SHIFT,
+        )?;
+        REGISTRY.biomes.by_id(usize::from(biome_id))
+    }
+
+    /// Vanilla `EnvironmentAttributes.PIGLINS_ZOMBIFY` at `pos`. No vanilla biome sets it,
+    /// so the dimension type decides.
+    #[must_use]
+    pub const fn piglins_zombify(&self, _pos: DVec3) -> bool {
+        self.dimension_type.piglins_zombify
+    }
+
+    /// Vanilla `EnvironmentAttributes.CAN_PILLAGER_PATROL_SPAWN` at `pos`: true unless the
+    /// noise biome there says otherwise, and-ed with the early-game timeline.
+    pub fn can_pillager_patrol_spawn(&self, pos: DVec3) -> bool {
+        let biome_value = self
+            .noise_biome_at_position(pos)
+            .and_then(|biome| biome.can_pillager_patrol_spawn)
+            .unwrap_or(true);
+        let level_data = self.level_data.read();
+        environment::can_pillager_patrol_spawn(
+            self.dimension_type,
+            level_data.world_clocks(),
+            biome_value,
+        )
+    }
+
+    /// Vanilla `EnvironmentAttributes.SNOW_GOLEM_MELTS` at `pos`: the dimension's value,
+    /// overridden by the noise biome there when it sets one. No vanilla timeline or
+    /// weather layer touches it.
+    pub fn snow_golem_melts(&self, pos: DVec3) -> bool {
+        self.noise_biome_at_position(pos)
+            .and_then(|biome| biome.snow_golem_melts)
+            .unwrap_or(self.dimension_type.snow_golem_melts)
     }
 
     pub(super) fn noise_biome_id(&self, quart_x: i32, quart_y: i32, quart_z: i32) -> Option<u16> {

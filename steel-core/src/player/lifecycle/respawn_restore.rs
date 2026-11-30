@@ -74,6 +74,8 @@ impl Player {
         }
         *self.advancements.lock() = old_player.advancements.lock().clone();
         *self.seen_credits.lock() = *old_player.seen_credits.lock();
+        self.restore_shoulder_entities_from(old_player);
+        *self.warden_spawn_tracker.lock() = *old_player.warden_spawn_tracker.lock();
         let residence = old_player.residence.lock().clone();
         *self.residence.lock() = residence;
 

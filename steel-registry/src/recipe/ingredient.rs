@@ -1,8 +1,14 @@
 //! Ingredient matching for recipes.
 
-use steel_utils::Identifier;
+use std::io::{Error, Result, Write};
 
-use crate::{REGISTRY, TaggedRegistryExt, item_stack::ItemStack, items::ItemRef};
+use steel_utils::Identifier;
+use steel_utils::codec::VarInt;
+use steel_utils::serial::WriteTo;
+
+use crate::{
+    REGISTRY, RegistryEntry as _, TaggedRegistryExt, item_stack::ItemStack, items::ItemRef,
+};
 
 /// Represents what items can satisfy a recipe slot.
 /// Matches Java's `Ingredient` class.
@@ -69,5 +75,87 @@ impl Ingredient {
             }
             _ => false,
         }
+    }
+}
+
+/// Holder-set length prefix marking a named tag instead of a direct list.
+const HOLDER_SET_TAG_MARKER: i32 = 0;
+/// Direct holder-set lengths are written offset by one to leave room for the tag marker.
+const HOLDER_SET_DIRECT_OFFSET: i32 = 1;
+
+fn write_item_id(item: ItemRef, writer: &mut impl Write) -> Result<()> {
+    let id = i32::try_from(item.id())
+        .map_err(|_| Error::other(format!("Item id is too large: {}", item.id())))?;
+    VarInt(id).write(writer)
+}
+
+fn write_direct(items: &[ItemRef], writer: &mut impl Write) -> Result<()> {
+    let count = i32::try_from(items.len())
+        .ok()
+        .and_then(|count| count.checked_add(HOLDER_SET_DIRECT_OFFSET))
+        .ok_or_else(|| Error::other(format!("Ingredient too large: {}", items.len())))?;
+    VarInt(count).write(writer)?;
+    for item in items {
+        write_item_id(item, writer)?;
+    }
+    Ok(())
+}
+
+/// Vanilla `Ingredient.CONTENTS_STREAM_CODEC`: the ingredient's item holder set.
+impl WriteTo for Ingredient {
+    fn write(&self, writer: &mut impl Write) -> Result<()> {
+        match self {
+            Self::Empty => write_direct(&[], writer),
+            Self::Item(item) => write_direct(&[*item], writer),
+            Self::Choice(items) => write_direct(items, writer),
+            Self::Tag(tag) => {
+                VarInt(HOLDER_SET_TAG_MARKER).write(writer)?;
+                tag.write(writer)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use steel_utils::codec::VarInt;
+    use steel_utils::serial::WriteTo;
+
+    use crate::{RegistryEntry as _, init_vanilla_registry, vanilla_items};
+
+    use super::Ingredient;
+
+    fn encode(ingredient: &Ingredient) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        ingredient.write(&mut bytes).expect("ingredient encodes");
+        bytes
+    }
+
+    fn var_int(value: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        VarInt(i32::try_from(value).expect("small test value"))
+            .write(&mut bytes)
+            .expect("varint encodes");
+        bytes
+    }
+
+    #[test]
+    fn single_item_encodes_as_a_one_entry_direct_holder_set() {
+        init_vanilla_registry();
+        let id = vanilla_items::STONE.id();
+
+        let bytes = encode(&Ingredient::Item(&vanilla_items::STONE));
+
+        assert_eq!(bytes, [var_int(2), var_int(id)].concat());
+    }
+
+    #[test]
+    fn tag_encodes_as_a_named_holder_set() {
+        init_vanilla_registry();
+        let tag = steel_utils::Identifier::vanilla_static("planks");
+        let mut expected = var_int(0);
+        tag.write(&mut expected).expect("identifier encodes");
+
+        assert_eq!(encode(&Ingredient::Tag(tag)), expected);
     }
 }

@@ -26,6 +26,7 @@ const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 const FACING: &EnumProperty<Direction> = &BlockStateProperties::FACING;
 const POWERED: &BoolProperty = &BlockStateProperties::POWERED;
 
+/// Ticks a struck rod stays powered.
 const ACTIVATION_TICKS: i32 = 8;
 
 impl LightningRodBlock {
@@ -39,19 +40,12 @@ impl LightningRodBlock {
         // Experimental redstone orientations are intentionally omitted.
         world.update_neighbors_at(pos.relative(front), block);
     }
-    #[expect(
-        dead_code,
-        reason = "We need to call this function once on_lightning_strike gets implemented in BlockBehavior"
-    )]
-    fn on_lightning_strike(
-        block: BlockRef,
-        state: BlockStateId,
-        world: &Arc<World>,
-        pos: BlockPos,
-    ) {
+
+    /// Powers the rod for [`ACTIVATION_TICKS`] after lightning struck it.
+    pub fn on_lightning_strike(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
         world.set_block(pos, state.set_value(POWERED, true), UpdateFlags::UPDATE_ALL);
-        Self::update_neighbors(block, state, world, pos);
-        world.schedule_block_tick_default(pos, block, ACTIVATION_TICKS);
+        Self::update_neighbors(self.block, state, world, pos);
+        world.schedule_block_tick_default(pos, self.block, ACTIVATION_TICKS);
         world.level_event(
             level_events::PARTICLES_ELECTRIC_SPARK,
             pos,
@@ -62,6 +56,10 @@ impl LightningRodBlock {
 }
 
 impl BlockBehavior for LightningRodBlock {
+    fn as_lightning_rod_block(&self) -> Option<&LightningRodBlock> {
+        Some(self)
+    }
+
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
         Some(
             self.block

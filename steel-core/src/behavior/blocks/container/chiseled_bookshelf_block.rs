@@ -3,7 +3,6 @@
 use crate::player::player_inventory::Prediction;
 use std::sync::{Arc, Weak};
 
-use glam::DVec3;
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -19,6 +18,7 @@ use steel_registry::{
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, BlockStateId, Downcast as _};
 
+use crate::behavior::blocks::container::selectable_slot_container::SelectableSlotContainer;
 use crate::behavior::{
     BlockBehavior, BlockEntityCreation, BlockHitResult, BlockPlaceContext, InteractionResult,
     InventoryAccess, PlacementSource,
@@ -42,10 +42,7 @@ pub struct ChiseledBookShelfBlock {
 const HORIZONTAL_FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACING;
 
 impl ChiseledBookShelfBlock {
-    const PIXELS_PER_BLOCK_EDGE: f32 = 16.0;
     const BOOKS_PER_INTERACTION: i32 = 1;
-    const COLUMN_COUNT: i32 = 3;
-    const ROW_COUNT: i32 = 2;
     const SOUND_VOLUME: f32 = 1.0;
     const SOUND_PITCH: f32 = 1.0;
     const NO_COMPARATOR_OUTPUT: i32 = 0;
@@ -55,37 +52,6 @@ impl ChiseledBookShelfBlock {
     #[must_use]
     pub const fn new(block: BlockRef) -> Self {
         Self { block }
-    }
-
-    fn section_index(normalized_coordinate: f64, section_count: i32) -> usize {
-        let targeted_pixel = normalized_coordinate as f32 * Self::PIXELS_PER_BLOCK_EDGE;
-        let section_size = Self::PIXELS_PER_BLOCK_EDGE / section_count as f32;
-        ((targeted_pixel / section_size).floor() as i32).clamp(0, section_count - 1) as usize
-    }
-
-    fn hit_slot(state: BlockStateId, hit_result: &BlockHitResult) -> Option<usize> {
-        let facing = state.get_value(HORIZONTAL_FACING);
-        if hit_result.direction != facing {
-            return None;
-        }
-
-        let hit_face_origin = hit_result.direction.relative(hit_result.block_pos);
-        let relative_hit = hit_result.location
-            - DVec3::new(
-                f64::from(hit_face_origin.x()),
-                f64::from(hit_face_origin.y()),
-                f64::from(hit_face_origin.z()),
-            );
-        let horizontal_fraction = match facing {
-            Direction::North => 1.0 - relative_hit.x,
-            Direction::South => relative_hit.x,
-            Direction::West => relative_hit.z,
-            Direction::East => 1.0 - relative_hit.z,
-            Direction::Down | Direction::Up => return None,
-        };
-        let row = Self::section_index(1.0 - relative_hit.y, Self::ROW_COUNT);
-        let column = Self::section_index(horizontal_fraction, Self::COLUMN_COUNT);
-        Some(column + row * Self::COLUMN_COUNT as usize)
     }
 
     fn insert_sound(item: &ItemStack) -> SoundEventRef {
@@ -101,6 +67,11 @@ impl ChiseledBookShelfBlock {
         }
         &sound_events::BLOCK_CHISELED_BOOKSHELF_PICKUP
     }
+}
+
+impl SelectableSlotContainer for ChiseledBookShelfBlock {
+    const ROWS: i32 = 2;
+    const COLUMNS: i32 = 3;
 }
 
 impl BlockBehavior for ChiseledBookShelfBlock {
@@ -162,7 +133,7 @@ impl BlockBehavior for ChiseledBookShelfBlock {
             return InteractionResult::TryEmptyHandInteraction;
         }
 
-        let Some(slot) = Self::hit_slot(state, hit_result) else {
+        let Some(slot) = Self::hit_slot(hit_result, state.get_value(HORIZONTAL_FACING)) else {
             return InteractionResult::Pass;
         };
         let Some(block_entity) = world.get_block_entity(pos) else {
@@ -203,7 +174,7 @@ impl BlockBehavior for ChiseledBookShelfBlock {
         hit_result: &BlockHitResult,
         _inv: &mut InventoryAccess,
     ) -> InteractionResult {
-        let Some(slot) = Self::hit_slot(state, hit_result) else {
+        let Some(slot) = Self::hit_slot(hit_result, state.get_value(HORIZONTAL_FACING)) else {
             return InteractionResult::Pass;
         };
         let Some(block_entity) = world.get_block_entity(pos) else {
@@ -296,8 +267,11 @@ mod tests {
     use steel_utils::{ChunkPos, WorldAabb};
     use uuid::Uuid;
 
+    use glam::DVec3;
+
     use super::*;
     use crate::behavior::PlacementOrientation;
+    use crate::behavior::blocks::container::selectable_slot_container::PIXELS_PER_BLOCK_EDGE;
     use crate::bootstrap::init_globals;
     use crate::entity::entities::ItemEntity;
     use crate::inventory::container::Container as _;
@@ -309,7 +283,7 @@ mod tests {
     const INTERACTION_FACING: Direction = Direction::South;
     const COMPONENT_PLACER_FACING: Direction = Direction::South;
     const ARBITRARY_COMPARATOR_QUERY_DIRECTION: Direction = Direction::North;
-    const BLOCK_EDGE_IN_PIXELS: f64 = ChiseledBookShelfBlock::PIXELS_PER_BLOCK_EDGE as f64;
+    const BLOCK_EDGE_IN_PIXELS: f64 = PIXELS_PER_BLOCK_EDGE as f64;
     const LEFT_COLUMN_HIT: f64 = 2.5 / BLOCK_EDGE_IN_PIXELS;
     const MIDDLE_COLUMN_HIT: f64 = 7.5 / BLOCK_EDGE_IN_PIXELS;
     const RIGHT_COLUMN_HIT: f64 = 13.0 / BLOCK_EDGE_IN_PIXELS;
@@ -383,7 +357,7 @@ mod tests {
         expected_slot: usize,
     ) {
         assert_eq!(
-            ChiseledBookShelfBlock::hit_slot(state, hit_result),
+            ChiseledBookShelfBlock::hit_slot(hit_result, state.get_value(HORIZONTAL_FACING)),
             Some(expected_slot),
         );
     }
@@ -400,7 +374,7 @@ mod tests {
             let state = state_facing(facing);
             for (column, horizontal_fraction) in column_hits.into_iter().enumerate() {
                 let top_slot = column;
-                let bottom_slot = column + ChiseledBookShelfBlock::COLUMN_COUNT as usize;
+                let bottom_slot = column + ChiseledBookShelfBlock::COLUMNS as usize;
                 assert_hit_targets_slot(
                     state,
                     &bookshelf_hit(facing, horizontal_fraction, TOP_ROW_HIT),
@@ -415,7 +389,10 @@ mod tests {
 
             let mut wrong_face = bookshelf_hit(facing, FACE_CENTER_HIT, FACE_CENTER_HIT);
             wrong_face.direction = facing.opposite();
-            assert_eq!(ChiseledBookShelfBlock::hit_slot(state, &wrong_face), None);
+            assert_eq!(
+                ChiseledBookShelfBlock::hit_slot(&wrong_face, state.get_value(HORIZONTAL_FACING)),
+                None
+            );
         }
     }
 

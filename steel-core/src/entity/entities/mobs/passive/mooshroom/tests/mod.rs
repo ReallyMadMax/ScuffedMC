@@ -14,7 +14,6 @@ use steel_registry::{
 use steel_utils::ChunkPos;
 use steel_utils::Identifier;
 use steel_utils::types::InteractionHand;
-use uuid::Uuid;
 
 use crate::behavior::init_behaviors;
 use crate::entity::living_base::MobEffectInstance;
@@ -155,20 +154,29 @@ fn brown_mooshroom_eats_flower_and_gives_suspicious_stew() {
 #[test]
 fn mooshroom_thunder_hit_swaps_variant() {
     init_vanilla_registry();
+    let world_fixture = fresh_test_world("mooshroom_thunder_hit");
+    let world = &world_fixture.world;
+    let bolt = |id| {
+        LightningBoltEntity::new(
+            &vanilla_entities::LIGHTNING_BOLT,
+            id,
+            DVec3::ZERO,
+            Arc::downgrade(world),
+        )
+    };
 
     let mooshroom =
         MushroomCowEntity::new(&vanilla_entities::MOOSHROOM, 1, DVec3::ZERO, Weak::new());
     assert_eq!(mooshroom.variant(), MooshroomVariant::Red);
 
-    let bolt1 = Uuid::new_v4();
-    mooshroom.thunder_hit(bolt1);
+    let bolt1 = bolt(2);
+    mooshroom.thunder_hit(world, &bolt1);
     assert_eq!(mooshroom.variant(), MooshroomVariant::Brown);
 
-    mooshroom.thunder_hit(bolt1);
+    mooshroom.thunder_hit(world, &bolt1);
     assert_eq!(mooshroom.variant(), MooshroomVariant::Brown);
 
-    let bolt2 = Uuid::new_v4();
-    mooshroom.thunder_hit(bolt2);
+    mooshroom.thunder_hit(world, &bolt(3));
     assert_eq!(mooshroom.variant(), MooshroomVariant::Red);
 }
 

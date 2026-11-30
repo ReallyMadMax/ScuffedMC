@@ -1684,6 +1684,33 @@ impl WorldEntityManager {
         }
     }
 
+    /// Replaces `out` with the live entities visible to vanilla gameplay lookups, in the
+    /// order [`Self::get_accessible_entities`] returns them.
+    pub(crate) fn collect_accessible_entities(&self, out: &mut Vec<SharedEntity>) {
+        out.clear();
+        let state = self.state.read();
+        out.extend(
+            state
+                .accessible_order
+                .iter()
+                .filter_map(|entity_id| state.live_by_id.get(*entity_id))
+                .filter(|entry| entry.accessible)
+                .map(|entry| Arc::clone(&entry.entity)),
+        );
+    }
+
+    /// Vanilla `areEntitiesLoaded(chunk)`: whether `chunk`'s entities are loaded.
+    #[must_use]
+    pub(crate) fn are_entities_loaded(&self, chunk: ChunkPos) -> bool {
+        self.state.read().chunk_visibility.contains_key(&chunk)
+    }
+
+    /// Vanilla `canPositionTick(ChunkPos)`: whether entities in `chunk` tick.
+    #[must_use]
+    pub(crate) fn can_position_tick(&self, chunk: ChunkPos) -> bool {
+        self.state.read().chunk_visibility.get(&chunk) == Some(&EntityVisibility::Ticking)
+    }
+
     /// Gets all live entities visible to vanilla gameplay lookups.
     #[must_use]
     pub fn get_accessible_entities(&self) -> Vec<SharedEntity> {

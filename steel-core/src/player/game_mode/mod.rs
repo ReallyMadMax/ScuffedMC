@@ -3,15 +3,14 @@
 //! This module implements the logic from Java's `ServerPlayerGameMode`, particularly
 //! the `useItemOn` method that handles block placement and block interactions.
 
-use std::mem::swap;
 use std::sync::Arc;
 
 use glam::DVec3;
 use steel_math::wrap_degrees;
 use steel_protocol::packets::game::{
     CBlockChangedAck, CBlockUpdate, CChangeDifficulty, CGameEvent, COpenSignEditor,
-    CPlayerInfoUpdate, CSetCamera, CSetEntityMotion, CSetHeldSlot, GameEventType, PlayerAction,
-    SAttack, SInteract, SPickItemFromBlock, SPlayerAction, SSignUpdate, SSpectatorAction, SUseItem,
+    CPlayerInfoUpdate, CSetEntityMotion, CSetHeldSlot, GameEventType, PlayerAction, SAttack,
+    SInteract, SPickItemFromBlock, SPlayerAction, SSignUpdate, SSpectatorAction, SUseItem,
     SUseItemOn,
 };
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -45,7 +44,7 @@ use crate::physics::collision::{CollisionWorld, WorldCollisionProvider};
 use crate::physics::shapes;
 use crate::player::Player;
 use crate::player::player_inventory::PlayerInventory;
-use crate::world::{ClipBlockShape, ClipFluid, World};
+use crate::world::{ClipBlockShape, World};
 use steel_utils::axis::Axis;
 
 mod adventure_mode;
@@ -54,7 +53,6 @@ mod block_interaction;
 mod entity_interaction;
 mod item_interaction;
 mod player_methods;
-mod raycast;
 mod swing;
 
 pub(crate) use adventure_mode::{can_break, predicate_matches};
@@ -102,8 +100,6 @@ impl PlayerGameModeState {
         true
     }
 }
-
-use raycast::piercing_ray_hit_t;
 
 const CREATIVE_BLOCK_RANGE_MODIFIER_AMOUNT: f64 = 0.5;
 const CREATIVE_ENTITY_RANGE_MODIFIER_AMOUNT: f64 = 2.0;

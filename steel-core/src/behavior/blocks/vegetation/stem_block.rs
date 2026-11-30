@@ -180,6 +180,10 @@ impl BlockBehavior for StemBlock {
     fn as_bonemealable(&self) -> Option<&dyn super::bonemealable::Bonemealable> {
         Some(self)
     }
+
+    fn as_stem_block(&self) -> Option<&StemBlock> {
+        Some(self)
+    }
 }
 
 impl Vegetation for StemBlock {

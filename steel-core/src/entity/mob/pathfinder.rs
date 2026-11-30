@@ -3,23 +3,35 @@ use std::sync::Arc;
 use glam::DVec3;
 use steel_math::fast_floor;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::vanilla_attributes;
+use steel_registry::blocks::shapes::is_face_full;
 use steel_registry::vanilla_fluid_tags::FluidTag;
-use steel_utils::{BlockPos, ChunkPos};
+use steel_registry::{vanilla_attributes, vanilla_entities};
+use steel_utils::{BlockPos, ChunkPos, Direction};
 
 use super::{Mob, TARGET_REACH_DISTANCE_SQR};
+use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext};
+use crate::entity::ai::brain::memory;
+use crate::entity::ai::fly::FlyNodeEvaluator;
 use crate::entity::ai::goal::{Goal, GoalControl};
 use crate::entity::ai::navigation::{
-    NavigationPathRequest, NavigationRecomputeRequest, NavigationTickContext,
+    NavigationPathRequest, NavigationRecomputeRequest, NavigationTickContext, NavigationType,
+    path_move_target,
 };
-use crate::entity::ai::path::Path;
+use crate::entity::ai::node_evaluator::NodeEvaluator;
+use crate::entity::ai::path::{Path, PathType};
+use crate::entity::ai::swim::SwimNodeEvaluator;
 use crate::entity::ai::walk::{MobPathSettings, WalkNodeEvaluator};
 use crate::entity::{Entity, LivingEntity, SharedEntity};
 use crate::physics::WorldCollisionProvider;
-use crate::world::{LevelReader, World};
+use crate::world::{ClipBlockShape, ClipFluid, LevelReader, World};
 
 pub(super) const LEASH_CLOSE_RANGE_WANTED_DISTANCE: f64 = 2.0;
 const MAX_FLOATABLE_SURFACE_SCAN_BLOCKS: usize = 16;
+/// Fraction of the mob's height its navigation position sits above its feet when
+/// swimming (vanilla `getY(0.5)`).
+const SWIMMING_NAVIGATION_HEIGHT_SCALE: f64 = 0.5;
+/// How often a flying search notifies the mob that pathfinding starts and ends.
+const FLY_PATHFINDING_NOTIFICATIONS: usize = 2;
 
 pub(super) fn tick_path_navigation_target<M: Mob + ?Sized>(
     mob: &M,
@@ -27,16 +39,27 @@ pub(super) fn tick_path_navigation_target<M: Mob + ?Sized>(
     game_time: i64,
     can_update_path: bool,
 ) {
+    let navigation_type = mob.mob_base().navigation().lock().navigation_type();
+    let can_move_directly_to_next_node =
+        can_move_directly_to_next_node(mob, world, navigation_type);
     let (target, speed_modifier) = {
         let mut navigation = mob.mob_base().navigation().lock();
-        let ground_mob_position =
-            ground_navigation_temp_mob_pos(mob, world.as_ref(), navigation.can_float());
+        let ground_mob_position = match navigation_type {
+            NavigationType::Ground => {
+                ground_navigation_temp_mob_pos(mob, world.as_ref(), navigation.can_float())
+            }
+            NavigationType::Amphibious | NavigationType::Frog | NavigationType::WaterBound => {
+                swimming_navigation_temp_mob_pos(mob)
+            }
+            NavigationType::Flying | NavigationType::BabyFlying => mob.position(),
+        };
         let context = NavigationTickContext {
             ground_mob_position,
             mob_position: mob.position(),
             mob_bounding_box_width: mob.base().dimensions().width,
             mob_speed: mob.get_speed(),
             game_time,
+            can_move_directly_to_next_node,
         };
         let next_target = if can_update_path {
             navigation.next_move_target(context)
@@ -50,12 +73,104 @@ pub(super) fn tick_path_navigation_target<M: Mob + ?Sized>(
     };
 
     let target_pos = BlockPos::containing(target.x, target.y, target.z);
-    let ground_y = if world.get_block_state(target_pos.below()).is_air() {
+    let ground_y = if navigation_type != NavigationType::Ground
+        || world.get_block_state(target_pos.below()).is_air()
+    {
         target.y
     } else {
         WalkNodeEvaluator::floor_level(world.as_ref(), target_pos)
     };
     mob.set_wanted_position(DVec3::new(target.x, ground_y, target.z), speed_modifier);
+}
+
+/// Vanilla `WallClimberNavigation.tick` once the path is done: head straight for the kept
+/// target until within the mob's width of it (or of its column, when above it).
+fn tick_wall_climber_target<M: Mob + ?Sized>(mob: &M, target: BlockPos) {
+    let position = mob.position();
+    let width = f64::from(mob.base().dimensions().width);
+    let closer_to_center = |pos: BlockPos| {
+        let center = DVec3::new(
+            f64::from(pos.x()) + 0.5,
+            f64::from(pos.y()) + 0.5,
+            f64::from(pos.z()) + 0.5,
+        );
+        center.distance_squared(position) < width * width
+    };
+    let column = BlockPos::containing(f64::from(target.x()), position.y, f64::from(target.z()));
+    let reached =
+        closer_to_center(target) || position.y > f64::from(target.y()) && closer_to_center(column);
+    if reached {
+        mob.mob_base().navigation().lock().clear_path_to_position();
+        return;
+    }
+    let speed_modifier = mob.mob_base().navigation().lock().speed_modifier();
+    mob.set_wanted_position(
+        DVec3::new(
+            f64::from(target.x()),
+            f64::from(target.y()),
+            f64::from(target.z()),
+        ),
+        speed_modifier,
+    );
+}
+
+/// Vanilla `getTempMobPos` of amphibious and water-bound navigation.
+fn swimming_navigation_temp_mob_pos<M: Mob + ?Sized>(mob: &M) -> DVec3 {
+    let position = mob.position();
+    DVec3::new(
+        position.x,
+        position.y + f64::from(mob.base().dimensions().height) * SWIMMING_NAVIGATION_HEIGHT_SCALE,
+        position.z,
+    )
+}
+
+/// Vanilla `canMoveDirectly` towards the next path node's entity position: never on
+/// ground navigation, in liquid for amphibious navigation, always for water-bound and
+/// flying navigation, and only through a clear collider line (vanilla
+/// `isClearForMovementBetween`, which fluids block only for `FlyingPathNavigation`).
+fn can_move_directly_to_next_node<M: Mob + ?Sized>(
+    mob: &M,
+    world: &Arc<World>,
+    navigation_type: NavigationType,
+) -> bool {
+    let may_move_directly = match navigation_type {
+        NavigationType::Ground => false,
+        NavigationType::Amphibious | NavigationType::Frog => mob.is_in_liquid(),
+        NavigationType::WaterBound | NavigationType::Flying | NavigationType::BabyFlying => true,
+    };
+    if !may_move_directly {
+        return false;
+    }
+
+    let Some(stop) = mob
+        .mob_base()
+        .navigation()
+        .lock()
+        .path()
+        .and_then(|path| path_move_target(path, mob.base().dimensions().width))
+    else {
+        return false;
+    };
+    let start = if navigation_type.is_flying() {
+        mob.position()
+    } else {
+        swimming_navigation_temp_mob_pos(mob)
+    };
+    let to = DVec3::new(
+        stop.x,
+        stop.y + f64::from(mob.base().dimensions().height) * SWIMMING_NAVIGATION_HEIGHT_SCALE,
+        stop.z,
+    );
+    if navigation_type == NavigationType::Flying {
+        return world
+            .clip(start, to, ClipBlockShape::Collider, ClipFluid::Any)
+            .miss;
+    }
+    world.is_block_collision_path_clear(
+        start,
+        to,
+        BlockCollisionContext::entity(mob.position().y, mob.is_descending()),
+    )
 }
 
 fn ground_navigation_temp_mob_pos<M: Mob + ?Sized>(
@@ -98,19 +213,40 @@ pub trait PathfinderMob: Mob {
         Some(vehicle)
     }
 
-    /// Scores pathfinding positions: animals favor light, monsters darkness.
+    /// Scores a pathfinding position in the mob's own level.
     fn get_walk_target_value(&self, pos: BlockPos) -> f32 {
+        self.level()
+            .map_or(0.0, |world| self.get_walk_target_value_in(pos, &world))
+    }
+
+    /// Scores a pathfinding position in `level`: animals favor light, monsters darkness.
+    fn get_walk_target_value_in(&self, pos: BlockPos, level: &dyn LevelReader) -> f32 {
         if let Some(monster) = self.as_monster() {
-            monster.get_walk_target_value_monster(pos)
+            monster.get_walk_target_value_monster(pos, level)
         } else if let Some(animal) = self.as_animal() {
-            animal.animal_walk_target_value(pos)
+            animal.animal_walk_target_value(pos, level)
         } else {
             0.0
         }
     }
 
     fn can_update_path(&self) -> bool {
-        self.on_ground() || self.is_in_water() || self.is_in_lava() || self.is_passenger()
+        let (navigation_type, can_float) = {
+            let navigation = self.mob_base().navigation().lock();
+            (navigation.navigation_type(), navigation.can_float())
+        };
+        match navigation_type {
+            NavigationType::Ground => {
+                self.on_ground() || self.is_in_liquid() || self.is_passenger()
+            }
+            NavigationType::Amphibious | NavigationType::Frog => true,
+            NavigationType::WaterBound => {
+                self.entity_type() == &vanilla_entities::DOLPHIN || self.is_in_liquid()
+            }
+            NavigationType::Flying | NavigationType::BabyFlying => {
+                can_float && self.is_in_liquid() || !self.is_passenger()
+            }
+        }
     }
 
     fn can_path_to_targets_below_surface(&self) -> bool {
@@ -136,11 +272,23 @@ pub trait PathfinderMob: Mob {
         let Some(world) = self.level() else {
             return;
         };
+        let climber_done = {
+            let navigation = self.mob_base().navigation().lock();
+            (navigation.is_wall_climber() && navigation.is_done())
+                .then(|| navigation.path_to_position())
+        };
+        if let Some(target) = climber_done {
+            if let Some(target) = target {
+                tick_wall_climber_target(self, target);
+            }
+            return;
+        }
         let game_time = world.game_time();
+        let can_update_path = self.can_update_path();
         let recompute_request = {
             let mut navigation = self.mob_base().navigation().lock();
             navigation.tick();
-            navigation.take_delayed_recompute_request(game_time, self.can_update_path())
+            navigation.take_delayed_recompute_request(game_time, can_update_path)
         };
         if let Some(request) = recompute_request {
             self.recompute_path(request);
@@ -166,8 +314,26 @@ pub trait PathfinderMob: Mob {
     }
 
     fn is_stable_destination(&self, pos: BlockPos) -> bool {
-        self.level()
-            .is_some_and(|world| world.get_block_state(pos.below()).is_solid_render())
+        let navigation_type = self.mob_base().navigation().lock().navigation_type();
+        self.level().is_some_and(|world| match navigation_type {
+            NavigationType::Ground => world.get_block_state(pos.below()).is_solid_render(),
+            NavigationType::Amphibious | NavigationType::Frog => {
+                !world.get_block_state(pos.below()).is_air()
+            }
+            NavigationType::WaterBound => !world.get_block_state(pos).is_solid_render(),
+            NavigationType::Flying | NavigationType::BabyFlying => {
+                let state = world.get_block_state(pos);
+                let shape = BLOCK_BEHAVIORS
+                    .get_behavior(state.get_block())
+                    .get_collision_shape(
+                        state,
+                        world.as_ref(),
+                        pos,
+                        BlockCollisionContext::entity(self.position().y, self.is_descending()),
+                    );
+                is_face_full(shape, Direction::Up)
+            }
+        })
     }
 
     fn create_path_to(&self, target: BlockPos, reach_range: i32) -> Option<Path> {
@@ -177,7 +343,14 @@ pub trait PathfinderMob: Mob {
             return pathfinder.create_path_to(target, reach_range);
         }
 
+        self.mob_base()
+            .navigation()
+            .lock()
+            .remember_path_to_position(target);
         let world = self.level()?;
+        if self.mob_base().navigation().lock().navigation_type() != NavigationType::Ground {
+            return self.create_path_to_targets(&world, &[target], reach_range);
+        }
         if !world.has_full_chunk(ChunkPos::from_block_pos(target)) {
             return None;
         }
@@ -185,6 +358,30 @@ pub trait PathfinderMob: Mob {
         let target = path_target_for_mob(self, world.as_ref(), target);
         let targets = [target];
         self.create_path_to_targets(&world, &targets, reach_range)
+    }
+
+    /// Vanilla `PathNavigation.createPath(BlockPos, reachRange, maxPathLength)`: a path
+    /// no longer than `max_path_length`, to `target` itself without ground adjustment.
+    fn create_path_to_with_max_length(
+        &self,
+        target: BlockPos,
+        reach_range: i32,
+        max_path_length: f32,
+    ) -> Option<Path> {
+        if let Some(vehicle) = self.controlled_pathfinder_vehicle()
+            && let Some(pathfinder) = vehicle.as_pathfinder_mob()
+        {
+            return pathfinder.create_path_to_with_max_length(target, reach_range, max_path_length);
+        }
+
+        let world = self.level()?;
+        let targets = [target];
+        self.create_path_to_targets_with_max_length(
+            &world,
+            &targets,
+            reach_range,
+            Some(max_path_length),
+        )
     }
 
     fn recompute_path(&self, request: NavigationRecomputeRequest) {
@@ -214,16 +411,26 @@ pub trait PathfinderMob: Mob {
         }
 
         let target_pos = BlockPos::containing(target.x, target.y, target.z);
+        self.mob_base()
+            .navigation()
+            .lock()
+            .remember_path_to_position(target_pos);
         let Some(world) = self.level() else {
             self.mob_base().navigation().lock().stop();
             return false;
         };
-        if !world.has_full_chunk(ChunkPos::from_block_pos(target_pos)) {
+        let ground =
+            self.mob_base().navigation().lock().navigation_type() == NavigationType::Ground;
+        if ground && !world.has_full_chunk(ChunkPos::from_block_pos(target_pos)) {
             self.mob_base().navigation().lock().stop();
             return false;
         }
 
-        let target_pos = path_target_for_mob(self, world.as_ref(), target_pos);
+        let target_pos = if ground {
+            path_target_for_mob(self, world.as_ref(), target_pos)
+        } else {
+            target_pos
+        };
         let targets = [target_pos];
         if self
             .mob_base()
@@ -240,6 +447,16 @@ pub trait PathfinderMob: Mob {
         }
 
         let path = self.create_path_to_targets(&world, &targets, reach_range);
+        if path.is_none() {
+            // Vanilla `WallClimberNavigation.moveTo(Entity)`: without a path a climber
+            // keeps its target and heads straight there. Steel has one move entry point,
+            // so this also covers moves to a position.
+            let mut navigation = self.mob_base().navigation().lock();
+            if navigation.is_wall_climber() {
+                navigation.set_speed_modifier(speed_modifier);
+                return true;
+            }
+        }
         self.move_to_path(path, speed_modifier)
     }
 
@@ -273,7 +490,13 @@ pub trait PathfinderMob: Mob {
         !self.mob_base().navigation().lock().is_done()
     }
 
+    /// Whether the brain remembers panicking or, for goal-driven mobs, a panic goal runs.
     fn is_panicking(&self) -> bool {
+        let brain = self.living_base().brain();
+        if !brain.is_brain_dead() && brain.has_memory_value(&memory::IS_PANICKING) {
+            return true;
+        }
+
         self.mob_base()
             .goal_selector()
             .lock()
@@ -295,9 +518,6 @@ pub trait PathfinderMob: Mob {
     }
 
     /// Re-enables MOVE and follows a nearby holder unless panicking.
-    ///
-    /// Brain-based panic detection awaits Brain support; Steel uses vanilla's
-    /// running-`PanicGoal` fallback.
     fn close_range_leash_behaviour_pathfinder(&self, holder: &dyn Entity) {
         if !self.should_stay_close_to_leash_holder() || self.is_panicking() {
             return;
@@ -330,7 +550,7 @@ pub trait PathfinderMob: Mob {
         Self: Sized,
     {
         self.remove_all_goals(|_| true);
-        // Vanilla also removes all brain behaviors; Steel has no brain system.
+        self.living_base().brain().remove_all_behaviors();
     }
 
     fn create_path_to_targets(
@@ -339,10 +559,27 @@ pub trait PathfinderMob: Mob {
         targets: &[BlockPos],
         reach_range: i32,
     ) -> Option<Path> {
+        self.create_path_to_targets_with_max_length(world, targets, reach_range, None)
+    }
+
+    /// Like [`Self::create_path_to_targets`], with `max_path_length` replacing the
+    /// navigation's follow-range length when given.
+    fn create_path_to_targets_with_max_length(
+        &self,
+        world: &Arc<World>,
+        targets: &[BlockPos],
+        reach_range: i32,
+        max_path_length: Option<f32>,
+    ) -> Option<Path> {
         if let Some(vehicle) = self.controlled_pathfinder_vehicle()
             && let Some(pathfinder) = vehicle.as_pathfinder_mob()
         {
-            return pathfinder.create_path_to_targets(world, targets, reach_range);
+            return pathfinder.create_path_to_targets_with_max_length(
+                world,
+                targets,
+                reach_range,
+                max_path_length,
+            );
         }
 
         if targets.is_empty()
@@ -359,34 +596,100 @@ pub trait PathfinderMob: Mob {
         let max_path_length = {
             let mut navigation = self.mob_base().navigation().lock();
             navigation.update_pathfinder_max_visited_nodes(follow_range);
-            navigation.max_path_length(follow_range)
+            max_path_length.unwrap_or_else(|| navigation.max_path_length(follow_range))
         };
 
-        let mob_position = self.block_position();
-        let settings = MobPathSettings::from_mob(self);
-        let mut evaluator = WalkNodeEvaluator::new(settings);
-        let collision_world =
-            WorldCollisionProvider::for_path_navigation(world, self.as_entity_event_source());
-        let mut collision = |aabb| {
-            collision_world.has_entity_context_collision(
-                aabb,
-                self.position().y,
-                self.is_descending(),
+        let request = NavigationPathRequest {
+            mob_position: self.block_position(),
+            targets,
+            max_path_length,
+            reach_range,
+        };
+        let (navigation_type, reuses_current_path) = {
+            let navigation = self.mob_base().navigation().lock();
+            (
+                navigation.navigation_type(),
+                navigation.reusable_current_path(targets).is_some(),
             )
         };
-
-        self.mob_base().navigation().lock().create_path(
-            &mut evaluator,
-            world.as_ref(),
-            &mut collision,
-            NavigationPathRequest {
-                mob_position,
-                targets,
-                max_path_length,
-                reach_range,
-            },
-        )
+        // Vanilla `WalkNodeEvaluator.prepare` and `done` call these around a search,
+        // which never runs while the current path is reused. `FlyNodeEvaluator`
+        // overrides both and calls them again on top of its superclass.
+        let notifies_pathfinding =
+            !reuses_current_path && navigation_type != NavigationType::WaterBound;
+        let notifications = if navigation_type.is_flying() {
+            FLY_PATHFINDING_NOTIFICATIONS
+        } else {
+            1
+        };
+        if notifies_pathfinding {
+            for _ in 0..notifications {
+                self.on_pathfinding_start();
+            }
+        }
+        if matches!(
+            navigation_type,
+            NavigationType::Amphibious | NavigationType::Frog
+        ) {
+            // Vanilla `AmphibiousNodeEvaluator.prepare` zeroes the mob's water malus for good.
+            self.set_pathfinding_malus(PathType::Water, 0.0);
+        }
+        let settings = MobPathSettings::from_mob(self);
+        let path = match navigation_type {
+            NavigationType::Ground => {
+                find_path_with(self, world, WalkNodeEvaluator::new(settings), request)
+            }
+            NavigationType::Amphibious => find_path_with(
+                self,
+                world,
+                WalkNodeEvaluator::amphibious(settings, false),
+                request,
+            ),
+            NavigationType::Frog => {
+                find_path_with(self, world, WalkNodeEvaluator::frog(settings), request)
+            }
+            NavigationType::WaterBound => {
+                let allow_breaching = self.entity_type() == &vanilla_entities::DOLPHIN;
+                let settings = settings.with_can_pass_doors(false);
+                find_path_with(
+                    self,
+                    world,
+                    SwimNodeEvaluator::new(settings, allow_breaching),
+                    request,
+                )
+            }
+            NavigationType::Flying | NavigationType::BabyFlying => {
+                find_path_with(self, world, FlyNodeEvaluator::new(settings), request)
+            }
+        };
+        if notifies_pathfinding {
+            for _ in 0..notifications {
+                self.on_pathfinding_done();
+            }
+        }
+        path
     }
+}
+
+/// Runs `mob`'s navigation path search with `evaluator`.
+fn find_path_with<M: PathfinderMob + ?Sized>(
+    mob: &M,
+    world: &Arc<World>,
+    mut evaluator: impl NodeEvaluator,
+    request: NavigationPathRequest<'_>,
+) -> Option<Path> {
+    let collision_world =
+        WorldCollisionProvider::for_path_navigation(world, mob.as_entity_event_source());
+    let mut collision = |aabb| {
+        collision_world.has_entity_context_collision(aabb, mob.position().y, mob.is_descending())
+    };
+
+    mob.mob_base().navigation().lock().create_path(
+        &mut evaluator,
+        world.as_ref(),
+        &mut collision,
+        request,
+    )
 }
 
 pub(super) fn path_end_node_can_reach_target(path: &Path, target: BlockPos) -> bool {

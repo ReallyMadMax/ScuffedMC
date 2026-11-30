@@ -1,27 +1,59 @@
+use std::sync::Arc;
+
 use glam::DVec3;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use crate::entity::ai::targeting::TargetingConditions;
 use crate::entity::{Animal, PathfinderMob, SharedEntity};
+use crate::world::World;
 
 const PARTNER_SEARCH_RANGE: f64 = 8.0;
 const BREED_DISTANCE_SQR: f64 = 9.0;
 const BREED_TIME: i32 = 60;
 
+/// What a breeding pair does once together long enough (vanilla `BreedGoal.breed`): `mob`
+/// breeds with `partner` in `world`.
+pub(crate) type Breed = fn(mob: &dyn PathfinderMob, world: &Arc<World>, partner: &dyn Animal);
+
 pub struct BreedGoal {
     partner: Option<SharedEntity>,
     love_time: i32,
     speed_modifier: f64,
+    breed: Breed,
 }
 
 impl BreedGoal {
     #[must_use]
     pub(crate) const fn new(speed_modifier: f64) -> Self {
+        Self::with_breed(speed_modifier, Self::spawn_child_from_breeding)
+    }
+
+    /// A breed goal whose pair runs `breed` instead of spawning a child, as vanilla
+    /// subclasses override `breed`.
+    #[must_use]
+    pub(crate) const fn with_breed(speed_modifier: f64, breed: Breed) -> Self {
         Self {
             partner: None,
             love_time: 0,
             speed_modifier,
+            breed,
+        }
+    }
+
+    /// The partner this animal is breeding with, while the goal runs.
+    #[must_use]
+    pub(crate) const fn partner(&self) -> Option<&SharedEntity> {
+        self.partner.as_ref()
+    }
+
+    fn spawn_child_from_breeding(
+        mob: &dyn PathfinderMob,
+        world: &Arc<World>,
+        partner: &dyn Animal,
+    ) {
+        if let Some(animal) = mob.as_animal() {
+            animal.spawn_child_from_breeding(world, partner);
         }
     }
 
@@ -96,9 +128,6 @@ impl Goal for BreedGoal {
         let Some(partner) = &self.partner else {
             return;
         };
-        let Some(animal) = mob.as_animal() else {
-            return;
-        };
         let Some(partner_animal) = partner.as_animal() else {
             return;
         };
@@ -121,7 +150,7 @@ impl Goal for BreedGoal {
         let Some(world) = mob.level() else {
             return;
         };
-        animal.spawn_child_from_breeding(&world, partner_animal);
+        (self.breed)(mob, &world, partner_animal);
     }
 }
 

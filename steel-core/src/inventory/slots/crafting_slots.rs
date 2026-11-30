@@ -65,14 +65,14 @@ impl ResultHandler for CraftingHandler {
         vec![ContainerRef::from(Arc::clone(&self.crafting_container))]
     }
 
-    fn update_result(&self, guard: &mut ContainerLockGuard) {
+    fn update_result(&self, guard: &mut ContainerLockGuard, player: &Player) {
         // TODO: Enforce limited crafting and retain the recipe once player recipe books exist.
         let crafting = guard
             .get_typed::<CraftingContainer>(self.crafting_id())
             .expect("crafting container not locked");
 
-        let result_stack =
-            recipe_manager::assemble_for_container(crafting).unwrap_or_else(ItemStack::empty);
+        let result_stack = recipe_manager::assemble_for_container(crafting, &player.get_world())
+            .unwrap_or_else(ItemStack::empty);
 
         let result_container = guard
             .get_typed_mut::<ResultContainer>(self.result_id())
@@ -93,7 +93,7 @@ impl ResultHandler for CraftingHandler {
             let crafting = guard
                 .get_typed::<CraftingContainer>(self.crafting_id())
                 .expect("crafting container not locked");
-            recipe_manager::get_remaining_items(crafting)
+            recipe_manager::get_remaining_items(crafting, &player.get_world())
         };
 
         let Some((remainders, positioned)) = remainders_and_positioned else {
@@ -105,6 +105,7 @@ impl ResultHandler for CraftingHandler {
         };
 
         {
+            // These grid changes set the next result up.
             let crafting = guard
                 .get_typed_mut::<CraftingContainer>(self.crafting_id())
                 .expect("crafting container not locked");
@@ -115,40 +116,34 @@ impl ResultHandler for CraftingHandler {
                 for x in 0..input.width {
                     let grid_slot = positioned.to_grid_slot(x, y, self.grid_size);
                     let remainder_idx = x + y * input.width;
-                    let replacement = if remainder_idx < remainders.len() {
+                    let mut replacement = if remainder_idx < remainders.len() {
                         remainders[remainder_idx].clone()
                     } else {
                         ItemStack::empty()
                     };
 
-                    {
-                        let item = crafting.get_item_mut(grid_slot);
-                        if !item.is_empty() {
-                            item.shrink_one();
-                        }
+                    if !crafting.get_item(grid_slot).is_empty() {
+                        crafting.remove_item(grid_slot, 1);
                     }
 
                     if !replacement.is_empty() {
-                        let current_item = crafting.get_item(grid_slot).clone();
+                        let current_item = crafting.get_item(grid_slot);
 
                         if current_item.is_empty() {
                             crafting.set_item(grid_slot, replacement);
                         } else if ItemStack::is_same_item_same_components(
-                            &current_item,
+                            current_item,
                             &replacement,
                         ) {
-                            crafting.get_item_mut(grid_slot).grow(replacement.count());
+                            replacement.grow(current_item.count());
+                            crafting.set_item(grid_slot, replacement);
                         } else {
                             remainder_overflow.push(replacement);
                         }
                     }
                 }
             }
-
-            crafting.set_changed();
         }
-
-        self.update_result(guard);
 
         for remainder in remainder_overflow {
             player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
@@ -157,23 +152,9 @@ impl ResultHandler for CraftingHandler {
         None
     }
 
-    fn is_result_valid(&self, guard: &ContainerLockGuard, _player: &Player) -> bool {
-        let Some(result) = guard.get(self.result_id()) else {
-            return false;
-        };
-        let result_item = result.get_item(0);
-        if result_item.is_empty() {
-            return false;
-        }
-
-        let Some(crafting) = guard.get_typed::<CraftingContainer>(self.crafting_id()) else {
-            return false;
-        };
-
-        let Some(assembled) = recipe_manager::assemble_for_container(crafting) else {
-            return false;
-        };
-
-        ItemStack::matches(result_item, &assembled)
+    /// Vanilla `ResultSlot.mayPickup` always allows it, even for a result crafted in
+    /// place that no longer matches the grid.
+    fn is_result_valid(&self, _guard: &ContainerLockGuard, _player: &Player) -> bool {
+        true
     }
 }

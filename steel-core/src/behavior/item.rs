@@ -3,6 +3,7 @@
 use crate::player::player_inventory::Prediction;
 use std::sync::Arc;
 
+use crate::entity::kinetic_weapon;
 use std::borrow::Cow;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::data_components::Consumable;
@@ -21,7 +22,10 @@ use steel_utils::translations::CHAT_SQUARE_BRACKETS;
 use steel_utils::types::{InteractionHand, SignTextSlot};
 use text_components::{Modifier as _, TextComponent};
 
-use crate::behavior::items::{DefaultItemBehavior, SpawnEggItem, block_transformer};
+use crate::behavior::items::{
+    ArrowItemBehavior, BannerItem, DefaultItemBehavior, MapItem, ProjectileItem, SpawnEggItem,
+    block_transformer,
+};
 use crate::behavior::{InteractionResult, InventoryTickContext, UseItemContext, UseOnContext};
 use crate::block_entity::entities::{SignBlockEntity, SignText};
 use crate::entity::consume_effect::apply_consume_effect;
@@ -86,8 +90,6 @@ pub trait ItemBehavior: Send + Sync {
 
     /// Called when this item is used (e.g. right click in air).
     fn use_item(&self, context: &mut UseItemContext) -> InteractionResult {
-        // TODO: Mirror Item.use for KINETIC_WEAPON so specialized behaviors
-        // inherit the complete Vanilla base path.
         let (consume_ticks, can_eat) = context.inv.with_item(|item| {
             let can_eat = item
                 .get(FOOD)
@@ -126,7 +128,15 @@ pub trait ItemBehavior: Send + Sync {
                 context.player.start_using_item(context.hand);
                 return InteractionResult::Consume;
             }
-            return InteractionResult::Pass;
+            let Some(kinetic_weapon) = context
+                .inv
+                .with_item(|item| item.get(KINETIC_WEAPON).cloned())
+            else {
+                return InteractionResult::Pass;
+            };
+            context.player.start_using_item(context.hand);
+            kinetic_weapon::make_sound(&kinetic_weapon, context.player.as_ref());
+            return InteractionResult::Consume;
         };
 
         if !equippable.can_be_equipped_by(context.player.entity_type()) {
@@ -196,7 +206,7 @@ pub trait ItemBehavior: Send + Sync {
         if let Some(consumable) = stack.get(CONSUMABLE)
             && should_emit_consume_particles_and_sounds(consumable, ticks_remaining)
         {
-            emit_consume_particles_and_sounds(consumable, user.living());
+            emit_consume_particles_and_sounds(stack, consumable, user.living());
         }
     }
 
@@ -280,6 +290,18 @@ pub trait ItemBehavior: Send + Sync {
     /// Called every tick for each carried item.
     fn inventory_tick(&self, _context: &mut InventoryTickContext<'_>) {}
 
+    /// Called after `player` crafted this item, before it reaches them.
+    ///
+    /// Unlike [`ItemBehaviorRegistry::on_crafted_by`], this awards no stat.
+    fn on_crafted_by(&self, stack: &mut ItemStack, player: &Player) {
+        self.on_crafted_post_process(stack, &player.get_world());
+    }
+
+    /// Called after this item is crafted, by a player or a crafter.
+    ///
+    /// [`Self::on_crafted_by`] forwards here with the player's world.
+    fn on_crafted_post_process(&self, _stack: &mut ItemStack, _world: &Arc<World>) {}
+
     /// Returns how much durability this weapon consumes after a successful entity hit.
     fn item_damage_per_attack(&self, stack: &ItemStack) -> Option<i32> {
         stack
@@ -299,6 +321,26 @@ pub trait ItemBehavior: Send + Sync {
         None
     }
 
+    /// Returns this item behavior as a vanilla `BannerItem`.
+    fn as_banner_item(&self) -> Option<&BannerItem> {
+        None
+    }
+
+    /// Returns this item behavior as a vanilla `MapItem`.
+    fn as_map_item(&self) -> Option<&MapItem> {
+        None
+    }
+
+    /// Returns the vanilla `ProjectileItem` capability a dispenser launches.
+    fn as_projectile_item(&self) -> Option<&dyn ProjectileItem> {
+        None
+    }
+
+    /// Returns the vanilla `ArrowItem` capability bows and mobs fire.
+    fn as_arrow_item(&self) -> Option<&dyn ArrowItemBehavior> {
+        None
+    }
+
     /// Returns the capability used by sign block interactions.
     fn as_sign_applicator(&self) -> Option<&dyn SignApplicator> {
         None
@@ -312,7 +354,11 @@ fn should_emit_consume_particles_and_sounds(consumable: &Consumable, ticks_remai
     ticks_used > wait_ticks && ticks_remaining % 4 == 0
 }
 
-fn emit_consume_particles_and_sounds(consumable: &Consumable, user: &dyn LivingEntity) {
+fn emit_consume_particles_and_sounds(
+    stack: &ItemStack,
+    consumable: &Consumable,
+    user: &dyn LivingEntity,
+) {
     // TODO: spawn item-crumb particles when `has_consume_particles()` is set.
     let (volume, pitch) = if consumable.animation() == ItemUseAnimation::Drink {
         (0.5, rand::random_range(0.9..1.0))
@@ -321,7 +367,10 @@ fn emit_consume_particles_and_sounds(consumable: &Consumable, user: &dyn LivingE
         let pitch = 1.0 + 0.2 * (rand::random::<f32>() - rand::random::<f32>());
         (volume, pitch)
     };
-    if let Some(sound) = consumable.sound().registry_ref() {
+    if let Some(sound) = user
+        .consume_sound_override(stack)
+        .or_else(|| consumable.sound().registry_ref())
+    {
         user.play_sound(sound, volume, pitch);
     }
 }
@@ -338,7 +387,7 @@ pub(crate) fn finish_consuming_stack(
         return apply_use_remainder(stack, stack.copy_with_count(stack.count()), user);
     };
 
-    emit_consume_particles_and_sounds(consumable, user);
+    emit_consume_particles_and_sounds(stack, consumable, user);
 
     if let Some(food) = stack.get(FOOD) {
         if let Some(sound) = consumable.sound().registry_ref() {
@@ -448,6 +497,13 @@ impl ItemBehaviorRegistry {
     pub fn get_behavior(&self, item: ItemRef) -> &dyn ItemBehavior {
         let id = item.id();
         self.behaviors[id].as_ref()
+    }
+
+    /// Vanilla `ItemStack.onCraftedBy`: awards `craft_count` crafts of `stack`'s
+    /// item to `player`, then runs the item's [`ItemBehavior::on_crafted_by`].
+    pub fn on_crafted_by(&self, stack: &mut ItemStack, player: &Player, craft_count: i32) {
+        player.award_stat_with_count(&vanilla_stat_types::ITEM_CRAFTED, stack.item(), craft_count);
+        self.get_behavior(stack.item()).on_crafted_by(stack, player);
     }
 
     /// Returns the default stack for `item`, dispatching to its behavior's

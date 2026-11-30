@@ -12,15 +12,21 @@ use crate::worldgen::{context::WorldGenContext, stages};
 
 pub struct ChunkStatusTasks;
 
-/// All these functions are blocking.
+/// All these functions are blocking. Each returns `None` if it gave up without doing its
+/// work, as the tasks that need the world do once it is gone.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "every chunk status task reports whether it did its work, even those that always do"
+)]
 impl ChunkStatusTasks {
     pub fn empty(
         context: Arc<WorldGenContext>,
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
+    ) -> Option<()> {
         stages::empty::generate(context, step, cache, holder);
+        Some(())
     }
 
     pub fn generate_structure_starts(
@@ -28,8 +34,9 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
+    ) -> Option<()> {
         stages::structures::generate_starts(context, step, cache, holder);
+        Some(())
     }
 
     pub fn generate_structure_references(
@@ -37,8 +44,9 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
+    ) -> Option<()> {
         stages::structures::generate_references(context, step, cache, holder);
+        Some(())
     }
 
     pub fn load_structure_starts(
@@ -46,8 +54,9 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
+    ) -> Option<()> {
         stages::structures::load_starts(context, step, cache, holder);
+        Some(())
     }
 
     pub fn generate_biomes(
@@ -55,8 +64,9 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
+    ) -> Option<()> {
         stages::biomes::generate(context, step, cache, holder);
+        Some(())
     }
 
     pub fn build_terrain(
@@ -64,8 +74,9 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
+    ) -> Option<()> {
         stages::terrain::generate(context, step, cache, holder);
+        Some(())
     }
 
     pub fn generate_features(
@@ -73,8 +84,8 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
-        stages::features::generate(context, step, cache, holder);
+    ) -> Option<()> {
+        stages::features::generate(context, step, cache, holder)
     }
 
     pub fn initialize_light(
@@ -82,8 +93,9 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
+    ) -> Option<()> {
         stages::light::initialize(context, step, cache, holder);
+        Some(())
     }
 
     pub fn light(
@@ -91,8 +103,8 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
-        stages::light::generate(context, step, cache, holder);
+    ) -> Option<()> {
+        stages::light::generate(context, step, cache, holder)
     }
 
     pub fn load_light(
@@ -100,8 +112,8 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
-        stages::light::load(context, step, cache, holder);
+    ) -> Option<()> {
+        stages::light::load(context, step, cache, holder)
     }
 
     pub fn generate_spawn(
@@ -109,8 +121,8 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
-        stages::spawn::generate(context, step, cache, holder);
+    ) -> Option<()> {
+        stages::spawn::generate(context, step, cache, holder)
     }
 
     pub fn full(
@@ -118,7 +130,8 @@ impl ChunkStatusTasks {
         step: &ChunkStep,
         cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<ChunkHolder>,
-    ) {
+    ) -> Option<()> {
         stages::full::generate(context, step, cache, holder);
+        Some(())
     }
 }

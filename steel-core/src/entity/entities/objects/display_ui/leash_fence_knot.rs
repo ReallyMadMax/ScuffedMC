@@ -5,6 +5,7 @@ use std::sync::{Arc, Weak};
 use crate::behavior::InteractionResult;
 use crate::entity::block_attached_entity::{BlockAttachedEntity, BlockAttachedEntityBase};
 use crate::entity::damage::DamageSource;
+use crate::entity::entities::LightningBoltEntity;
 use crate::entity::{
     Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMoveError, RemovalReason,
     SharedEntity, next_entity_id,
@@ -265,6 +266,9 @@ impl Entity for LeashFenceKnotEntity {
     fn hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
         self.hurt_block_attached_entity(world, source, amount)
     }
+
+    /// Vanilla `BlockAttachedEntity.thunderHit` ignores lightning.
+    fn thunder_hit(&self, _world: &Arc<World>, _lightning_bolt: &LightningBoltEntity) {}
 
     fn skip_attack_interaction(&self, source: &SharedEntity) -> bool {
         self.skip_attack_interaction_block_attached_entity(source)

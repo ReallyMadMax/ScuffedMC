@@ -260,6 +260,10 @@ impl BlockBehavior for DoorBlock {
         }
     }
 
+    fn is_door_block(&self) -> bool {
+        true
+    }
+
     fn is_wooden_door(&self, state: BlockStateId) -> bool {
         self.can_open_by_hand && Self::is_door(state)
     }
@@ -473,6 +477,10 @@ impl BlockBehavior for WeatheringCopperDoorBlock {
 
     fn is_pathfindable(&self, state: BlockStateId, computation_type: PathComputationType) -> bool {
         self.door().is_pathfindable(state, computation_type)
+    }
+
+    fn is_door_block(&self) -> bool {
+        true
     }
 
     fn is_wooden_door(&self, state: BlockStateId) -> bool {

@@ -17,15 +17,16 @@ const END_SPIKE_CAGE_RADIUS: i32 = 2;
 const END_SPIKE_CAGE_HEIGHT: i32 = 3;
 
 impl FeatureDecorationRunner {
-    pub(in crate::worldgen::feature) fn place_end_spike_feature(
-        region: &mut WorldGenRegion<'_>,
+    /// Vanilla `SpikeFeature.place`, into a worldgen region or the live world.
+    pub(in crate::worldgen::feature) fn place_end_spike_feature<L: WorldGenLevel>(
+        level: &L,
         random: &mut WorldgenRandom,
         config: &EndSpikeConfiguration,
         origin: BlockPos,
     ) -> bool {
         let generated_spikes;
         let spikes = if config.spikes.is_empty() {
-            generated_spikes = Self::end_spikes_for_level(region.seed());
+            generated_spikes = Self::end_spikes_for_level(level.get_level().seed());
             &generated_spikes
         } else {
             &config.spikes
@@ -33,14 +34,15 @@ impl FeatureDecorationRunner {
 
         for spike in spikes {
             if Self::end_spike_center_is_within_chunk(spike, origin) {
-                Self::place_end_spike(region, random, config, spike);
+                Self::place_end_spike(level, random, config, spike);
             }
         }
 
         true
     }
 
-    fn end_spikes_for_level(seed: i64) -> Vec<EndSpike> {
+    /// Vanilla `EndSpikeFeature.getSpikesForLevel`: the ten pillars a world's seed picks.
+    pub(crate) fn end_spikes_for_level(seed: i64) -> Vec<EndSpike> {
         let mut seed_random = LegacyRandom::from_seed(seed as u64);
         let cache_key = seed_random.next_i64() & 65_535;
         let mut random = LegacyRandom::from_seed(cache_key as u64);
@@ -76,20 +78,20 @@ impl FeatureDecorationRunner {
                 == SectionPos::block_to_section_coord(spike.center_z)
     }
 
-    fn place_end_spike(
-        region: &mut WorldGenRegion<'_>,
+    fn place_end_spike<L: WorldGenLevel>(
+        level: &L,
         random: &mut WorldgenRandom,
         config: &EndSpikeConfiguration,
         spike: &EndSpike,
     ) {
-        Self::place_end_spike_body(region, spike);
+        Self::place_end_spike_body(level, spike);
         if spike.guarded {
-            Self::place_end_spike_cage(region, spike);
+            Self::place_end_spike_cage(level, spike);
         }
-        Self::place_end_spike_crystal(region, random, config, spike);
+        Self::place_end_spike_crystal(level, random, config, spike);
     }
 
-    fn place_end_spike_body(region: &mut WorldGenRegion<'_>, spike: &EndSpike) {
+    fn place_end_spike_body<L: WorldGenLevel>(level: &L, spike: &EndSpike) {
         let radius_squared_plus_one = spike.radius * spike.radius + 1;
         let obsidian = REGISTRY
             .blocks
@@ -97,15 +99,15 @@ impl FeatureDecorationRunner {
         let air = REGISTRY.blocks.get_default_state_id(&vanilla_blocks::AIR);
 
         for x in (spike.center_x - spike.radius)..=(spike.center_x + spike.radius) {
-            for y in region.min_y()..=(spike.height + 10) {
+            for y in level.min_y()..=(spike.height + 10) {
                 for z in (spike.center_z - spike.radius)..=(spike.center_z + spike.radius) {
                     let pos = BlockPos::new(x, y, z);
                     if Self::end_spike_inside_radius(spike, pos, radius_squared_plus_one)
                         && y < spike.height
                     {
-                        let _ = region.set_block_state(pos, obsidian, UpdateFlags::UPDATE_ALL);
+                        let _ = level.set_block_state(pos, obsidian, UpdateFlags::UPDATE_ALL);
                     } else if y > END_SPIKE_CLEAR_AIR_MIN_Y {
-                        let _ = region.set_block_state(pos, air, UpdateFlags::UPDATE_ALL);
+                        let _ = level.set_block_state(pos, air, UpdateFlags::UPDATE_ALL);
                     }
                 }
             }
@@ -122,7 +124,7 @@ impl FeatureDecorationRunner {
         dx * dx + dz * dz <= f64::from(radius_squared_plus_one)
     }
 
-    fn place_end_spike_cage(region: &mut WorldGenRegion<'_>, spike: &EndSpike) {
+    fn place_end_spike_cage<L: WorldGenLevel>(level: &L, spike: &EndSpike) {
         for dx in -END_SPIKE_CAGE_RADIUS..=END_SPIKE_CAGE_RADIUS {
             for dz in -END_SPIKE_CAGE_RADIUS..=END_SPIKE_CAGE_RADIUS {
                 for dy in 0..=END_SPIKE_CAGE_HEIGHT {
@@ -138,7 +140,7 @@ impl FeatureDecorationRunner {
                     let state = Self::end_spike_iron_bars_state(x_edge, z_edge, dx, dz);
                     let pos =
                         BlockPos::new(spike.center_x + dx, spike.height + dy, spike.center_z + dz);
-                    let _ = region.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
+                    let _ = level.set_block_state(pos, state, UpdateFlags::UPDATE_ALL);
                 }
             }
         }
@@ -166,8 +168,8 @@ impl FeatureDecorationRunner {
             )
     }
 
-    fn place_end_spike_crystal(
-        region: &mut WorldGenRegion<'_>,
+    fn place_end_spike_crystal<L: WorldGenLevel>(
+        level: &L,
         random: &mut WorldgenRandom,
         config: &EndSpikeConfiguration,
         spike: &EndSpike,
@@ -181,19 +183,19 @@ impl FeatureDecorationRunner {
             &vanilla_entities::END_CRYSTAL,
             next_entity_id(),
             position,
-            region.weak_world(),
+            Arc::downgrade(&level.get_level()),
         ));
         crystal.set_beam_target(config.crystal_beam_target.map(BlockPos));
         crystal.set_invulnerable(config.crystal_invulnerable);
         crystal.snap_to(position, random.next_f32() * DEGREE_360, 0.0);
-        let _ = region.add_fresh_entity(crystal);
+        let _ = level.add_fresh_entity_with_passengers(crystal);
 
         let crystal_pos = BlockPos::from(position);
         let bedrock = REGISTRY
             .blocks
             .get_default_state_id(&vanilla_blocks::BEDROCK);
         let fire = REGISTRY.blocks.get_default_state_id(&vanilla_blocks::FIRE);
-        let _ = region.set_block_state(crystal_pos.below(), bedrock, UpdateFlags::UPDATE_ALL);
-        let _ = region.set_block_state(crystal_pos, fire, UpdateFlags::UPDATE_ALL);
+        let _ = level.set_block_state(crystal_pos.below(), bedrock, UpdateFlags::UPDATE_ALL);
+        let _ = level.set_block_state(crystal_pos, fire, UpdateFlags::UPDATE_ALL);
     }
 }

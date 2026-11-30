@@ -90,6 +90,12 @@ struct DimensionAttributes {
     bed_rule: Option<BedRuleJson>,
     #[serde(rename = "minecraft:gameplay/straw_bed_rule")]
     straw_bed_rule: Option<BedRuleJson>,
+    /// Read only to reject it: Steel takes these spawn attributes from the biome alone.
+    #[serde(rename = "minecraft:gameplay/natural_mob_spawns")]
+    natural_mob_spawns: Option<serde_json::Value>,
+    /// Read only to reject it: Steel takes these spawn attributes from the biome alone.
+    #[serde(rename = "minecraft:gameplay/creature_world_gen_spawn_probability")]
+    creature_world_gen_spawn_probability: Option<serde_json::Value>,
 
     // Audio attributes
     #[serde(rename = "minecraft:audio/ambient_sounds")]
@@ -303,6 +309,14 @@ pub(crate) fn build() -> TokenStream {
             let content = fs::read_to_string(&path).unwrap();
             let mut dimension_type: DimensionTypeJson = serde_json::from_str(&content)
                 .unwrap_or_else(|e| panic!("Failed to parse {dimension_type_name}: {e}"));
+            assert!(
+                dimension_type.attributes.natural_mob_spawns.is_none()
+                    && dimension_type
+                        .attributes
+                        .creature_world_gen_spawn_probability
+                        .is_none(),
+                "{dimension_type_name}: dimension layers of the spawn attributes are not modeled"
+            );
 
             // Extract fixed_time from attributes if has_fixed_time is true but fixed_time is None
             if dimension_type.has_fixed_time && dimension_type.fixed_time.is_none() {

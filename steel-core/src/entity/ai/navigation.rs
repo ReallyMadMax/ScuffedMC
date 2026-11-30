@@ -6,9 +6,10 @@ use steel_registry::REGISTRY;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_utils::BlockPos;
 
+use crate::entity::ai::node_evaluator::NodeEvaluator;
 use crate::entity::ai::path::{Path, PathType, PathTypeCache, PathfindingContext};
 use crate::entity::ai::pathfinder::{PathFinder, PathRequest};
-use crate::entity::ai::walk::{WalkNodeCollision, WalkNodeEvaluator};
+use crate::entity::ai::walk::WalkNodeCollision;
 use crate::world::LevelReader;
 
 const DIRECT_TARGET_REACHED_DISTANCE_SQR: f64 = 2.500_000_3e-7;
@@ -17,6 +18,8 @@ const MAX_TIME_RECOMPUTE: i64 = 20;
 const MAX_VISITED_NODES_SCALE: f32 = 16.0;
 const STUCK_CHECK_INTERVAL: i32 = 100;
 const STUCK_THRESHOLD_DISTANCE_FACTOR: f32 = 0.25;
+const DEFAULT_MAX_VERTICAL_DISTANCE_TO_WAYPOINT: f64 = 1.0;
+const WATER_BOUND_MAX_VERTICAL_DISTANCE_TO_WAYPOINT: f64 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NavigationPathRequest<'a> {
@@ -24,6 +27,62 @@ pub struct NavigationPathRequest<'a> {
     pub targets: &'a [BlockPos],
     pub max_path_length: f32,
     pub reach_range: i32,
+}
+
+/// Which vanilla `PathNavigation` subclass a mob navigates with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NavigationType {
+    /// `GroundPathNavigation`: walks, and floats or sinks in water.
+    #[default]
+    Ground,
+    /// `AmphibiousPathNavigation`: walks on land and swims through water.
+    Amphibious,
+    /// `Frog.FrogPathNavigation`: amphibious, preferring shallow water and frog jump
+    /// targets, and never cutting corners past water borders.
+    Frog,
+    /// `WaterBoundPathNavigation`: swims only.
+    WaterBound,
+    /// `FlyingPathNavigation`: flies through open air in every direction.
+    Flying,
+    /// `HappyGhast.BabyFlyingPathNavigation`: flying navigation whose direct moves
+    /// ignore fluids.
+    BabyFlying,
+}
+
+impl NavigationType {
+    /// Whether paths walk over ground (vanilla `canNavigateGround`).
+    #[must_use]
+    pub const fn can_navigate_ground(self) -> bool {
+        !matches!(self, Self::WaterBound | Self::Flying | Self::BabyFlying)
+    }
+
+    /// Whether this is vanilla `FlyingPathNavigation` or a subclass of it.
+    #[must_use]
+    pub const fn is_flying(self) -> bool {
+        matches!(self, Self::Flying | Self::BabyFlying)
+    }
+
+    /// Vertical distance within which a path node counts as reached (vanilla
+    /// `getMaxVerticalDistanceToWaypoint`).
+    #[must_use]
+    pub const fn max_vertical_distance_to_waypoint(self) -> f64 {
+        match self {
+            Self::WaterBound => WATER_BOUND_MAX_VERTICAL_DISTANCE_TO_WAYPOINT,
+            Self::Ground | Self::Amphibious | Self::Frog | Self::Flying | Self::BabyFlying => {
+                DEFAULT_MAX_VERTICAL_DISTANCE_TO_WAYPOINT
+            }
+        }
+    }
+
+    /// Whether the navigation may skip ahead past a node of `path_type` (vanilla
+    /// `canCutCorner`).
+    #[must_use]
+    pub const fn can_cut_corner(self, path_type: PathType) -> bool {
+        if matches!(self, Self::Frog) && matches!(path_type, PathType::WaterBorder) {
+            return false;
+        }
+        can_cut_corner(path_type)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,6 +94,9 @@ pub struct NavigationTickContext {
     pub mob_bounding_box_width: f32,
     pub mob_speed: f32,
     pub game_time: i64,
+    /// Whether the mob can move straight to the next path node's entity position
+    /// (vanilla `canMoveDirectly`).
+    pub can_move_directly_to_next_node: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +108,11 @@ pub struct NavigationRecomputeRequest {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PathNavigation {
+    navigation_type: NavigationType,
     path: Option<Path>,
+    /// Bumped whenever `path` is replaced by a different path, standing in for
+    /// vanilla's `Path` object identity.
+    path_generation: u64,
     path_finder: PathFinder,
     path_type_cache: PathTypeCache,
     direct_target: Option<DVec3>,
@@ -71,13 +137,20 @@ pub struct PathNavigation {
     can_walk_over_fences: bool,
     avoid_sun: bool,
     can_path_to_targets_below_surface: bool,
+    /// Vanilla `WallClimberNavigation`, a ground navigation that keeps heading for its
+    /// last target after the path ends, so the mob climbs up to it.
+    wall_climber: bool,
+    /// Vanilla `WallClimberNavigation.pathToPosition`.
+    path_to_position: Option<BlockPos>,
 }
 
 impl PathNavigation {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            navigation_type: NavigationType::Ground,
             path: None,
+            path_generation: 0,
             path_finder: PathFinder::new(0),
             path_type_cache: PathTypeCache::new(),
             direct_target: None,
@@ -102,12 +175,62 @@ impl PathNavigation {
             can_walk_over_fences: false,
             avoid_sun: false,
             can_path_to_targets_below_surface: false,
+            wall_climber: false,
+            path_to_position: None,
         }
+    }
+
+    /// Whether this is vanilla `WallClimberNavigation`.
+    #[must_use]
+    pub const fn is_wall_climber(&self) -> bool {
+        self.wall_climber
+    }
+
+    /// Makes this ground navigation a vanilla `WallClimberNavigation`.
+    pub const fn set_wall_climber(&mut self, wall_climber: bool) {
+        self.wall_climber = wall_climber;
+    }
+
+    /// The target a wall climber heads for once its path ends.
+    #[must_use]
+    pub const fn path_to_position(&self) -> Option<BlockPos> {
+        self.path_to_position
+    }
+
+    /// Vanilla `WallClimberNavigation.createPath`: remembers a single path target. Other
+    /// navigations ignore it.
+    pub const fn remember_path_to_position(&mut self, target: BlockPos) {
+        if self.wall_climber {
+            self.path_to_position = Some(target);
+        }
+    }
+
+    /// Forgets the wall climber's target.
+    pub const fn clear_path_to_position(&mut self) {
+        self.path_to_position = None;
+    }
+
+    /// Which vanilla navigation subclass this is.
+    #[must_use]
+    pub const fn navigation_type(&self) -> NavigationType {
+        self.navigation_type
+    }
+
+    /// Replaces the navigation subclass, as vanilla `Mob.createNavigation` overrides do.
+    pub const fn set_navigation_type(&mut self, navigation_type: NavigationType) {
+        self.navigation_type = navigation_type;
     }
 
     #[must_use]
     pub const fn path(&self) -> Option<&Path> {
         self.path.as_ref()
+    }
+
+    /// Identifies the current path instance: it changes whenever navigation adopts a
+    /// different path, but not while it follows the same one.
+    #[must_use]
+    pub const fn path_generation(&self) -> u64 {
+        self.path_generation
     }
 
     #[must_use]
@@ -177,8 +300,19 @@ impl PathNavigation {
         self.can_float
     }
 
+    /// Amphibious and water-bound navigation ignore this, as in vanilla.
+    /// Makes path steps cost their horizontal length only (the warden's path finder).
+    pub const fn set_horizontal_step_distance(&mut self, horizontal: bool) {
+        self.path_finder.set_horizontal_step_distance(horizontal);
+    }
+
     pub const fn set_can_float(&mut self, can_float: bool) {
-        self.can_float = can_float;
+        if matches!(
+            self.navigation_type,
+            NavigationType::Ground | NavigationType::Flying | NavigationType::BabyFlying
+        ) {
+            self.can_float = can_float;
+        }
     }
 
     #[must_use]
@@ -247,7 +381,7 @@ impl PathNavigation {
 
     pub fn create_path(
         &mut self,
-        evaluator: &mut WalkNodeEvaluator,
+        evaluator: &mut impl NodeEvaluator,
         level: &dyn LevelReader,
         collision: &mut impl WalkNodeCollision,
         request: NavigationPathRequest<'_>,
@@ -278,7 +412,9 @@ impl PathNavigation {
         Some(path)
     }
 
-    fn reusable_current_path(&self, targets: &[BlockPos]) -> Option<&Path> {
+    /// The current path when it still leads to one of `targets`, which vanilla
+    /// returns instead of searching again.
+    pub(crate) fn reusable_current_path(&self, targets: &[BlockPos]) -> Option<&Path> {
         let path = self.path.as_ref()?;
         if path.is_done() {
             return None;
@@ -369,6 +505,7 @@ impl PathNavigation {
         if !same_as_current {
             self.trim_path(level, mob_position, &mut path);
             self.path = Some(path);
+            self.path_generation = self.path_generation.wrapping_add(1);
         } else if let Some(mut path) = self.path.take() {
             self.trim_path(level, mob_position, &mut path);
             self.path = Some(path);
@@ -470,16 +607,26 @@ impl PathNavigation {
             return None;
         };
 
-        if context.ground_mob_position.y > target.y
-            && !on_ground
-            && fast_floor(context.ground_mob_position.x) == fast_floor(target.x)
-            && fast_floor(context.ground_mob_position.z) == fast_floor(target.z)
-        {
+        let reached_node = if self.navigation_type.is_flying() {
+            // Vanilla `FlyingPathNavigation.tick`: the mob is inside the node's block.
+            BlockPos::containing(
+                context.mob_position.x,
+                context.mob_position.y,
+                context.mob_position.z,
+            ) == BlockPos::containing(target.x, target.y, target.z)
+        } else {
+            context.ground_mob_position.y > target.y
+                && !on_ground
+                && fast_floor(context.ground_mob_position.x) == fast_floor(target.x)
+                && fast_floor(context.ground_mob_position.z) == fast_floor(target.z)
+        };
+        if reached_node {
             path.advance();
         }
 
+        // Vanilla keeps a finished path until something stops navigation.
         if path.is_done() {
-            self.stop();
+            self.done = true;
             return None;
         }
 
@@ -521,6 +668,7 @@ impl PathNavigation {
     pub fn complete_recompute_path(&mut self, path: Option<Path>, game_time: i64) {
         self.direct_target = None;
         self.path = path;
+        self.path_generation = self.path_generation.wrapping_add(1);
         self.done = self.path.as_ref().is_none_or(Path::is_done);
         self.time_last_recompute = game_time;
         self.has_delayed_recomputation = false;
@@ -575,18 +723,23 @@ impl PathNavigation {
                 (context.mob_position.z - (f64::from(current_node_pos.z()) + 0.5)).abs();
             let is_close_enough_to_current_node = x_distance < f64::from(max_distance_to_waypoint)
                 && z_distance < f64::from(max_distance_to_waypoint)
-                && y_distance < 1.0;
+                && y_distance < self.navigation_type.max_vertical_distance_to_waypoint();
 
             let should_cut_corner = path
                 .next_node()
-                .is_some_and(|node| can_cut_corner(node.path_type))
-                && should_target_next_node_in_direction(path, context.ground_mob_position);
+                .is_some_and(|node| self.navigation_type.can_cut_corner(node.path_type))
+                && should_target_next_node_in_direction(
+                    path,
+                    context.ground_mob_position,
+                    context.can_move_directly_to_next_node,
+                );
             if is_close_enough_to_current_node || should_cut_corner {
                 path.advance();
             }
 
+            // Vanilla keeps a finished path until something stops navigation.
             if path.is_done() {
-                self.stop();
+                self.done = true;
                 return None;
             }
         }
@@ -670,7 +823,11 @@ impl PathNavigation {
     }
 }
 
-fn should_target_next_node_in_direction(path: &Path, mob_position: DVec3) -> bool {
+fn should_target_next_node_in_direction(
+    path: &Path,
+    mob_position: DVec3,
+    can_move_directly_to_next_node: bool,
+) -> bool {
     let next_node_index = path.next_node_index();
     if next_node_index + 1 >= path.node_count() {
         return false;
@@ -682,6 +839,9 @@ fn should_target_next_node_in_direction(path: &Path, mob_position: DVec3) -> boo
     let current_node = current_node_pos.get_bottom_center();
     if mob_position.distance_squared(current_node) >= 4.0 {
         return false;
+    }
+    if can_move_directly_to_next_node {
+        return true;
     }
 
     let Some(next_node_pos) = path.node_pos(next_node_index + 1) else {
@@ -701,7 +861,8 @@ fn should_target_next_node_in_direction(path: &Path, mob_position: DVec3) -> boo
     mob_to_next.dot(mob_to_current) < 0.0
 }
 
-fn path_move_target(path: &Path, mob_bounding_box_width: f32) -> Option<DVec3> {
+/// Vanilla `Path.getNextEntityPos`: where the mob aims for the next node.
+pub(crate) fn path_move_target(path: &Path, mob_bounding_box_width: f32) -> Option<DVec3> {
     path.next_node().map(|node| {
         let offset = f64::from((mob_bounding_box_width + 1.0) as i32) * 0.5;
 
@@ -808,6 +969,7 @@ mod tests {
             mob_bounding_box_width: 0.9,
             mob_speed: 0.25,
             game_time: 0,
+            can_move_directly_to_next_node: false,
         }
     }
 
@@ -822,6 +984,7 @@ mod tests {
             mob_bounding_box_width: 0.9,
             mob_speed: 0.25,
             game_time: 0,
+            can_move_directly_to_next_node: false,
         }
     }
 
@@ -836,6 +999,7 @@ mod tests {
             mob_bounding_box_width: 0.9,
             mob_speed,
             game_time,
+            can_move_directly_to_next_node: false,
         }
     }
 
@@ -1066,7 +1230,10 @@ mod tests {
                 .is_none()
         );
         assert!(navigation.is_done());
-        assert!(navigation.path().is_none());
+        assert!(
+            navigation.path().is_some_and(Path::is_done),
+            "vanilla keeps the finished path until navigation is stopped"
+        );
         assert_eq!(navigation.target_pos(), Some(BlockPos::new(0, 64, 0)));
     }
 

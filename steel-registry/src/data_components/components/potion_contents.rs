@@ -66,6 +66,13 @@ impl PotionContents {
         Self::new(Some(RegistryReference::new(potion)), None, Vec::new(), None)
     }
 
+    /// Vanilla `withEffectAdded`: these contents with one more custom effect.
+    #[must_use]
+    pub fn with_effect_added(mut self, effect: MobEffectInstance) -> Self {
+        self.custom_effects.push(effect);
+        self
+    }
+
     /// Returns these contents with the base potion replaced, keeping custom data.
     #[must_use]
     pub fn with_potion(self, potion: PotionRef) -> Self {

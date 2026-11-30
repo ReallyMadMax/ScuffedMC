@@ -5,6 +5,7 @@ use steel_registry::block_entity_type::BlockEntityTypeRef;
 use steel_registry::blocks::properties::{
     BlockStateProperties, BoolProperty, Direction, EnumProperty,
 };
+use steel_registry::blocks::shapes::{BooleanOp, VoxelShape, join_is_not_empty};
 use steel_registry::blocks::{BlockRef, block_state_ext::BlockStateExt as _};
 use steel_registry::fluid::FluidState;
 use steel_registry::recipe::{SingleItemRecipeInput, vanilla_recipe_types};
@@ -14,7 +15,7 @@ use steel_registry::{
     vanilla_blocks, vanilla_custom_stats, vanilla_fluids, vanilla_game_events,
 };
 use steel_utils::{
-    BlockPos, BlockStateId, Downcast as _,
+    BlockLocalAabb, BlockPos, BlockStateId, Downcast as _,
     types::{InteractionHand, UpdateFlags},
 };
 
@@ -22,14 +23,16 @@ use crate::behavior::block::schedule_water_tick_if_waterlogged;
 use crate::player::Player;
 use crate::{
     behavior::{
-        BlockBehavior, BlockPlaceContext, InteractionResult, InventoryAccess,
+        BLOCK_BEHAVIORS, BlockBehavior, BlockCollisionContext, BlockPlaceContext,
+        InteractionResult, InventoryAccess,
         block::{BlockEntityCreation, schedule_placed_liquid_tick},
         context::BlockHitResult,
     },
     block_entity::{BLOCK_ENTITIES, BlockEntityTicker, entities::CampfireBlockEntity},
     entity::{Entity, InsideBlockEffectCollector, damage::DamageSource, projectile::Projectile},
     world::{
-        ClipHitResult, LevelAccessor, ScheduledTickAccess, World, game_event::GameEventContext,
+        ClipHitResult, LevelAccessor, LevelReader, ScheduledTickAccess, World,
+        game_event::GameEventContext,
     },
 };
 
@@ -49,6 +52,13 @@ const HORIZONTAL_FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZ
 const LIT: &BoolProperty = &BlockStateProperties::LIT;
 const SIGNAL_FIRE: &BoolProperty = &BlockStateProperties::SIGNAL_FIRE;
 const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
+/// Vanilla `SMOKE_DISTANCE`: how many blocks campfire smoke rises.
+const SMOKE_DISTANCE: i32 = 5;
+/// Vanilla `SHAPE_VIRTUAL_POST`, `Block.column(4.0, 0.0, 16.0)`: the column smoke rises
+/// through; blocks whose collision reaches into it stop the smoke.
+const SHAPE_VIRTUAL_POST_BOXES: &[BlockLocalAabb] =
+    &[BlockLocalAabb::new(0.375, 0.0, 0.375, 0.625, 1.0, 0.625)];
+const SHAPE_VIRTUAL_POST: VoxelShape = VoxelShape::from_boxes(SHAPE_VIRTUAL_POST_BOXES);
 
 impl CampfireBlock {
     /// Creates a campfire block behavior.
@@ -104,6 +114,28 @@ impl CampfireBlock {
     #[must_use]
     pub fn is_lit_campfire(state: BlockStateId) -> bool {
         state.get_block().has_tag(&BlockTag::CAMPFIRES) && state.try_get_value(LIT) == Some(true)
+    }
+
+    /// Whether campfire smoke rises into `pos`: a lit campfire up to
+    /// [`SMOKE_DISTANCE`] blocks below with nothing in between, or right below the
+    /// first block whose collision reaches the virtual smoke post.
+    #[must_use]
+    pub fn is_smokey_pos(level: &dyn LevelReader, pos: BlockPos) -> bool {
+        for distance in 1..=SMOKE_DISTANCE {
+            let pos_to_check = pos.below_n(distance);
+            let state = level.get_block_state(pos_to_check);
+            if Self::is_lit_campfire(state) {
+                return true;
+            }
+            // Vanilla reads the collision shape at `pos`, not `pos_to_check`.
+            let collision_shape = BLOCK_BEHAVIORS
+                .get_behavior(state.get_block())
+                .get_collision_shape(state, level, pos, BlockCollisionContext::empty());
+            if join_is_not_empty(SHAPE_VIRTUAL_POST, collision_shape, BooleanOp::And) {
+                return Self::is_lit_campfire(level.get_block_state(pos_to_check.below()));
+            }
+        }
+        false
     }
 
     /// The shared part of putting out a campfire (shovels, water potions,
@@ -282,6 +314,7 @@ impl BlockBehavior for CampfireBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::behavior::init_behaviors;
     use crate::test_support::TestLevel;
     use steel_registry::{
         blocks::block_state_ext::BlockStateExt, init_vanilla_registry, vanilla_blocks,
@@ -461,6 +494,86 @@ mod tests {
         assert!(!CampfireBlock::is_lit_campfire(
             vanilla_blocks::CANDLE.default_state().set_value(LIT, true)
         ));
+    }
+
+    #[test]
+    fn smoke_reaches_five_blocks_up_through_open_air() {
+        init_vanilla_registry();
+        init_behaviors();
+        let hive = BlockPos::new(0, 70, 0);
+        let lit = vanilla_blocks::CAMPFIRE
+            .default_state()
+            .set_value(LIT, true);
+        let level_with = |below: i32, state: BlockStateId| {
+            TestLevel::default()
+                .with_default_block_state(vanilla_blocks::AIR.default_state())
+                .with_block(hive.below_n(below), state)
+        };
+
+        assert!(CampfireBlock::is_smokey_pos(&level_with(1, lit), hive));
+        assert!(CampfireBlock::is_smokey_pos(&level_with(5, lit), hive));
+        assert!(!CampfireBlock::is_smokey_pos(&level_with(6, lit), hive));
+        assert!(!CampfireBlock::is_smokey_pos(
+            &level_with(1, lit.set_value(LIT, false)),
+            hive
+        ));
+        assert!(CampfireBlock::is_smokey_pos(
+            &level_with(
+                3,
+                vanilla_blocks::SOUL_CAMPFIRE
+                    .default_state()
+                    .set_value(LIT, true)
+            ),
+            hive
+        ));
+    }
+
+    #[test]
+    fn a_solid_block_stops_the_smoke_unless_a_campfire_sits_right_under_it() {
+        init_vanilla_registry();
+        init_behaviors();
+        let hive = BlockPos::new(0, 70, 0);
+        let lit = vanilla_blocks::CAMPFIRE
+            .default_state()
+            .set_value(LIT, true);
+        let stone = vanilla_blocks::STONE.default_state();
+        let air = vanilla_blocks::AIR.default_state();
+
+        let under_the_block = TestLevel::default()
+            .with_default_block_state(air)
+            .with_block(hive.below_n(2), stone)
+            .with_block(hive.below_n(3), lit);
+        assert!(CampfireBlock::is_smokey_pos(&under_the_block, hive));
+
+        let below_a_gap = TestLevel::default()
+            .with_default_block_state(air)
+            .with_block(hive.below_n(1), stone)
+            .with_block(hive.below_n(3), lit);
+        assert!(!CampfireBlock::is_smokey_pos(&below_a_gap, hive));
+
+        // A slab still overlaps the virtual smoke post.
+        let below_a_slab = TestLevel::default()
+            .with_default_block_state(air)
+            .with_block(hive.below_n(1), vanilla_blocks::OAK_SLAB.default_state())
+            .with_block(hive.below_n(3), lit);
+        assert!(!CampfireBlock::is_smokey_pos(&below_a_slab, hive));
+
+        // Even a carpet's sliver of collision covers the post...
+        let below_a_carpet = TestLevel::default()
+            .with_default_block_state(air)
+            .with_block(
+                hive.below_n(1),
+                vanilla_blocks::WHITE_CARPET.default_state(),
+            )
+            .with_block(hive.below_n(3), lit);
+        assert!(!CampfireBlock::is_smokey_pos(&below_a_carpet, hive));
+
+        // ...while blocks without collision let the smoke pass.
+        let past_a_torch = TestLevel::default()
+            .with_default_block_state(air)
+            .with_block(hive.below_n(1), vanilla_blocks::TORCH.default_state())
+            .with_block(hive.below_n(3), lit);
+        assert!(CampfireBlock::is_smokey_pos(&past_a_torch, hive));
     }
 
     #[test]

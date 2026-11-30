@@ -7,16 +7,17 @@ use std::{
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::sound_event::SoundEventHolder;
 use steel_registry::{
-    init_vanilla_registry, sound_events, stat::vanilla_stat_types, vanilla_custom_stats,
-    vanilla_damage_types, vanilla_entities, vanilla_fluids, vanilla_game_rules, vanilla_items,
+    init_vanilla_registry, sound_events, stat::vanilla_stat_types, vanilla_blocks,
+    vanilla_custom_stats, vanilla_damage_types, vanilla_entities, vanilla_fluids,
+    vanilla_game_rules, vanilla_items,
 };
 use uuid::Uuid;
 
 use crate::behavior::init_behaviors;
 use crate::chunk::chunk_ticket_manager::ChunkTicketLevel;
 use crate::entity::{
-    DEATH_DURATION, Entity, EntityBase, LivingEntity, damage::DamageSource, entities::PigEntity,
-    next_entity_id,
+    DEATH_DURATION, ENTITIES, Entity, EntityBase, LivingEntity, PathfinderMob as _,
+    damage::DamageSource, entities::PigEntity, init_entities, next_entity_id,
 };
 use crate::player::{Player, ResetReason};
 use crate::test_support::{
@@ -684,6 +685,45 @@ fn navigating_mob_tracker_tracks_only_pathfinder_mobs() {
 }
 
 #[test]
+fn a_block_placed_across_a_navigating_mobs_path_does_not_deadlock_its_recompute() {
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let world_fixture = fresh_test_world("navigating_mob_block_change");
+    let world = &world_fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    for x in 0..16 {
+        for z in 0..16 {
+            assert!(world.set_block(
+                BlockPos::new(x, 63, z),
+                vanilla_blocks::STONE.default_state(),
+                UpdateFlags::UPDATE_ALL,
+            ));
+        }
+    }
+    let pig = Arc::new(PigEntity::new(
+        &vanilla_entities::PIG,
+        next_entity_id(),
+        DVec3::new(2.5, 64.0, 8.5),
+        Arc::downgrade(world),
+    ));
+    world
+        .try_add_entity(Arc::clone(&pig) as SharedEntity)
+        .expect("the pig attaches to the loaded chunk");
+    pig.set_on_ground(true);
+    assert!(pig.move_to_pos(DVec3::new(13.5, 64.0, 8.5), 1.0));
+    assert!(pig.is_path_finding());
+
+    assert!(world.set_block(
+        BlockPos::new(8, 64, 8),
+        vanilla_blocks::STONE.default_state(),
+        UpdateFlags::UPDATE_ALL,
+    ));
+
+    assert!(pig.is_path_finding(), "the pig keeps navigating");
+}
+
+#[test]
 fn clip_shape_hits_closest_block_face() {
     let Some(hit) = World::clip_shape(
         BlockPos::ZERO,
@@ -857,4 +897,63 @@ fn removed_dead_players_continue_ticking_stats() {
         tick_count_before,
         "removed players skip commonTick, so tickCount stays frozen like vanilla"
     );
+}
+
+/// Creates a fresh `entity_type` mob in `world` without adding it.
+fn fresh_mob(world: &Arc<World>, entity_type: EntityTypeRef, position: DVec3) -> SharedEntity {
+    ENTITIES
+        .create(entity_type, position, Arc::downgrade(world))
+        .expect("the test mob has a factory")
+}
+
+#[test]
+fn a_rider_queued_onto_a_fresh_vehicle_enters_the_world_riding_it() {
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let world_fixture = fresh_test_world("queued_spawn_vehicle_rides");
+    let world = &world_fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let position = DVec3::new(4.5, 64.0, 4.5);
+    let vehicle = fresh_mob(world, &vanilla_entities::CAMEL, position);
+    let rider = fresh_mob(world, &vanilla_entities::ZOMBIE, position);
+
+    rider
+        .base()
+        .queue_spawn_vehicle(Arc::clone(&vehicle), false);
+    world
+        .try_add_fresh_entity_with_passengers(Arc::clone(&rider))
+        .expect("the rider and its vehicle are added");
+
+    assert_eq!(
+        rider.vehicle().map(|ridden| ridden.id()),
+        Some(vehicle.id())
+    );
+    assert!(world.get_entity_by_id(vehicle.id()).is_some());
+    assert!(world.get_entity_by_id(rider.id()).is_some());
+}
+
+#[test]
+fn a_queued_vehicle_its_rider_cannot_board_is_added_alone() {
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let world_fixture = fresh_test_world("queued_spawn_vehicle_refused");
+    let world = &world_fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let position = DVec3::new(4.5, 64.0, 4.5);
+    let vehicle = fresh_mob(world, &vanilla_entities::CAMEL, position);
+    // Vanilla `WitherBoss.canRide`: withers never ride.
+    let rider = fresh_mob(world, &vanilla_entities::WITHER, position);
+
+    rider
+        .base()
+        .queue_spawn_vehicle(Arc::clone(&vehicle), false);
+    world
+        .try_add_fresh_entity_with_passengers(Arc::clone(&rider))
+        .expect("the rider is added");
+
+    assert!(rider.vehicle().is_none());
+    assert!(world.get_entity_by_id(vehicle.id()).is_some());
+    assert!(world.get_entity_by_id(rider.id()).is_some());
 }

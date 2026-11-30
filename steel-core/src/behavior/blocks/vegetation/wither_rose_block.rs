@@ -26,7 +26,15 @@ impl WitherRoseBlock {
     pub const fn new(block: BlockRef) -> Self {
         Self { block }
     }
+
+    /// Vanilla `getBeeInteractionEffect`, which also withers whatever walks through it.
+    const fn wither_effect() -> MobEffectInstance {
+        MobEffectInstance::with_duration(vanilla_mob_effects::WITHER, WITHER_TICKS, 0)
+    }
 }
+
+/// Vanilla `WitherRoseBlock.getBeeInteractionEffect`: two seconds of wither.
+const WITHER_TICKS: i32 = 40;
 
 impl BlockBehavior for WitherRoseBlock {
     fn can_survive(&self, _state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
@@ -45,6 +53,9 @@ impl BlockBehavior for WitherRoseBlock {
     }
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
         default_surviving_state(self.block, self, context)
+    }
+    fn bee_interaction_effect(&self) -> Option<MobEffectInstance> {
+        Some(Self::wither_effect())
     }
     fn entity_inside(
         &self,
@@ -67,10 +78,6 @@ impl BlockBehavior for WitherRoseBlock {
         ) {
             return;
         }
-        living_entity.add_mob_effect(MobEffectInstance::with_duration(
-            vanilla_mob_effects::WITHER,
-            40,
-            0,
-        ));
+        living_entity.add_mob_effect(Self::wither_effect());
     }
 }

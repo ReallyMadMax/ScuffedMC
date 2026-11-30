@@ -1,10 +1,16 @@
+use steel_registry::vanilla_game_rules;
+use steel_utils::Identifier;
 use steel_utils::types::GameType;
 
 use super::{
-    ADVANCE_TIME, BlockPos, CChangeDifficulty, ChunkPos, Difficulty, Digest, ErasedGameRuleRef,
-    GameRule, GameRuleValue, GameRuleValueType, LevelDataManager, OffsetVoxelShape, Ordering,
-    Player, REGISTRY, SectionPos, Sha256, World, vanilla_dimension_types,
+    ADVANCE_TIME, BlockPos, CChangeDifficulty, ChunkPos, DVec3, Difficulty, Digest, Entity,
+    ErasedGameRuleRef, GameRule, GameRuleValue, GameRuleValueType, LevelDataManager,
+    OffsetVoxelShape, Ordering, Player, REGISTRY, SectionPos, Sha256, World,
+    vanilla_dimension_types,
 };
+
+/// `FIRE_SPREAD_RADIUS_AROUND_PLAYER` value that lets fire spread with no player nearby.
+const FIRE_SPREADS_ANYWHERE: i32 = -1;
 
 impl World {
     /// Maximum absolute X/Z coordinate for the world border, in blocks.
@@ -35,6 +41,7 @@ impl World {
             level_data.data_mut().difficulty = difficulty;
             level_data.data().difficulty_locked
         };
+        self.update_mob_spawning_flags();
         self.broadcast_to_all(CChangeDifficulty { difficulty, locked });
     }
 
@@ -168,6 +175,36 @@ impl World {
         self.handling_tick.load(Ordering::Relaxed)
     }
 
+    /// Whether fire may spread or be lit around `pos`: anywhere when the fire-spread rule
+    /// is [`FIRE_SPREADS_ANYWHERE`], otherwise only near a non-spectator player.
+    #[must_use]
+    pub fn can_spread_fire_around(&self, pos: BlockPos) -> bool {
+        let spread_radius =
+            self.get_game_rule(&vanilla_game_rules::FIRE_SPREAD_RADIUS_AROUND_PLAYER);
+        spread_radius == FIRE_SPREADS_ANYWHERE
+            || self.any_player_close_enough_to(pos, spread_radius)
+    }
+
+    /// Vanilla `ChunkMap.anyPlayerCloseEnoughTo`: a non-spectator player stands closer than
+    /// `max_distance` blocks to the corner of `pos`.
+    fn any_player_close_enough_to(&self, pos: BlockPos, max_distance: i32) -> bool {
+        let target = DVec3::new(f64::from(pos.x()), f64::from(pos.y()), f64::from(pos.z()));
+        let mut found = false;
+        self.players.iter_players(|_, player| {
+            found = !player.is_spectator()
+                && player.position().distance(target) < f64::from(max_distance);
+            !found
+        });
+        found
+    }
+
+    /// Whether the mob and monster spawning game rules both allow monsters.
+    #[must_use]
+    pub fn is_spawning_monsters(&self) -> bool {
+        self.get_game_rule(&vanilla_game_rules::SPAWN_MOBS)
+            && self.get_game_rule(&vanilla_game_rules::SPAWN_MONSTERS)
+    }
+
     /// Gets the value of a game rule.
     /// WARNING: this function acquires a read lock on the level data.
     /// if you already have a write lock on level data, this will DEADLOCK
@@ -210,10 +247,20 @@ impl World {
             let mut guard = self.level_data.write();
             self.set_game_rule_with_guard(rule, value, &mut guard)
         };
-        if updated && rule.key() == ADVANCE_TIME.key() {
-            self.broadcast_time_sync();
-        }
+        self.on_game_rule_changed(updated, rule.key());
         updated
+    }
+
+    /// Vanilla `MinecraftServer.onGameRuleChanged` for the rules a world reacts to.
+    fn on_game_rule_changed(&self, updated: bool, rule: &Identifier) {
+        if !updated {
+            return;
+        }
+        if rule == ADVANCE_TIME.key() {
+            self.broadcast_time_sync();
+        } else if rule == vanilla_game_rules::SPAWN_MONSTERS.key() {
+            self.update_mob_spawning_flags();
+        }
     }
 
     /// Sets the value of a game rule on the `LevelDataManager` guard being passed in.
@@ -238,9 +285,7 @@ impl World {
             .data_mut()
             .game_rules_values
             .set_erased(rule, value, &REGISTRY.game_rules);
-        if updated && rule.key() == ADVANCE_TIME.key() {
-            self.broadcast_time_sync();
-        }
+        self.on_game_rule_changed(updated, rule.key());
         updated
     }
 

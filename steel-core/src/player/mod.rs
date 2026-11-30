@@ -1,6 +1,7 @@
 //! This module contains all things player-related.
 mod abilities;
 pub mod advancement;
+mod camera;
 pub mod chat;
 pub mod chunk_sender;
 /// This module contains the `PlayerConnection` trait that abstracts network connections.
@@ -22,6 +23,7 @@ pub mod player_data_storage;
 pub mod player_inventory;
 mod profile;
 mod session;
+mod shoulder_entities;
 mod sleep;
 mod sleep_state;
 mod spam_throttler;
@@ -53,6 +55,8 @@ pub use profile::{
 };
 pub use session::PlayerSession;
 pub(crate) use session::PlayerSessionId;
+use shoulder_entities::ShoulderEntities;
+pub(crate) use shoulder_entities::shoulder_entity_tag;
 use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use sleep_state::PlayerSleepState;
 use std::ptr;
@@ -67,7 +71,7 @@ use steel_protocol::packets::game::{
 };
 use steel_protocol::packets::game::{CLevelEvent, CSetEntityData, CSetExperience};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
-use steel_registry::data_components::vanilla_components::BLOCKS_ATTACKS;
+use steel_registry::data_components::vanilla_components::{BLOCKS_ATTACKS, MAP_ID};
 use steel_registry::entity_data::{EntityPose, HumanoidArm, ParticleList};
 use steel_registry::entity_type::{EntityDimensions, EntityTypeRef};
 use steel_registry::game_rules::GameRuleRef;
@@ -75,8 +79,8 @@ use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::vanilla_entity_data::PlayerEntityData;
 use steel_registry::vanilla_game_rules::{
-    DROWNING_DAMAGE, FALL_DAMAGE, FIRE_DAMAGE, FREEZE_DAMAGE, IMMEDIATE_RESPAWN, KEEP_INVENTORY,
-    PVP, SHOW_DEATH_MESSAGES,
+    DROWNING_DAMAGE, FALL_DAMAGE, FIRE_DAMAGE, FORGIVE_DEAD_PLAYERS, FREEZE_DAMAGE,
+    IMMEDIATE_RESPAWN, KEEP_INVENTORY, PVP, SHOW_DEATH_MESSAGES,
 };
 use steel_registry::{
     level_events, sound_events, vanilla_attributes, vanilla_custom_stats, vanilla_damage_type_tags,
@@ -107,11 +111,14 @@ use crate::entity::LivingEntityRef;
 use crate::entity::blocks_attacks;
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::ExperienceOrbEntity;
+use crate::entity::kinetic_weapon;
+use crate::entity::warden::WardenSpawnTracker;
 use crate::entity::{
     ActiveItemUseState, DEATH_DURATION, Entity, EntityAnchor, EntityBase, EntityEventSource,
     EntityMoveError, EntityMovementEmission, EntitySyncedData, LivingEntity, LivingEntityBase,
     LivingEntitySyncedData, MobEffectSyncChange, MobEffectSyncPacket, RemovalReason, RiderMove,
-    SharedEntity, apply_entity_look_at, get_kill_credit, start_riding_entities,
+    SharedEntity, apply_entity_look_at, get_kill_credit, start_riding_entities_with_force,
+    tell_neutral_mobs_that_player_died,
 };
 use crate::fluid::get_fluid_state;
 use crate::inventory::equipment::{EntityEquipment, EquipmentSlot};
@@ -267,6 +274,18 @@ pub struct Player {
     /// Whether the player has completed the vanilla End credits flow.
     seen_credits: SyncMutex<bool>,
 
+    /// Vanilla `ServerPlayer.shoulderEntityLeft`, `shoulderEntityRight` and
+    /// `timeEntitySatOnShoulder`.
+    shoulder_entities: SyncMutex<ShoulderEntities>,
+
+    /// Vanilla `ServerPlayer.wardenSpawnTracker`: the sculk shrieker warning level.
+    warden_spawn_tracker: SyncMutex<WardenSpawnTracker>,
+
+    /// Vanilla `ServerPlayer.raidOmenPosition`: where a bad omen turned into a raid omen.
+    // TODO(player-data): vanilla saves it as `raid_omen_position`; the player data file
+    // has no slot for it yet, so a restart during the 30 second omen drops the raid.
+    raid_omen_position: SyncMutex<Option<BlockPos>>,
+
     /// Vanilla `ServerPlayer.wonGame`; transient while the End credits screen is open.
     won_game: SyncMutex<bool>,
 
@@ -279,6 +298,10 @@ pub struct Player {
     /// In-flight ender pearls thrown by this player, kept weakly so they persist
     /// with the player and re-spawn on login (vanilla `ServerPlayer.enderPearls`).
     ender_pearls: SyncMutex<Vec<Weak<dyn Entity>>>,
+
+    /// Vanilla `ServerPlayer.camera`: the entity this player views through, or `None` for
+    /// the player's own body. Weak because the world owns live entities.
+    camera: SyncMutex<Option<Weak<dyn Entity>>>,
 
     /// Active fishing hook, kept weakly because the world owns live entities.
     pub(crate) fishing: SyncMutex<Option<Weak<FishingHookEntity>>>,
@@ -461,7 +484,14 @@ impl Player {
         let Some(user) = LivingEntityRef::new(entity) else {
             panic!("active item use requires a living entity");
         };
-        behavior.on_use_tick(&world, user, &mut item, active.remaining_ticks());
+        kinetic_weapon::on_use_tick(
+            &world,
+            user,
+            &mut item,
+            hand,
+            active.remaining_ticks(),
+            behavior,
+        );
         let use_on_release = behavior.use_on_release(&item);
         self.inventory.lock().write_use_item(hand, item);
 
@@ -632,15 +662,36 @@ impl Player {
             experience: SyncMutex::new(Experience::default()),
             permissions: SyncMutex::new(PlayerPermissionState::default()),
             seen_credits: SyncMutex::new(false),
+            shoulder_entities: SyncMutex::new(ShoulderEntities::default()),
+            warden_spawn_tracker: SyncMutex::new(WardenSpawnTracker::default()),
+            raid_omen_position: SyncMutex::new(None),
             won_game: SyncMutex::new(false),
             chunk_send_epoch: SyncMutex::new(0),
             residence: SyncMutex::new(PlayerResidenceState::new()),
             ender_pearls: SyncMutex::new(Vec::new()),
+            camera: SyncMutex::new(None),
             fishing: SyncMutex::new(None),
             stats: SyncMutex::new(StatsCounter::new()),
             last_action_time: SyncMutex::new(Instant::now()),
             advancements: SyncMutex::new(PlayerAdvancement::default()), // TODO save the advancement
         }
+    }
+
+    /// The sculk shrieker warning level of this player.
+    #[must_use]
+    pub const fn warden_spawn_tracker(&self) -> &SyncMutex<WardenSpawnTracker> {
+        &self.warden_spawn_tracker
+    }
+
+    /// Vanilla `getRaidOmenPosition`.
+    #[must_use]
+    pub fn raid_omen_position(&self) -> Option<BlockPos> {
+        *self.raid_omen_position.lock()
+    }
+
+    /// Vanilla `setRaidOmenPosition`, or `clearRaidOmenPosition` with `None`.
+    pub fn set_raid_omen_position(&self, pos: Option<BlockPos>) {
+        *self.raid_omen_position.lock() = pos;
     }
 
     /// Returns the active fishing hook, clearing a stale reference after removal.
@@ -667,6 +718,35 @@ impl Player {
             .is_some_and(|active| ptr::eq(active.as_ref(), hook))
         {
             *fishing = None;
+        }
+    }
+
+    /// Sends each carried map's pending update, slot by slot like vanilla
+    /// `synchronizeSpecialItemUpdates`.
+    fn synchronize_special_item_updates(&self) {
+        let map_ids = {
+            let inventory = self.inventory.lock();
+            (0..inventory.get_container_size())
+                .filter_map(|slot| {
+                    let stack = inventory.get_item(slot);
+                    (!stack.is_empty())
+                        .then(|| stack.get(MAP_ID).copied())
+                        .flatten()
+                })
+                .collect::<Vec<_>>()
+        };
+        if map_ids.is_empty() {
+            return;
+        }
+        let world = self.get_world();
+        for id in map_ids {
+            let Some(data) = world.get_map_data(id) else {
+                continue;
+            };
+            let packet = data.lock().get_update_packet(id, self);
+            if let Some(packet) = packet {
+                self.send_packet(packet);
+            }
         }
     }
 
@@ -806,10 +886,11 @@ impl Player {
             }
         }
 
-        // TODO: reset player noActionTime and remove shoulder entities.
+        // TODO: reset player noActionTime.
         if self.get_health() <= 0.0 {
             return false;
         }
+        self.remove_entities_on_shoulder();
 
         // Difficulty scaling (vanilla: Player.hurtServer)
         let mut amount = amount;
@@ -947,6 +1028,11 @@ impl Player {
             });
         }
 
+        self.remove_entities_on_shoulder();
+        if world.get_game_rule(&FORGIVE_DEAD_PLAYERS) {
+            tell_neutral_mobs_that_player_died(&world, self);
+        }
+
         if !world.get_game_rule(&KEEP_INVENTORY) && self.game_mode() != GameType::Spectator {
             let drops = self.inventory.lock().take_death_drops();
             for item in drops {
@@ -963,7 +1049,7 @@ impl Player {
         if let Some(killer) = get_kill_credit(self, world.as_ref()) {
             self.award_stat(&vanilla_stat_types::ENTITY_KILLED_BY, killer.entity_type());
             killer.award_kill_score(self, source);
-            // TODO: Create wither rose
+            self.create_wither_rose(Some(&killer));
         }
 
         self.award_custom_stat(&vanilla_custom_stats::DEATHS);
@@ -1209,10 +1295,22 @@ impl Player {
             nbt.insert("previousPlayerGameType", previous_game_mode as i32);
         }
         nbt.insert(
+            "warden_spawn_tracker",
+            NbtTag::Compound(self.warden_spawn_tracker.lock().save()),
+        );
+        nbt.insert(
             "seenCredits",
             NbtTag::Byte(i8::from(self.has_seen_credits())),
         );
         nbt.insert("Dimension", self.get_world().key.to_string());
+        for (key, shoulder) in [
+            ("ShoulderEntityLeft", self.shoulder_entity_left()),
+            ("ShoulderEntityRight", self.shoulder_entity_right()),
+        ] {
+            if !shoulder.is_empty() {
+                nbt.insert(key, NbtTag::Compound(shoulder));
+            }
+        }
 
         if let Some(vehicle) = self.vehicle()
             && let Some(root_vehicle) = self.root_vehicle()
@@ -1438,14 +1536,14 @@ impl Entity for Player {
         self.teleport(pos, yaw, pitch)
     }
 
-    fn start_riding(&self, entity_to_ride: &SharedEntity) -> bool {
+    fn start_riding_with_force(&self, entity_to_ride: &SharedEntity, force: bool) -> bool {
         let Some(world) = self.level() else {
             return false;
         };
         let Some(passenger) = world.get_entity_by_id(self.id()) else {
             return false;
         };
-        if !start_riding_entities(&passenger, entity_to_ride) {
+        if !start_riding_entities_with_force(&passenger, entity_to_ride, force) {
             return false;
         }
 
@@ -1468,7 +1566,7 @@ impl Entity for Player {
 
     fn broadcast_to_player(&self, player: &Player) -> bool {
         if player.is_spectator() {
-            true
+            !self.has_other_camera()
         } else {
             !self.is_spectator()
         }
@@ -1790,6 +1888,7 @@ impl LivingEntity for Player {
         self.tick_throttlers();
         self.check_idle_timeout();
         self.tick_client_load_timeout();
+        self.warden_spawn_tracker.lock().tick();
         self.tick_sleep_counter();
         if self.is_sleeping() {
             let world = self.get_world();
@@ -1866,9 +1965,13 @@ impl LivingEntity for Player {
         self.tick_living_state();
 
         self.tick_open_menu();
+        // Vanilla follows the camera in `ServerPlayer.tick`, before `doTick` runs the entity and
+        // food ticks. Steel merges the two, so the camera is followed after them.
+        self.tick_camera();
         self.flush_inventory_resync();
         self.broadcast_inventory_changes();
         self.update_pose();
+        self.synchronize_special_item_updates();
 
         {
             let health = self.get_health();
@@ -2191,6 +2294,7 @@ impl LivingEntity for Player {
         if self.get_health() > 0.0 {
             self.touch_nearby_items();
         }
+        self.handle_shoulder_entities();
         result
     }
 

@@ -1,8 +1,9 @@
 use glam::DVec3;
+use steel_registry::vanilla_attributes;
 
 use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
-use super::target_goal::{TargetGoalBase, follow_distance};
+use super::target_goal::TargetGoalBase;
 use crate::entity::ai::targeting::TargetingConditions;
 use crate::entity::{LivingEntity, PathfinderMob, SharedEntity};
 use crate::world::World;
@@ -42,7 +43,7 @@ impl NearestAttackableTargetGoal {
             random_interval,
             must_see,
             must_reach,
-            selector,
+            TargetingConditions::for_combat().selector(selector),
             TargetSearch::Entities,
         )
     }
@@ -66,7 +67,49 @@ impl NearestAttackableTargetGoal {
             random_interval,
             must_see,
             must_reach,
-            selector,
+            TargetingConditions::for_combat().selector(selector),
+            TargetSearch::Players,
+        )
+    }
+
+    /// Like [`Self::new_with_interval`], with a selector that also gets the searching mob,
+    /// as vanilla's selectors bound to it read it.
+    #[must_use]
+    pub(crate) fn new_with_targeter_selector(
+        random_interval: i32,
+        must_see: bool,
+        must_reach: bool,
+        selector: impl Fn(&dyn LivingEntity, &World, Option<&dyn LivingEntity>) -> bool
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self::new_with_options(
+            random_interval,
+            must_see,
+            must_reach,
+            TargetingConditions::for_combat().targeter_selector(selector),
+            TargetSearch::Entities,
+        )
+    }
+
+    /// Like [`Self::new_for_players_with_interval`], with a selector that also gets the
+    /// searching mob, as vanilla's selectors bound to it (`this::isAngryAt`) read it.
+    #[must_use]
+    pub(crate) fn new_for_players_with_targeter_selector(
+        random_interval: i32,
+        must_see: bool,
+        must_reach: bool,
+        selector: impl Fn(&dyn LivingEntity, &World, Option<&dyn LivingEntity>) -> bool
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self::new_with_options(
+            random_interval,
+            must_see,
+            must_reach,
+            TargetingConditions::for_combat().targeter_selector(selector),
             TargetSearch::Players,
         )
     }
@@ -75,25 +118,25 @@ impl NearestAttackableTargetGoal {
         random_interval: i32,
         must_see: bool,
         must_reach: bool,
-        selector: impl Fn(&dyn LivingEntity, &World) -> bool + Send + Sync + 'static,
+        target_conditions: TargetingConditions,
         search: TargetSearch,
     ) -> Self {
         Self {
             target_goal: TargetGoalBase::new(must_see, must_reach),
             random_interval: reduced_tick_delay(random_interval),
             target: None,
-            target_conditions: TargetingConditions::for_combat().selector(selector),
+            target_conditions,
             search,
         }
     }
 
-    fn find_target(&mut self, mob: &dyn PathfinderMob) {
+    pub(crate) fn find_target(&mut self, mob: &dyn PathfinderMob) {
         let Some(world) = mob.level() else {
             self.target = None;
             return;
         };
 
-        let follow = follow_distance(mob);
+        let follow = self.target_goal.follow_distance(mob);
         let position = mob.position();
         let origin = DVec3::new(position.x, mob.get_eye_y(), position.z);
         let target_conditions = self.target_conditions.clone().range(follow);
@@ -118,6 +161,73 @@ impl NearestAttackableTargetGoal {
 
     pub(crate) fn set_target(&mut self, target: Option<SharedEntity>) {
         self.target = target;
+    }
+
+    /// Vanilla's protected `target` field, for subclasses that pick their own target.
+    pub(crate) const fn target(&self) -> Option<&SharedEntity> {
+        self.target.as_ref()
+    }
+
+    /// Vanilla's `randomInterval` roll: whether this check passes, for subclasses that
+    /// replace `canUse`.
+    #[must_use]
+    pub(crate) fn passes_random_interval(&self) -> bool {
+        self.random_interval <= 0 || rand::random_range(0..self.random_interval) == 0
+    }
+
+    /// Vanilla `canAttack(target, this.targetConditions)`, for subclasses that pick their
+    /// own target. Vanilla ranged those conditions once, with the base follow range the mob
+    /// has when its goals register.
+    pub(crate) fn can_attack(
+        &mut self,
+        mob: &dyn PathfinderMob,
+        target: Option<&dyn LivingEntity>,
+    ) -> bool {
+        let range = mob
+            .attributes()
+            .lock()
+            .get_base_value(vanilla_attributes::FOLLOW_RANGE)
+            .unwrap_or(0.0);
+        let conditions = self.target_conditions.clone().range(range);
+        self.target_goal.can_attack(mob, target, &conditions)
+    }
+
+    /// Vanilla `targetConditions.test(level, mob, target)` on the target this goal found,
+    /// for subclasses that keep a target only while it still matches. Vanilla ranged those
+    /// conditions once, with the base follow range the mob has when its goals register.
+    pub(crate) fn found_target_still_matches(&self, mob: &dyn PathfinderMob) -> bool {
+        let (Some(world), Some(target)) = (
+            mob.level(),
+            self.target
+                .as_ref()
+                .and_then(|target| target.as_living_entity()),
+        ) else {
+            return false;
+        };
+        let range = mob
+            .attributes()
+            .lock()
+            .get_base_value(vanilla_attributes::FOLLOW_RANGE)
+            .unwrap_or(0.0);
+        self.target_conditions
+            .clone()
+            .range(range)
+            .test(world.as_ref(), Some(mob), target)
+    }
+
+    /// Vanilla `setUnseenMemoryTicks`: keeps an unseen target this long.
+    #[must_use]
+    pub(crate) const fn with_unseen_memory_ticks(mut self, ticks: i32) -> Self {
+        self.target_goal.set_unseen_memory_ticks(ticks);
+        self
+    }
+
+    /// Searches and keeps targets within `scale` times the follow range, as vanilla
+    /// subclasses override `getFollowDistance`.
+    #[must_use]
+    pub(crate) const fn with_follow_distance_scale(mut self, scale: f64) -> Self {
+        self.target_goal.set_follow_distance_scale(scale);
+        self
     }
 }
 

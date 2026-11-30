@@ -19,10 +19,11 @@ use steel_registry::{
 };
 
 use crate::{
+    behavior::ITEM_BEHAVIORS,
     inventory::{
         click::{DragKind, MouseButton, QuickCraft, can_item_quick_replace},
         lock::{ContainerId, ContainerLockGuard, ContainerRef},
-        menu::builder::{FillDirection, MenuInstanceId},
+        menu::builder::{FillDirection, MenuInstanceId, Section},
         slots::Slot,
     },
     player::{Player, PlayerConnection, connection::NetworkConnection},
@@ -111,6 +112,12 @@ impl MenuBehavior {
     /// inventory locks have not yet been acquired.
     pub fn lock_all_containers(&self) -> LootResult<ContainerLockGuard> {
         ContainerLockGuard::lock_all(&self.container_refs)
+    }
+
+    /// Locks the menu's containers for metadata reads only, without preparing lazy
+    /// loot (see [`ContainerLockGuard::lock_storage`]).
+    pub(crate) fn lock_storage(&self) -> ContainerLockGuard {
+        ContainerLockGuard::lock_storage(&self.container_refs)
     }
 
     /// Prepares and locks the menu containers together with one additional container.
@@ -202,8 +209,9 @@ impl MenuBehavior {
         self.quickcraft_slots.clear();
     }
 
-    /// Writes a quick-move remainder back to its source slot. Fake slots are
-    /// recomputed, so only their change notification fires.
+    /// Writes a quick-move remainder back to its source slot. Fake slots keep their
+    /// result until the change their `on_take` makes sets the next one up, so only
+    /// their change notification fires.
     pub(crate) fn update_quick_move_source(
         &self,
         guard: &mut ContainerLockGuard,
@@ -220,6 +228,51 @@ impl MenuBehavior {
             }
             slot.set_changed(guard);
         }
+    }
+
+    /// Shift-clicks the result in `slot_index` backwards into `target` the way
+    /// vanilla's crafting and cartography table menus do: the result is crafted
+    /// in place first, even when it then cannot move.
+    ///
+    /// Returns the clicked stack and what stayed behind, or `None` when nothing moved.
+    pub(crate) fn quick_move_crafted_result(
+        &self,
+        guard: &mut ContainerLockGuard,
+        slot_index: usize,
+        target: Section,
+        player: &Player,
+    ) -> Option<(ItemStack, ItemStack)> {
+        let slot = &self.slots[slot_index];
+        let clicked = slot.get_item(guard).clone();
+        if clicked.is_empty() {
+            return None;
+        }
+        ITEM_BEHAVIORS
+            .get_behavior(clicked.item())
+            .on_crafted_by(slot.get_item_mut(guard), player);
+        let mut remaining = slot.get_item(guard).clone();
+        if !self.move_item_stack_to(
+            guard,
+            slot_index,
+            &mut remaining,
+            target.start(),
+            target.end(),
+            FillDirection::Backward,
+        ) {
+            return None;
+        }
+        slot.on_quick_craft(
+            &clicked.copy_with_count(clicked.count() - remaining.count()),
+            player,
+        );
+        self.update_quick_move_source(guard, slot_index, &remaining, &clicked);
+        if remaining.count() == clicked.count() {
+            return None;
+        }
+        if let Some(remainder) = slot.on_take(guard, &mut remaining, player) {
+            player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
+        }
+        Some((clicked, remaining))
     }
 
     /// Moves items from `source_slot` into slots `[start_slot, end_slot)`, walking
@@ -448,11 +501,22 @@ impl MenuBehavior {
 
     /// Syncs only the changed slots, carried item and data slots to the client,
     /// once per tick.
+    ///
+    /// This skips the kind's slot listener; outside a kind, broadcast through
+    /// [`Menu::broadcast_changes`](crate::inventory::menu::Menu::broadcast_changes).
     pub fn broadcast_changes(&mut self, connection: &Arc<PlayerConnection>) {
         let Ok(guard) = self.lock_all_containers() else {
             return;
         };
+        self.broadcast_locked_changes(guard, connection);
+    }
 
+    /// [`Self::broadcast_changes`] with the menu's containers already locked by `guard`.
+    pub(crate) fn broadcast_locked_changes(
+        &mut self,
+        guard: ContainerLockGuard,
+        connection: &Arc<PlayerConnection>,
+    ) {
         let mut changed: Vec<(usize, ItemStack)> = Vec::new();
         for index in 0..self.slots.len() {
             let item = self.slots[index].get_item(&guard);
@@ -756,8 +820,8 @@ impl MenuBehavior {
                 (slot_item.count + 1) / 2
             };
 
-            if let Some(taken) = slot.try_remove(&mut guard, amount, i32::MAX, player) {
-                if let Some(remainder) = slot.on_take(&mut guard, &taken, player) {
+            if let Some(mut taken) = slot.try_remove(&mut guard, amount, i32::MAX, player) {
+                if let Some(remainder) = slot.on_take(&mut guard, &mut taken, player) {
                     player.add_item_or_drop_with_guard(
                         &mut guard,
                         remainder,
@@ -780,10 +844,10 @@ impl MenuBehavior {
                 if slot.may_pickup(&guard, player) {
                     let space = carried.max_stack_size() - carried.count;
                     if space > 0 {
-                        if let Some(taken) =
+                        if let Some(mut taken) =
                             slot.try_remove(&mut guard, slot_item.count, space, player)
                         {
-                            if let Some(remainder) = slot.on_take(&mut guard, &taken, player) {
+                            if let Some(remainder) = slot.on_take(&mut guard, &mut taken, player) {
                                 player.add_item_or_drop_with_guard(
                                     &mut guard,
                                     remainder,
@@ -821,7 +885,12 @@ impl MenuBehavior {
     }
 
     /// Handles clone (middle-click in creative).
-    pub(crate) fn do_clone(&mut self, slot_index: usize, has_infinite_materials: bool) {
+    pub(crate) fn do_clone(
+        &mut self,
+        slot_index: usize,
+        has_infinite_materials: bool,
+        player: &Player,
+    ) {
         if !has_infinite_materials || !self.carried.is_empty() {
             return;
         }
@@ -830,65 +899,9 @@ impl MenuBehavior {
             return;
         };
         let slot = &self.slots[slot_index];
-        let slot_item = slot.get_item(&guard);
 
-        if !slot_item.is_empty() {
-            self.carried = slot_item.copy_with_count(slot_item.max_stack_size());
-        }
-    }
-
-    /// Handles throw (drop key). Q drops one item, Ctrl+Q (`whole_stack`) drops
-    /// the whole stack, repeating while the slot refills with the same item.
-    pub(crate) fn do_throw(&mut self, slot_index: usize, whole_stack: bool, player: &Player) {
-        if !self.carried.is_empty() {
-            return;
-        }
-
-        let Ok(mut guard) = self.lock_all_containers() else {
-            return;
-        };
-        let slot = &self.slots[slot_index];
-
-        if !slot.may_pickup(&guard, player) {
-            return;
-        }
-
-        if !player.can_drop_items() {
-            return;
-        }
-
-        let amount = if whole_stack {
-            slot.get_item(&guard).count
-        } else {
-            1
-        };
-
-        let dropped = slot.safe_take(&mut guard, amount, i32::MAX, player);
-        if !dropped.is_empty() {
-            let _ = guard
-                .run_unlocked(|| player.drop_item(dropped.clone(), true, Prediction::Predicted));
-        }
-
-        // Ctrl+Q: keep dropping while the slot refills with the same item.
-        if whole_stack {
-            loop {
-                if !slot.may_pickup(&guard, player) {
-                    break;
-                }
-                if !player.can_drop_items() {
-                    break;
-                }
-                let current_item = slot.get_item(&guard).clone();
-                if current_item.is_empty() || !ItemStack::is_same_item(&current_item, &dropped) {
-                    break;
-                }
-                let more_dropped = slot.safe_take(&mut guard, current_item.count, i32::MAX, player);
-                if more_dropped.is_empty() {
-                    break;
-                }
-                let _ = guard
-                    .run_unlocked(|| player.drop_item(more_dropped, true, Prediction::Predicted));
-            }
+        if slot.has_item(&guard) {
+            self.carried = slot.safe_clone(&guard, player);
         }
     }
 }

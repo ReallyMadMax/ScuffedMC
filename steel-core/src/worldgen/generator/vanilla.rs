@@ -12,7 +12,9 @@ use steel_registry::{REGISTRY, RegistryEntry, RegistryExt, vanilla_biomes};
 use steel_utils::random::{
     Random, RandomSource, RandomSplitter, legacy_random::LegacyRandom, xoroshiro::Xoroshiro,
 };
-use steel_utils::{BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, Identifier};
+use steel_utils::{
+    BlockPos, BlockStateId, ChunkPos, DowncastType, DowncastTypeKey, Identifier, SectionPos,
+};
 use steel_worldgen::density::{ColumnCache, DimensionNoises, NoiseSettings};
 use steel_worldgen::density_functions::{
     end::EndNoises, nether::NetherNoises, overworld::OverworldNoises,
@@ -24,6 +26,7 @@ use steel_worldgen::surface::{
 
 use crate::chunk::Chunk;
 use crate::chunk::heightmap::{Heightmap, HeightmapType};
+use crate::world::natural_spawner::NaturalSpawner;
 use crate::worldgen::carver::{
     CarveRun, CarverBlockIds, CarvingContext, CarvingMask, PreliminarySurfaceCorners, SourceChunk,
 };
@@ -1062,6 +1065,29 @@ impl<N: VanillaPostNoiseStateType + NoiseSpawnTarget> ChunkGenerator for Vanilla
     fn apply_biome_decorations(&self, region: &mut WorldGenRegion<'_>) {
         self.feature_runner
             .decorate(region, &REGISTRY, self.seed, self.biome_zoom_seed);
+    }
+
+    fn spawn_original_mobs(&self, region: &WorldGenRegion<'_>, level_random: &mut RandomSource) {
+        if <N::Settings as NoiseSettings>::DISABLE_MOB_GENERATION {
+            return;
+        }
+        let center = region.center();
+        let source_pos = BlockPos::new(
+            SectionPos::section_to_block_coord(center.0.x, 0),
+            region.max_y_exclusive() - 1,
+            SectionPos::section_to_block_coord(center.0.y, 0),
+        );
+        // Vanilla seeds a fresh `WorldgenRandom` over a legacy source, which draws exactly
+        // like that legacy source.
+        let mut random = LegacyRandom::from_seed(0);
+        random.set_decoration_seed(region.seed(), source_pos.x(), source_pos.z());
+        NaturalSpawner::spawn_mobs_for_chunk_generation(
+            region,
+            level_random,
+            source_pos,
+            center,
+            &mut random,
+        );
     }
 }
 

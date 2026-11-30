@@ -1,5 +1,5 @@
 mod storage;
-pub(crate) use storage::RandomizableContainerStorage;
+pub(crate) use storage::{RandomizableContainerStorage, RandomizableSlotRules};
 
 use steel_registry::data_components::vanilla_components::SeededContainerLoot;
 

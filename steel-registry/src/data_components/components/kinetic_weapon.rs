@@ -72,6 +72,21 @@ impl KineticWeaponCondition {
         self.min_relative_speed
     }
 
+    /// Returns whether a charge `ticks_used` ticks in still triggers this action.
+    /// `entity_factor` scales both speed thresholds (vanilla: 1 for players, 0.2 for mobs).
+    #[must_use]
+    pub fn test(
+        &self,
+        ticks_used: i32,
+        attacker_speed: f64,
+        relative_speed: f64,
+        entity_factor: f64,
+    ) -> bool {
+        ticks_used <= self.max_duration_ticks
+            && attacker_speed >= f64::from(self.min_speed) * entity_factor
+            && relative_speed >= f64::from(self.min_relative_speed) * entity_factor
+    }
+
     fn to_nbt_tag_ref(&self) -> NbtTag {
         let mut compound = NbtCompound::new();
         compound.insert("max_duration_ticks", self.max_duration_ticks);
@@ -252,6 +267,16 @@ impl KineticWeapon {
     #[must_use]
     pub const fn hit_sound(&self) -> Option<&SoundEventHolder> {
         self.hit_sound.as_ref()
+    }
+
+    /// Ticks from raising the weapon until it can no longer deal damage.
+    #[must_use]
+    pub fn compute_damage_use_duration(&self) -> i32 {
+        self.delay_ticks
+            + self
+                .damage_conditions
+                .as_ref()
+                .map_or(0, KineticWeaponCondition::max_duration_ticks)
     }
 }
 
@@ -473,6 +498,18 @@ mod tests {
         tag.write(&mut bytes);
         let borrowed = simdnbt::borrow::read_tag(&mut Cursor::new(bytes.as_slice())).ok()?;
         KineticWeapon::from_nbt_tag(borrowed.as_tag())
+    }
+
+    #[test]
+    fn condition_requires_duration_speed_and_relative_speed() {
+        let condition = KineticWeaponCondition::new(10, 2.0, 1.0).expect("valid condition");
+        assert!(condition.test(10, 2.0, 1.0, 1.0));
+        assert!(!condition.test(11, 2.0, 1.0, 1.0));
+        assert!(!condition.test(10, 1.9, 1.0, 1.0));
+        assert!(!condition.test(10, 2.0, 0.9, 1.0));
+        // Mobs need a fifth of the player thresholds.
+        assert!(condition.test(10, 0.4, 0.2, 0.2));
+        assert!(!condition.test(10, 0.39, 0.2, 0.2));
     }
 
     #[test]

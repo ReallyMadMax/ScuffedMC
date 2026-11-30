@@ -1,7 +1,6 @@
 //! Vanilla's block display implementation.
 
 use super::{Display, DisplayView, PrivateDisplayView, modify_display_entity_base};
-use crate::block_entity::block_state_nbt;
 use crate::entity::damage::DamageSource;
 use crate::entity::{Entity, EntityBase, EntityBaseLoad, EntitySyncedData};
 use crate::world::World;
@@ -95,7 +94,10 @@ impl Entity for BlockDisplayEntity {
     fn save_additional(&self, nbt: &mut NbtCompound) {
         self.with_view(|view| {
             <Self as Display>::save_display(&view, nbt);
-            nbt.insert("block_state", block_state_nbt::save(view.block_state()));
+            nbt.insert(
+                "block_state",
+                REGISTRY.blocks.state_to_nbt(view.block_state()),
+            );
         });
     }
 
@@ -103,10 +105,9 @@ impl Entity for BlockDisplayEntity {
         self.with_view(|mut view| {
             <Self as Display>::load_display(&mut view, nbt);
 
-            // TODO: Support compact default states and the property fallback from BlockState.CODEC
             view.set_block_state(
-                nbt.compound("block_state")
-                    .and_then(block_state_nbt::load)
+                nbt.get("block_state")
+                    .and_then(|state| REGISTRY.blocks.state_from_nbt(state).ok())
                     .or_else(|| {
                         let id = BlockStateId(u16::try_from(nbt.int("block_state")?).ok()?);
 

@@ -726,6 +726,16 @@ impl MenuBuilder {
         self.add_result_slot(ResultSlot::crafting(handler))
     }
 
+    /// Adds a result slot whose taken items run their crafted hook without
+    /// awarding `ITEM_CRAFTED`; see [`ResultSlot::post_processed`].
+    ///
+    /// # Panics
+    /// Panics if the result container has no slot `0`, or that slot is already
+    /// covered by another section of this menu.
+    pub fn post_processed_result_slot(&mut self, handler: impl ResultHandler + 'static) -> Section {
+        self.add_result_slot(ResultSlot::post_processed(handler))
+    }
+
     fn add_result_slot(&mut self, slot: ResultSlot) -> Section {
         let container = slot.result_container().clone();
         self.claim(&container, (0..1).into());
@@ -1080,7 +1090,7 @@ mod tests {
             Vec::new()
         }
 
-        fn update_result(&self, _guard: &mut ContainerLockGuard) {}
+        fn update_result(&self, _guard: &mut ContainerLockGuard, _player: &Player) {}
 
         fn on_result_taken(
             &self,
@@ -1109,7 +1119,7 @@ mod tests {
             vec![self.dependency.clone()]
         }
 
-        fn update_result(&self, _guard: &mut ContainerLockGuard) {}
+        fn update_result(&self, _guard: &mut ContainerLockGuard, _player: &Player) {}
 
         fn on_result_taken(
             &self,

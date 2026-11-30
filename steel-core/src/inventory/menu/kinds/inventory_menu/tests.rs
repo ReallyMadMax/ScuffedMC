@@ -7,6 +7,7 @@ use crate::{
     inventory::{
         click::{Click, MouseButton},
         container::Container as _,
+        menu::Menu,
     },
     test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk},
 };
@@ -84,4 +85,58 @@ fn partial_result_overflow_has_no_thrower() {
     assert!(item.get_item().is(&vanilla_items::OAK_PLANKS));
     assert_eq!(item.get_item().count(), 3);
     assert_eq!(item.get_thrower(), None);
+}
+
+// Vanilla `TransientCraftingContainer` calls `slotsChanged` from `setItem` and
+// `removeItem` only, so clicks that don't change a grid slot keep the result.
+#[test]
+fn only_grid_item_changes_recompute_the_result() {
+    /// Menu index of the first main-inventory slot.
+    const FIRST_MAIN_SLOT: usize = 9;
+    const SEEDED_GRID_SLOT: usize = 1;
+    const EMPTY_GRID_SLOT: usize = 2;
+    init_vanilla_registry();
+    init_behaviors();
+    let world_fixture = fresh_test_world("inventory_menu_change_notifications");
+    let player = TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "Crafter", 1).build();
+    let mut menu = inventory_menu(Arc::clone(&player.inventory));
+    let Some(InventoryKind {
+        result_container, ..
+    }) = menu.kind().downcast_ref::<InventoryKind>()
+    else {
+        panic!("inventory_menu should create an inventory menu");
+    };
+    let result_container = Arc::clone(result_container);
+    let click = |menu: &mut Menu, slot| {
+        menu.clicked(
+            Click::Pickup {
+                slot,
+                button: MouseButton::Left,
+            },
+            &player,
+        );
+    };
+    *menu.behavior_mut().carried_mut() = ItemStack::new(&vanilla_items::OAK_LOG);
+    click(&mut menu, SEEDED_GRID_SLOT);
+    assert!(
+        result_container
+            .lock()
+            .get_item(0)
+            .is(&vanilla_items::OAK_PLANKS)
+    );
+    // Like a stack vanilla changes in place, this tells the menu nothing.
+    *result_container.lock().get_item_mut(0) = ItemStack::new(&vanilla_items::STICK);
+
+    click(&mut menu, FIRST_MAIN_SLOT);
+    click(&mut menu, EMPTY_GRID_SLOT);
+    assert!(
+        result_container
+            .lock()
+            .get_item(0)
+            .is(&vanilla_items::STICK)
+    );
+
+    click(&mut menu, SEEDED_GRID_SLOT);
+    assert!(menu.behavior().carried().is(&vanilla_items::OAK_LOG));
+    assert!(result_container.lock().get_item(0).is_empty());
 }

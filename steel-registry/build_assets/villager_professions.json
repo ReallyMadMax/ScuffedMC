@@ -1,75 +1,301 @@
 [
   {
     "id": 0,
-    "key": "minecraft:none"
+    "key": "minecraft:none",
+    "held_job_sites": [],
+    "acquirable_job_sites": [
+      "minecraft:armorer",
+      "minecraft:butcher",
+      "minecraft:cartographer",
+      "minecraft:cleric",
+      "minecraft:farmer",
+      "minecraft:fisherman",
+      "minecraft:fletcher",
+      "minecraft:leatherworker",
+      "minecraft:librarian",
+      "minecraft:mason",
+      "minecraft:shepherd",
+      "minecraft:toolsmith",
+      "minecraft:weaponsmith"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {}
   },
   {
     "id": 1,
     "key": "minecraft:armorer",
-    "work_sound": "minecraft:entity.villager.work_armorer"
+    "work_sound": "minecraft:entity.villager.work_armorer",
+    "held_job_sites": [
+      "minecraft:armorer"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:armorer"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:armorer/level_1",
+      "2": "minecraft:armorer/level_2",
+      "3": "minecraft:armorer/level_3",
+      "4": "minecraft:armorer/level_4",
+      "5": "minecraft:armorer/level_5"
+    }
   },
   {
     "id": 2,
     "key": "minecraft:butcher",
-    "work_sound": "minecraft:entity.villager.work_butcher"
+    "work_sound": "minecraft:entity.villager.work_butcher",
+    "held_job_sites": [
+      "minecraft:butcher"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:butcher"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:butcher/level_1",
+      "2": "minecraft:butcher/level_2",
+      "3": "minecraft:butcher/level_3",
+      "4": "minecraft:butcher/level_4",
+      "5": "minecraft:butcher/level_5"
+    }
   },
   {
     "id": 3,
     "key": "minecraft:cartographer",
-    "work_sound": "minecraft:entity.villager.work_cartographer"
+    "work_sound": "minecraft:entity.villager.work_cartographer",
+    "held_job_sites": [
+      "minecraft:cartographer"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:cartographer"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:cartographer/level_1",
+      "2": "minecraft:cartographer/level_2",
+      "3": "minecraft:cartographer/level_3",
+      "4": "minecraft:cartographer/level_4",
+      "5": "minecraft:cartographer/level_5"
+    }
   },
   {
     "id": 4,
     "key": "minecraft:cleric",
-    "work_sound": "minecraft:entity.villager.work_cleric"
+    "work_sound": "minecraft:entity.villager.work_cleric",
+    "held_job_sites": [
+      "minecraft:cleric"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:cleric"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:cleric/level_1",
+      "2": "minecraft:cleric/level_2",
+      "3": "minecraft:cleric/level_3",
+      "4": "minecraft:cleric/level_4",
+      "5": "minecraft:cleric/level_5"
+    }
   },
   {
     "id": 5,
     "key": "minecraft:farmer",
-    "work_sound": "minecraft:entity.villager.work_farmer"
+    "work_sound": "minecraft:entity.villager.work_farmer",
+    "held_job_sites": [
+      "minecraft:farmer"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:farmer"
+    ],
+    "requested_items": [
+      "minecraft:wheat",
+      "minecraft:wheat_seeds",
+      "minecraft:beetroot_seeds",
+      "minecraft:bone_meal"
+    ],
+    "secondary_pois": [
+      "minecraft:farmland"
+    ],
+    "trade_sets": {
+      "1": "minecraft:farmer/level_1",
+      "2": "minecraft:farmer/level_2",
+      "3": "minecraft:farmer/level_3",
+      "4": "minecraft:farmer/level_4",
+      "5": "minecraft:farmer/level_5"
+    }
   },
   {
     "id": 6,
     "key": "minecraft:fisherman",
-    "work_sound": "minecraft:entity.villager.work_fisherman"
+    "work_sound": "minecraft:entity.villager.work_fisherman",
+    "held_job_sites": [
+      "minecraft:fisherman"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:fisherman"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:fisherman/level_1",
+      "2": "minecraft:fisherman/level_2",
+      "3": "minecraft:fisherman/level_3",
+      "4": "minecraft:fisherman/level_4",
+      "5": "minecraft:fisherman/level_5"
+    }
   },
   {
     "id": 7,
     "key": "minecraft:fletcher",
-    "work_sound": "minecraft:entity.villager.work_fletcher"
+    "work_sound": "minecraft:entity.villager.work_fletcher",
+    "held_job_sites": [
+      "minecraft:fletcher"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:fletcher"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:fletcher/level_1",
+      "2": "minecraft:fletcher/level_2",
+      "3": "minecraft:fletcher/level_3",
+      "4": "minecraft:fletcher/level_4",
+      "5": "minecraft:fletcher/level_5"
+    }
   },
   {
     "id": 8,
     "key": "minecraft:leatherworker",
-    "work_sound": "minecraft:entity.villager.work_leatherworker"
+    "work_sound": "minecraft:entity.villager.work_leatherworker",
+    "held_job_sites": [
+      "minecraft:leatherworker"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:leatherworker"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:leatherworker/level_1",
+      "2": "minecraft:leatherworker/level_2",
+      "3": "minecraft:leatherworker/level_3",
+      "4": "minecraft:leatherworker/level_4",
+      "5": "minecraft:leatherworker/level_5"
+    }
   },
   {
     "id": 9,
     "key": "minecraft:librarian",
-    "work_sound": "minecraft:entity.villager.work_librarian"
+    "work_sound": "minecraft:entity.villager.work_librarian",
+    "held_job_sites": [
+      "minecraft:librarian"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:librarian"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:librarian/level_1",
+      "2": "minecraft:librarian/level_2",
+      "3": "minecraft:librarian/level_3",
+      "4": "minecraft:librarian/level_4",
+      "5": "minecraft:librarian/level_5"
+    }
   },
   {
     "id": 10,
     "key": "minecraft:mason",
-    "work_sound": "minecraft:entity.villager.work_mason"
+    "work_sound": "minecraft:entity.villager.work_mason",
+    "held_job_sites": [
+      "minecraft:mason"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:mason"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:mason/level_1",
+      "2": "minecraft:mason/level_2",
+      "3": "minecraft:mason/level_3",
+      "4": "minecraft:mason/level_4",
+      "5": "minecraft:mason/level_5"
+    }
   },
   {
     "id": 11,
-    "key": "minecraft:nitwit"
+    "key": "minecraft:nitwit",
+    "held_job_sites": [],
+    "acquirable_job_sites": [],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {}
   },
   {
     "id": 12,
     "key": "minecraft:shepherd",
-    "work_sound": "minecraft:entity.villager.work_shepherd"
+    "work_sound": "minecraft:entity.villager.work_shepherd",
+    "held_job_sites": [
+      "minecraft:shepherd"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:shepherd"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:shepherd/level_1",
+      "2": "minecraft:shepherd/level_2",
+      "3": "minecraft:shepherd/level_3",
+      "4": "minecraft:shepherd/level_4",
+      "5": "minecraft:shepherd/level_5"
+    }
   },
   {
     "id": 13,
     "key": "minecraft:toolsmith",
-    "work_sound": "minecraft:entity.villager.work_toolsmith"
+    "work_sound": "minecraft:entity.villager.work_toolsmith",
+    "held_job_sites": [
+      "minecraft:toolsmith"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:toolsmith"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:toolsmith/level_1",
+      "2": "minecraft:toolsmith/level_2",
+      "3": "minecraft:toolsmith/level_3",
+      "4": "minecraft:toolsmith/level_4",
+      "5": "minecraft:toolsmith/level_5"
+    }
   },
   {
     "id": 14,
     "key": "minecraft:weaponsmith",
-    "work_sound": "minecraft:entity.villager.work_weaponsmith"
+    "work_sound": "minecraft:entity.villager.work_weaponsmith",
+    "held_job_sites": [
+      "minecraft:weaponsmith"
+    ],
+    "acquirable_job_sites": [
+      "minecraft:weaponsmith"
+    ],
+    "requested_items": [],
+    "secondary_pois": [],
+    "trade_sets": {
+      "1": "minecraft:weaponsmith/level_1",
+      "2": "minecraft:weaponsmith/level_2",
+      "3": "minecraft:weaponsmith/level_3",
+      "4": "minecraft:weaponsmith/level_4",
+      "5": "minecraft:weaponsmith/level_5"
+    }
   }
 ]

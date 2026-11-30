@@ -33,6 +33,10 @@ impl WeatheringLightningRodBlock {
 }
 
 impl BlockBehavior for WeatheringLightningRodBlock {
+    fn as_lightning_rod_block(&self) -> Option<&LightningRodBlock> {
+        Some(&self.lightning_rod)
+    }
+
     fn random_tick(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
         self.weathering.change_over_time(state, world, pos);
     }
@@ -76,7 +80,6 @@ impl BlockBehavior for WeatheringLightningRodBlock {
         self.lightning_rod
             .get_direct_signal(state, world, pos, direction, context)
     }
-    //TODO: override onLightningStrike() once it gets implemented
 
     fn tick(&self, state: BlockStateId, world: &Arc<World>, pos: BlockPos) {
         self.lightning_rod.tick(state, world, pos);

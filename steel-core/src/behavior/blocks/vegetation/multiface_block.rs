@@ -125,7 +125,7 @@ impl MultifaceBlock {
     }
 
     /// Vanilla `MultifaceBlock.get_state_for_placement()`
-    fn get_state_for_placement_with_dir(
+    pub(super) fn get_state_for_placement_with_dir(
         block: BlockRef,
         old_state: BlockStateId,
         world: &dyn LevelReader,
@@ -156,7 +156,7 @@ impl MultifaceBlock {
         Some(new_state)
     }
 
-    fn is_valid_state_for_placement(
+    pub(super) fn is_valid_state_for_placement(
         block: BlockRef,
         world: &dyn LevelReader,
         old_state: BlockStateId,
@@ -177,13 +177,13 @@ impl MultifaceBlock {
         false
     }
 
-    pub(super) fn has_face(state: BlockStateId, direction: Direction) -> bool {
+    pub(crate) fn has_face(state: BlockStateId, direction: Direction) -> bool {
         state
             .try_get_value(multiface_face_property(direction))
             .unwrap_or(false)
     }
 
-    fn has_any_face(state: BlockStateId) -> bool {
+    pub(super) fn has_any_face(state: BlockStateId) -> bool {
         Direction::ALL
             .iter()
             .any(|direction| Self::has_face(state, *direction))
@@ -205,7 +205,7 @@ impl MultifaceBlock {
 }
 
 impl MultifaceSpreader {
-    const SPREAD_TYPES: [MultifaceSpreadType; 3] = [
+    pub(super) const SPREAD_TYPES: [MultifaceSpreadType; 3] = [
         MultifaceSpreadType::SamePosition,
         MultifaceSpreadType::SamePlane,
         MultifaceSpreadType::WrapAround,

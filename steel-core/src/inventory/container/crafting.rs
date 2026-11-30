@@ -16,6 +16,9 @@ pub struct CraftingContainer {
     width: usize,
     height: usize,
     items: Vec<ItemStack>,
+    /// `set_item` and successful `remove_item` calls so far: the changes vanilla
+    /// `TransientCraftingContainer` reports to its menu's `slotsChanged`.
+    times_changed: u32,
 }
 
 // SAFETY: This key is owned by Steel and uniquely identifies `CraftingContainer`.
@@ -32,6 +35,7 @@ impl CraftingContainer {
             width,
             height,
             items: vec![ItemStack::empty(); size],
+            times_changed: 0,
         }
     }
 
@@ -75,8 +79,25 @@ impl Container for CraftingContainer {
         &mut self.items
     }
 
-    fn set_changed(&mut self) {
-        // Crafting container doesn't track dirty state itself;
-        // the menu handles recipe recalculation on changes.
+    fn set_item(&mut self, slot: usize, stack: ItemStack) {
+        self.items[slot] = stack;
+        self.times_changed = self.times_changed.wrapping_add(1);
+    }
+
+    fn remove_item(&mut self, slot: usize, count: i32) -> ItemStack {
+        let item = &mut self.items[slot];
+        if item.is_empty() || count <= 0 {
+            return ItemStack::empty();
+        }
+        let removed = item.split(count);
+        self.times_changed = self.times_changed.wrapping_add(1);
+        removed
+    }
+
+    /// Vanilla `TransientCraftingContainer.setChanged` reports nothing.
+    fn set_changed(&mut self) {}
+
+    fn menu_change_count(&self) -> u32 {
+        self.times_changed
     }
 }

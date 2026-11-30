@@ -14,10 +14,10 @@ use super::{
     ItemPredicate, PermissionGroupName, ScoreHolderArgument, ScoreHolderWildcard,
     SteelArgumentType, StructureOrTagKey, WorldArgument,
     argument::{
-        AdvancementValue, ComponentValue, CoordinateAxes, DamageTypeValue, DomainValue,
-        EnchantmentValue, EntityTypeValue, GameModeValue, IdentifierValue, ItemStackValue,
-        MessageValue, NbtPathValue, ObjectiveValue, SteelArgumentValue, TimeValue, TimelineValue,
-        WorldClockValue,
+        AdvancementValue, AttributeValue, ComponentValue, CoordinateAxes, DamageTypeValue,
+        DomainValue, EnchantmentValue, EntityTypeValue, GameModeValue, IdentifierValue,
+        ItemStackValue, MessageValue, MobEffectValue, NbtPathValue, ObjectiveValue, ParticleValue,
+        SteelArgumentValue, TimeValue, TimelineValue, WorldClockValue,
     },
     message::Message,
     selector::EntitySelector,
@@ -38,7 +38,8 @@ use crate::{
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;
 use steel_registry::{
-    enchantment::EnchantmentRef, entity_type::EntityTypeRef, item_stack::ItemStack,
+    attribute::AttributeRef, enchantment::EnchantmentRef, entity_type::EntityTypeRef,
+    item_stack::ItemStack, mob_effect::MobEffectRef, particle_type::ParticleData,
     timeline::TimelineRef, world_clock::WorldClockRef,
 };
 use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
@@ -332,6 +333,16 @@ where
             .map(|value| value.0)
     }
 
+    pub(crate) fn mob_effect(&self, name: &str) -> Result<MobEffectRef, CommandSyntaxError> {
+        self.typed_argument::<MobEffectValue>(name)
+            .map(|value| value.0)
+    }
+
+    pub(crate) fn attribute(&self, name: &str) -> Result<AttributeRef, CommandSyntaxError> {
+        self.typed_argument::<AttributeValue>(name)
+            .map(|value| value.0)
+    }
+
     pub(crate) fn damage_type(&self, name: &str) -> Result<DamageTypeRef, CommandSyntaxError> {
         self.typed_argument::<DamageTypeValue>(name)
             .map(|value| value.0)
@@ -344,6 +355,11 @@ where
 
     pub(crate) fn item_predicate(&self, name: &str) -> Result<&ItemPredicate, CommandSyntaxError> {
         self.typed_argument(name)
+    }
+
+    pub(crate) fn particle(&self, name: &str) -> Result<&ParticleData, CommandSyntaxError> {
+        self.typed_argument::<ParticleValue>(name)
+            .map(|value| &value.0)
     }
 
     pub(crate) fn text_component(&self, name: &str) -> Result<&TextComponent, CommandSyntaxError> {

@@ -4,10 +4,13 @@ use std::sync::Arc;
 
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::consume_effect::{ConsumeEffectData, TeleportRandomlyConsumeEffect};
+use steel_registry::sound_event::SoundEventRef;
 use steel_registry::{sound_events, vanilla_game_events};
+use steel_utils::Downcast as _;
 
 use super::ConsumeEffectBehavior;
 use crate::entity::LivingEntity;
+use crate::entity::entities::FoxEntity;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
 
@@ -27,14 +30,8 @@ impl ConsumeEffectBehavior for TeleportRandomlyBehavior {
 /// `LivingEntity::random_teleport` (vanilla `Entity.randomTeleport`), and
 /// stops at the first one that lands.
 ///
-// TODO(26.3): Vanilla snapshot 26.3 adds the block tag
-// `#consumable_does_not_teleport_to` — "blocks that entities do not
-// teleport to when they consume food that teleports randomly when eaten"
-// (empty by default). Once that tag exists in the registry extraction, a
-// landing block tagged with it must be rejected here, the same way an
-// unloaded/non-solid candidate already is — this is specific to this
-// consume-effect path, not the shared `Entity.randomTeleport` primitive
-// (Enderman's own random teleport is unaffected by this tag).
+// TODO(26.3): Vanilla 26.3 passes the block tag `#consumable_does_not_teleport_to` as the
+// landing's avoidance tag; the registry extraction does not have that tag yet.
 fn teleport_randomly(
     effect: TeleportRandomlyConsumeEffect,
     world: &Arc<World>,
@@ -55,7 +52,7 @@ fn teleport_randomly(
         }
 
         let old_pos = user.position();
-        if !user.random_teleport(world, x, y, z, true) {
+        if !user.random_teleport(world, x, y, z, true, None) {
             continue;
         }
 
@@ -64,19 +61,23 @@ fn teleport_randomly(
             old_pos,
             &GameEventContext::new(Some(user.as_entity_event_source()), None),
         );
-        // TODO: Play `FOX_TELEPORT` on `SoundSource::Neutral` instead once Fox
-        // is implemented, mirroring vanilla `TeleportRandomlyConsumeEffect.apply`.
-        world.play_sound_at(
-            &sound_events::ITEM_CHORUS_FRUIT_TELEPORT,
-            SoundSource::Players,
-            user.position(),
-            1.0,
-            1.0,
-            None,
-        );
+        let (sound, source) = teleport_sound(user);
+        world.play_sound_at(sound, source, user.position(), 1.0, 1.0, None);
         user.reset_fall_distance();
         user.reset_current_impulse_context();
         return;
+    }
+}
+
+/// Vanilla `TeleportRandomlyConsumeEffect.apply`'s sound: foxes have their own.
+fn teleport_sound(user: &dyn LivingEntity) -> (SoundEventRef, SoundSource) {
+    if user.downcast_ref::<FoxEntity>().is_some() {
+        (&sound_events::ENTITY_FOX_TELEPORT, SoundSource::Neutral)
+    } else {
+        (
+            &sound_events::ITEM_CHORUS_FRUIT_TELEPORT,
+            SoundSource::Players,
+        )
     }
 }
 
@@ -89,9 +90,13 @@ mod tests {
     use steel_utils::types::UpdateFlags;
     use steel_utils::{BlockPos, ChunkPos};
 
-    use super::teleport_randomly;
+    use steel_protocol::packets::game::SoundSource;
+    use steel_registry::{sound_events, vanilla_entities};
+
+    use super::{teleport_randomly, teleport_sound};
     use crate::behavior::init_behaviors;
     use crate::entity::Entity;
+    use crate::entity::entities::FoxEntity;
     use crate::test_support::{TestPlayerBuilder, fresh_test_world, insert_ready_full_chunk};
 
     /// With no solid ground anywhere in range, every landing attempt must
@@ -160,5 +165,31 @@ mod tests {
         // (see `find_ground_y`), so a floor at block Y = -1 always lands the
         // player somewhere in [0, 1) above it.
         assert!((0.0..1.0).contains(&landed.y));
+    }
+
+    #[test]
+    fn a_fox_teleports_with_its_own_sound() {
+        init_vanilla_registry();
+        let world_fixture = fresh_test_world("teleport_randomly_fox_sound");
+        let world = &world_fixture.world;
+        let fox = FoxEntity::new(
+            &vanilla_entities::FOX,
+            1,
+            glam::DVec3::ZERO,
+            Arc::downgrade(world),
+        );
+        let player = TestPlayerBuilder::new(Arc::clone(world), "Test", 2).build();
+
+        assert_eq!(
+            teleport_sound(&fox),
+            (&sound_events::ENTITY_FOX_TELEPORT, SoundSource::Neutral)
+        );
+        assert_eq!(
+            teleport_sound(player.as_ref()),
+            (
+                &sound_events::ITEM_CHORUS_FRUIT_TELEPORT,
+                SoundSource::Players
+            )
+        );
     }
 }

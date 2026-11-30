@@ -174,6 +174,31 @@ pub struct Block {
     pub randomly_ticking: StateBooleanData,
     pub suffocating: StateBooleanData,
     pub redstone_conductor: StateBooleanData,
+    pub map_color: StateMapColorData,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct StateMapColorOverwriteData {
+    pub offset: u16,
+    pub value: u8,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct StateMapColorData {
+    pub default: u8,
+    pub overwrites: Vec<StateMapColorOverwriteData>,
+}
+
+/// Vanilla `MapColor` rejects ids outside `0..64`.
+const MAP_COLOR_ID_LIMIT: u8 = 64;
+
+/// Emits `MapColor::by_id` for an extracted map color id.
+fn map_color_tokens(id: u8, block: &str) -> TokenStream {
+    assert!(
+        id < MAP_COLOR_ID_LIMIT,
+        "block {block} has map color id {id} outside vanilla's palette"
+    );
+    quote! { MapColor::by_id(#id) }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -925,6 +950,17 @@ pub(crate) fn build() -> TokenStream {
                 quote! { StateBooleanOverwrite::new(#offset, #value) }
             })
             .collect::<Vec<_>>();
+        let map_color_default = map_color_tokens(block.map_color.default, &block.name);
+        let map_color_overwrites = block
+            .map_color
+            .overwrites
+            .iter()
+            .map(|overwrite| {
+                let offset = overwrite.offset;
+                let value = map_color_tokens(overwrite.value, &block.name);
+                quote! { StateMapColorOverwrite::new(#offset, #value) }
+            })
+            .collect::<Vec<_>>();
         let default_fluid = Ident::new(
             &block.fluid_state.default.fluid.to_shouty_snake_case(),
             Span::call_site(),
@@ -1042,6 +1078,11 @@ pub(crate) fn build() -> TokenStream {
                     #randomly_ticking_default,
                     &[#(#randomly_ticking_overwrites),*],
                 ),
+            ).with_map_color(
+                StateMapColorData::new(
+                    #map_color_default,
+                    &[#(#map_color_overwrites),*],
+                ),
             ) #shape_offsets #default_state;
         });
     }
@@ -1062,11 +1103,13 @@ pub(crate) fn build() -> TokenStream {
                 behavior::{BlockConfig, OffsetType, PushReaction},
                 shapes::ShapeOffsetFlags,
                 Block, BlockLightProperties, BlockRegistry, StateBooleanData,
-                StateBooleanOverwrite, StateFluidData, StateFluidOverwrite, offset,
+                StateBooleanOverwrite, StateFluidData, StateFluidOverwrite, StateMapColorData,
+                StateMapColorOverwrite, offset,
             },
             blocks::properties::{self, BlockStateProperties, NoteBlockInstrument},
             blocks::shapes::VoxelShape,
             fluid::FluidState,
+            map_color::MapColor,
             vanilla_fluids,
         };
         use steel_utils::{BlockLocalAabb, Identifier};

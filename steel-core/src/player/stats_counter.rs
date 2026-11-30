@@ -134,6 +134,12 @@ impl Default for StatsCounter {
 }
 
 impl Player {
+    /// Vanilla `ServerStatsCounter.getValue(Stats.CUSTOM.get(stat))`.
+    #[must_use]
+    pub fn custom_stat_value(&self, stat: CustomStatRef) -> i32 {
+        self.stats.lock().get(&vanilla_stat_types::CUSTOM.get(stat))
+    }
+
     /// Awards one count of a particular stat to this player.
     pub fn award_stat<R: RegistryExt>(&self, stat_type: StatTypeRef<R>, value: &'static R::Entry)
     where

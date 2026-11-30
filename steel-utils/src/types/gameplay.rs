@@ -29,6 +29,12 @@ impl GameType {
             GameType::Spectator => "spectator",
         }
     }
+
+    /// Returns whether this game type plays by survival rules, which includes adventure mode.
+    #[must_use]
+    pub const fn is_survival(self) -> bool {
+        matches!(self, GameType::Survival | GameType::Adventure)
+    }
 }
 
 impl ReadFrom for GameType {

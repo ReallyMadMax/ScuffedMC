@@ -104,6 +104,21 @@ impl EquipmentSlot {
         }
     }
 
+    /// Vanilla `getIndex`: the slot's position within its type (hands 0-1, armor
+    /// feet to head 0-3, body and saddle 0).
+    #[must_use]
+    pub const fn index_in_type(self) -> usize {
+        match self {
+            EquipmentSlot::MainHand
+            | EquipmentSlot::Feet
+            | EquipmentSlot::Body
+            | EquipmentSlot::Saddle => 0,
+            EquipmentSlot::OffHand | EquipmentSlot::Legs => 1,
+            EquipmentSlot::Chest => 2,
+            EquipmentSlot::Head => 3,
+        }
+    }
+
     /// Returns vanilla's protocol ID for this slot.
     #[must_use]
     pub const fn id(self) -> i32 {

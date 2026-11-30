@@ -5,9 +5,12 @@ use std::io::{Cursor, Error, Result, Write};
 
 use simdnbt::owned::{NbtCompound, NbtTag};
 use simdnbt::{FromNbtTag, ToNbtTag};
+use steel_utils::BlockStateId;
 use steel_utils::codec::VarInt;
 use steel_utils::hash::{ComponentHasher, HashComponent, HashEntry, sort_map_entries};
 use steel_utils::serial::{PrefixedRead, PrefixedWrite, ReadFrom, WriteTo};
+
+use crate::blocks::BlockRegistry;
 
 /// String-valued block properties applied when a block item is placed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -41,6 +44,26 @@ impl BlockItemStateProperties {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.properties.is_empty()
+    }
+
+    /// Vanilla `with`: these properties plus `property` set to `value`.
+    #[must_use]
+    pub fn with(mut self, property: &str, value: impl ToString) -> Self {
+        self.properties
+            .insert(property.to_owned(), value.to_string());
+        self
+    }
+
+    /// Vanilla `apply`: sets every listed property the state's block defines to a value
+    /// it accepts, ignoring the rest.
+    #[must_use]
+    pub fn apply(&self, blocks: &BlockRegistry, mut state: BlockStateId) -> BlockStateId {
+        for (name, value) in &self.properties {
+            if let Some(updated) = blocks.try_set_property_by_name(state, name, value) {
+                state = updated;
+            }
+        }
+        state
     }
 }
 

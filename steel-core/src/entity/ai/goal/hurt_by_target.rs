@@ -4,18 +4,26 @@ use steel_utils::{DowncastTypeKey, WorldAabb};
 use super::selector::{Goal, GoalControls};
 use super::target_goal::{TargetGoalBase, follow_distance};
 use crate::entity::ai::targeting::TargetingConditions;
-use crate::entity::{PathfinderMob, SharedEntity};
+use crate::entity::{Entity, Mob, PathfinderMob, SharedEntity, TamableAnimal};
 
 const HURT_BY_UNSEEN_MEMORY_TICKS: i32 = 300;
 const ALERT_RANGE_Y: f64 = 10.0;
+
+/// Vanilla `alertOther`: how the hurt `mob` alerts a mob of its kind, `other`, of
+/// `hurt_by_mob`.
+pub(crate) type AlertOther =
+    fn(mob: &dyn PathfinderMob, other: &dyn Mob, hurt_by_mob: &SharedEntity);
 
 pub(crate) struct HurtByTargetGoal {
     target_goal: TargetGoalBase,
     targeting: TargetingConditions,
     timestamp: i32,
     ignore_damage_types: Vec<DowncastTypeKey>,
+    /// Vanilla `HurtByTargetGoal(mob, Raider.class)`: hits from any raider are ignored.
+    ignore_raiders: bool,
     alert_same_type: bool,
     ignore_alert_types: Vec<DowncastTypeKey>,
+    alert_other: AlertOther,
 }
 
 impl HurtByTargetGoal {
@@ -28,9 +36,23 @@ impl HurtByTargetGoal {
                 .ignore_invisibility_testing(),
             timestamp: 0,
             ignore_damage_types: Vec::new(),
+            ignore_raiders: false,
             alert_same_type: false,
             ignore_alert_types: Vec::new(),
+            alert_other: Self::default_alert_other,
         }
+    }
+
+    /// Vanilla's default `alertOther`: the other mob takes on the attacker.
+    fn default_alert_other(_mob: &dyn PathfinderMob, other: &dyn Mob, hurt_by_mob: &SharedEntity) {
+        let _ = other.set_target(Some(hurt_by_mob));
+    }
+
+    /// Replaces vanilla `alertOther`, as mobs overriding it do.
+    #[must_use]
+    pub(crate) const fn with_alert_other(mut self, alert_other: AlertOther) -> Self {
+        self.alert_other = alert_other;
+        self
     }
 
     #[must_use]
@@ -39,6 +61,13 @@ impl HurtByTargetGoal {
         types: impl IntoIterator<Item = DowncastTypeKey>,
     ) -> Self {
         self.ignore_damage_types = types.into_iter().collect();
+        self
+    }
+
+    /// Vanilla `new HurtByTargetGoal(mob, Raider.class)`: raiders' hits are ignored.
+    #[must_use]
+    pub(crate) const fn with_ignored_raiders(mut self) -> Self {
+        self.ignore_raiders = true;
         self
     }
 
@@ -52,7 +81,18 @@ impl HurtByTargetGoal {
         self
     }
 
-    fn alert_others(&self, mob: &dyn PathfinderMob, hurt_by_mob: &SharedEntity) {
+    /// Vanilla `alertOthers`' owner check: a tamable animal only alerts animals with the
+    /// same loaded owner, or like it none.
+    fn shares_owner(mob: &dyn PathfinderMob, other: &dyn Entity) -> bool {
+        let Some(tamable) = mob.as_tamable_animal() else {
+            return true;
+        };
+        let owner_id = |tamable: &dyn TamableAnimal| tamable.owner().map(|owner| owner.id());
+        other.as_tamable_animal().map(owner_id) == Some(owner_id(tamable))
+    }
+
+    /// Vanilla `alertOthers`: same-type mobs nearby without a target take on `hurt_by_mob`.
+    pub(crate) fn alert_others(&self, mob: &dyn PathfinderMob, hurt_by_mob: &SharedEntity) {
         let Some(world) = mob.level() else {
             return;
         };
@@ -85,11 +125,12 @@ impl HurtByTargetGoal {
                 return false;
             };
 
-            //TODO tamable animal owner check is required here
-            other.target().is_none() && !other.is_allied_to(hurt_by_mob.as_ref())
+            other.target().is_none()
+                && Self::shares_owner(mob, entity)
+                && !other.is_allied_to(hurt_by_mob.as_ref())
         }) {
             if let Some(other) = entity.as_mob() {
-                let _ = other.set_target(Some(hurt_by_mob));
+                (self.alert_other)(mob, other, hurt_by_mob);
             }
         }
     }
@@ -118,6 +159,7 @@ impl Goal for HurtByTargetGoal {
         if self
             .ignore_damage_types
             .contains(&hurt_by_mob.downcast_type_key())
+            || (self.ignore_raiders && hurt_by_mob.as_raider().is_some())
         {
             return false;
         }

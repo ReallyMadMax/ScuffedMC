@@ -14,7 +14,7 @@ use simdnbt::owned::{NbtCompound, NbtList, NbtTag};
 use steel_protocol::packets::game::{CRemoveMobEffect, CUpdateMobEffect, MobEffectPacketFlags};
 use steel_registry::RegistryEntry;
 use steel_registry::attribute::AttributeRef;
-use steel_registry::data_components::vanilla_components::SwingAnimation;
+use steel_registry::data_components::vanilla_components::{KINETIC_WEAPON, SwingAnimation};
 use steel_registry::entity_data::ParticleList;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -33,6 +33,7 @@ use steel_utils::{BlockPos, Identifier, UuidExt as _};
 use uuid::Uuid;
 
 use crate::behavior::MOB_EFFECT_BEHAVIORS;
+use crate::entity::ai::brain::Brain;
 use crate::entity::attribute::{AttributeMap, AttributeModifier, AttributeModifierOperation};
 use crate::entity::damage::{CombatEntry, CombatTracker, DamageSource, FallLocation};
 use crate::entity::synced_data::EntitySyncedData;
@@ -47,6 +48,10 @@ pub const HURT_DURATION_TICKS: i32 = 10;
 /// Vanilla default `SwingAnimation` duration in ticks.
 pub const DEFAULT_SWING_DURATION: i32 = 6;
 const MIN_EFFECT_AMPLIFIER: i32 = 0;
+/// Vanilla `LivingEntity.tick`: a stinger or arrow works out after `20 * (30 - count)`
+/// ticks.
+const STINGER_REMOVAL_BASE: i32 = 30;
+const STINGER_REMOVAL_TICKS_PER_STEP: i32 = 20;
 const MAX_EFFECT_AMPLIFIER: i32 = 255;
 const SPRINT_SPEED_MODIFIER_AMOUNT: f64 = 0.3;
 const POST_IMPULSE_GRACE_TICKS: i32 = 40;
@@ -96,6 +101,32 @@ impl MobEffectInstance {
                 .hidden_effect()
                 .map(|hidden| Box::new(Self::from_saved_details(effect, hidden))),
         }
+    }
+
+    /// A copy as the registry's effect instance, the form potion contents hold (vanilla
+    /// `new MobEffectInstance(effect)`, hidden fallbacks included).
+    #[must_use]
+    pub fn to_saved(&self) -> SavedMobEffect {
+        SavedMobEffect::new(
+            self.effect,
+            self.duration,
+            self.amplifier,
+            self.ambient,
+            self.visible,
+            self.show_icon,
+            self.hidden_effect.as_deref().map(Self::to_saved_details),
+        )
+    }
+
+    fn to_saved_details(&self) -> MobEffectInstanceDetails {
+        MobEffectInstanceDetails::new(
+            self.amplifier,
+            self.duration,
+            self.ambient,
+            self.visible,
+            self.show_icon,
+            self.hidden_effect.as_deref().map(Self::to_saved_details),
+        )
     }
 
     /// Creates infinite active mob-effect state for internal physics tests and hooks.
@@ -707,6 +738,10 @@ struct LivingEntityState {
     fall_flying_ticks: i32,
     sprinting: bool,
     sleeping_pos: Option<BlockPos>,
+    arrow_count: i32,
+    remove_arrow_time: i32,
+    stinger_count: i32,
+    remove_stinger_time: i32,
     last_climbable_pos: Option<BlockPos>,
     discard_friction: bool,
     jumping: bool,
@@ -714,6 +749,9 @@ struct LivingEntityState {
     rotation: LivingRotationState,
     swing: LivingSwingState,
     active_item_use: Option<ActiveItemUseState>,
+    /// Vanilla `recentKineticEnemies`: entity id to the game time a kinetic weapon
+    /// last hit it. Created on the first kinetic-weapon use and reset by each one.
+    recent_kinetic_enemies: Option<FxHashMap<i32, i64>>,
     no_jump_delay: i32,
     no_action_time: i32,
     combat_tracker: CombatTracker,
@@ -745,6 +783,10 @@ impl LivingEntityState {
             fall_flying_ticks: 0,
             sprinting: false,
             sleeping_pos: None,
+            arrow_count: 0,
+            remove_arrow_time: 0,
+            stinger_count: 0,
+            remove_stinger_time: 0,
             last_climbable_pos: None,
             discard_friction: false,
             jumping: false,
@@ -752,6 +794,7 @@ impl LivingEntityState {
             rotation: LivingRotationState::new(),
             swing: LivingSwingState::new(),
             active_item_use: None,
+            recent_kinetic_enemies: None,
             no_jump_delay: 0,
             no_action_time: 0,
             combat_tracker: CombatTracker::new(),
@@ -786,6 +829,7 @@ pub struct LivingEntityBase {
     pending_equipment_changes: SyncMutex<[Option<ItemStack>; EquipmentSlot::ALL.len()]>,
     equipment_attribute_modifiers:
         SyncMutex<[Vec<EquipmentAttributeModifierKey>; EquipmentSlot::ALL.len()]>,
+    brain: Brain,
 }
 
 #[derive(Debug)]
@@ -832,7 +876,15 @@ impl LivingEntityBase {
             last_equipment_items: SyncMutex::new(array::from_fn(|_| ItemStack::empty())),
             pending_equipment_changes: SyncMutex::new(array::from_fn(|_| None)),
             equipment_attribute_modifiers: SyncMutex::new(array::from_fn(|_| Vec::new())),
+            brain: Brain::new(),
         }
+    }
+
+    /// Returns this entity's brain (vanilla `LivingEntity.getBrain`). It stays empty
+    /// unless the entity installs a [`BrainProvider`](crate::entity::ai::brain::BrainProvider).
+    #[must_use]
+    pub(crate) const fn brain(&self) -> &Brain {
+        &self.brain
     }
 
     /// Returns this entity's attribute map.
@@ -861,13 +913,24 @@ impl LivingEntityBase {
 
     /// Collects equipment changes against Vanilla's previous-tick snapshots.
     pub fn collect_equipment_changes(&self) -> Vec<(EquipmentSlot, ItemStack, ItemStack)> {
+        self.collect_equipment_changes_with(|previous, current| {
+            !ItemStack::matches(previous, current)
+        })
+    }
+
+    /// Like [`Self::collect_equipment_changes`], with `has_changed` deciding whether a
+    /// slot changed (vanilla `LivingEntity.equipmentHasChanged`).
+    pub fn collect_equipment_changes_with(
+        &self,
+        has_changed: impl Fn(&ItemStack, &ItemStack) -> bool,
+    ) -> Vec<(EquipmentSlot, ItemStack, ItemStack)> {
         let current_items = self.equipment.lock().snapshot();
         let mut last_items = self.last_equipment_items.lock();
         let mut changes = Vec::new();
 
         for slot in EquipmentSlot::ALL {
             let index = slot.index();
-            if ItemStack::matches(&last_items[index], &current_items[index]) {
+            if !has_changed(&last_items[index], &current_items[index]) {
                 continue;
             }
             let previous = mem::replace(&mut last_items[index], current_items[index].clone());
@@ -931,7 +994,30 @@ impl LivingEntityBase {
             return false;
         }
         state.active_item_use = Some(ActiveItemUseState::new(hand, item.item(), duration));
+        if item.has(KINETIC_WEAPON) {
+            state.recent_kinetic_enemies = Some(FxHashMap::default());
+        }
         true
+    }
+
+    /// Returns whether a kinetic weapon hit `target_id` less than `allowed_time` ticks
+    /// before `game_time`.
+    #[must_use]
+    pub fn was_recently_stabbed(&self, target_id: i32, game_time: i64, allowed_time: i32) -> bool {
+        self.state
+            .lock()
+            .recent_kinetic_enemies
+            .as_ref()
+            .and_then(|enemies| enemies.get(&target_id))
+            .is_some_and(|&stabbed_at| game_time - stabbed_at < i64::from(allowed_time))
+    }
+
+    /// Records a kinetic-weapon hit on `target_id`; does nothing before the first
+    /// kinetic-weapon use.
+    pub fn remember_stabbed_entity(&self, target_id: i32, game_time: i64) {
+        if let Some(enemies) = self.state.lock().recent_kinetic_enemies.as_mut() {
+            enemies.insert(target_id, game_time);
+        }
     }
 
     /// Stops vanilla active item use without calling item hooks.
@@ -1292,6 +1378,12 @@ impl LivingEntityBase {
         }
     }
 
+    /// Forgets every active effect of a mob leaving the world, skipping the attribute and
+    /// client updates of a normal removal, as vanilla clears the map directly.
+    pub(crate) fn clear_mob_effects_on_removal(&self) {
+        self.active_mob_effects.lock().clear();
+    }
+
     /// Removes active vanilla mob-effect state.
     pub fn remove_mob_effect(&self, effect: MobEffectRef) -> bool {
         let removed = self.active_mob_effects.lock().remove(&effect);
@@ -1302,6 +1394,21 @@ impl LivingEntityBase {
         self.remove_effect_attribute_modifiers(removed.effect);
         self.mark_effects_dirty();
         self.queue_mob_effect_sync(MobEffectSyncChange::Remove { effect });
+        true
+    }
+
+    /// Removes every active vanilla mob effect, returning whether any was active.
+    pub fn remove_all_mob_effects(&self) -> bool {
+        let removed = mem::take(&mut *self.active_mob_effects.lock());
+        if removed.is_empty() {
+            return false;
+        }
+
+        for effect in removed.into_keys() {
+            self.remove_effect_attribute_modifiers(effect);
+            self.queue_mob_effect_sync(MobEffectSyncChange::Remove { effect });
+        }
+        self.mark_effects_dirty();
         true
     }
 
@@ -1584,6 +1691,66 @@ impl LivingEntityBase {
     /// Clears the vanilla living-entity sleeping position.
     pub fn clear_sleeping_pos(&self) {
         self.state.lock().sleeping_pos = None;
+    }
+
+    /// How many arrows stick in this living entity.
+    #[must_use]
+    pub fn arrow_count(&self) -> i32 {
+        self.state.lock().arrow_count
+    }
+
+    /// Sets how many arrows stick in this living entity.
+    pub fn set_arrow_count(&self, count: i32) {
+        self.state.lock().arrow_count = count;
+    }
+
+    /// The arrow half of vanilla `LivingEntity.tick`: returns the new count when an
+    /// arrow works its way out this tick.
+    pub fn tick_arrows(&self) -> Option<i32> {
+        let mut state = self.state.lock();
+        if state.arrow_count <= 0 {
+            return None;
+        }
+        if state.remove_arrow_time <= 0 {
+            state.remove_arrow_time =
+                STINGER_REMOVAL_TICKS_PER_STEP * (STINGER_REMOVAL_BASE - state.arrow_count);
+        }
+        state.remove_arrow_time -= 1;
+        if state.remove_arrow_time > 0 {
+            return None;
+        }
+        state.arrow_count -= 1;
+        Some(state.arrow_count)
+    }
+
+    /// How many bee stingers stick in this living entity.
+    #[must_use]
+    pub fn stinger_count(&self) -> i32 {
+        self.state.lock().stinger_count
+    }
+
+    /// Sets how many bee stingers stick in this living entity.
+    pub fn set_stinger_count(&self, count: i32) {
+        self.state.lock().stinger_count = count;
+    }
+
+    /// The stinger half of vanilla `LivingEntity.tick`: returns the new count when a
+    /// stinger works its way out this tick.
+    pub fn tick_stingers(&self) -> Option<i32> {
+        let mut state = self.state.lock();
+        if state.stinger_count <= 0 {
+            return None;
+        }
+        if state.remove_stinger_time <= 0 {
+            state.remove_stinger_time =
+                STINGER_REMOVAL_TICKS_PER_STEP * (STINGER_REMOVAL_BASE - state.stinger_count);
+        }
+        state.remove_stinger_time -= 1;
+        if state.remove_stinger_time > 0 {
+            return None;
+        }
+        state.stinger_count -= 1;
+        Some(state.stinger_count)
     }
 
     /// Returns whether this living entity has a sleeping position.

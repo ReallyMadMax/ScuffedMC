@@ -1,6 +1,13 @@
 use crate::random::{
-    Random, RandomSplitter, gaussian::MarsagliaPolarGaussian, xoroshiro::Xoroshiro,
+    Random, RandomSplitter, gaussian::MarsagliaPolarGaussian, legacy_random::LegacyRandom,
+    xoroshiro::Xoroshiro,
 };
+
+/// Vanilla `seedSlimeChunk`'s per-chunk hash factors.
+const SLIME_CHUNK_X_SQUARED_FACTOR: i32 = 4_987_142;
+const SLIME_CHUNK_X_FACTOR: i32 = 5_947_611;
+const SLIME_CHUNK_Z_SQUARED_FACTOR: i64 = 4_392_871;
+const SLIME_CHUNK_Z_FACTOR: i32 = 389_711;
 
 /// Vanilla's `WorldgenRandom` when constructed for biome decoration.
 ///
@@ -44,6 +51,28 @@ impl WorldgenRandom {
             ^ seed;
         self.set_seed(decoration_seed);
         decoration_seed
+    }
+
+    /// Vanilla's `WorldgenRandom.seedSlimeChunk`: a legacy LCG (vanilla
+    /// `SingleThreadedRandomSource`) seeded from a chunk position.
+    ///
+    /// Java multiplies the `x * x`, `x` and `z` terms in 32-bit ints and only widens
+    /// `z * z` before its multiply, so those wrap first.
+    #[must_use]
+    pub fn seed_slime_chunk(x: i32, z: i32, seed: i64, salt: i64) -> LegacyRandom {
+        let x_squared_term =
+            i64::from(x.wrapping_mul(x).wrapping_mul(SLIME_CHUNK_X_SQUARED_FACTOR));
+        let x_term = i64::from(x.wrapping_mul(SLIME_CHUNK_X_FACTOR));
+        let z_squared_term =
+            i64::from(z.wrapping_mul(z)).wrapping_mul(SLIME_CHUNK_Z_SQUARED_FACTOR);
+        let z_term = i64::from(z.wrapping_mul(SLIME_CHUNK_Z_FACTOR));
+        let chunk_seed = seed
+            .wrapping_add(x_squared_term)
+            .wrapping_add(x_term)
+            .wrapping_add(z_squared_term)
+            .wrapping_add(z_term)
+            ^ salt;
+        LegacyRandom::from_seed(chunk_seed as u64)
     }
 
     /// Vanilla's `WorldgenRandom.setFeatureSeed`.
@@ -151,6 +180,47 @@ mod tests {
         let z = 5_868_656 + random.next_i32_bounded(16);
         let y = random.next_i32_bounded(161);
         assert_eq!((x, y, z), (-6_695_386, 149, 5_868_662));
+    }
+
+    /// The salt vanilla `Slime.checkSlimeSpawnRules` seeds slime chunks with.
+    const SLIME_CHUNK_SALT: i64 = 987_234_911;
+    /// Vanilla `checkSlimeSpawnRules`: one chunk in this many is a slime chunk.
+    const SLIME_CHUNK_ODDS: i32 = 10;
+
+    fn is_slime_chunk(x: i32, z: i32, seed: i64) -> bool {
+        WorldgenRandom::seed_slime_chunk(x, z, seed, SLIME_CHUNK_SALT)
+            .next_i32_bounded(SLIME_CHUNK_ODDS)
+            == 0
+    }
+
+    /// Expected values come from vanilla's expression run on a JVM, so the chunks near
+    /// x = ±30000 also pin Java's 32-bit overflow of `x * x * 4987142` and `z * 389711`.
+    #[test]
+    fn slime_chunks_match_vanilla() {
+        let cases: [(i64, i32, i32, bool); 15] = [
+            (12_345, 100, 200, true),
+            (12_345, -1000, 457, true),
+            (12_345, -4, 0, true),
+            (12_345, 0, -6, true),
+            (12_345, 30_018, -30_018, true),
+            (12_345, 30_023, -30_023, true),
+            (12_345, 0, 0, false),
+            (12_345, 1, 0, false),
+            (12_345, 3, -7, false),
+            (12_345, 30_006, -30_006, false),
+            (12_345, 30_029, -30_029, false),
+            (0, -2, 0, true),
+            (0, 0, 0, false),
+            (-4_172_144_997_902_289_642, 1, 0, true),
+            (-4_172_144_997_902_289_642, 0, 0, false),
+        ];
+        for (seed, x, z, expected) in cases {
+            assert_eq!(
+                is_slime_chunk(x, z, seed),
+                expected,
+                "seed {seed}, chunk ({x}, {z})"
+            );
+        }
     }
 
     #[test]

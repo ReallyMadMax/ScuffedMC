@@ -2,10 +2,7 @@
 
 use std::sync::Arc;
 
-use steel_registry::{
-    blocks::block_state_ext::BlockStateExt as _, vanilla_blocks,
-    vanilla_game_rules::MAX_BLOCK_MODIFICATIONS,
-};
+use steel_registry::{blocks::block_state_ext::BlockStateExt as _, vanilla_blocks};
 use steel_utils::{BlockPos, BoundingBox, Identifier, translations};
 use text_components::TextComponent;
 
@@ -17,6 +14,7 @@ use super::super::{
     },
     registration::CommandRegistration,
 };
+use super::block_region::ensure_within_block_limit;
 use super::execute::{ensure_region_chunks_block_ticking, loaded_block_position};
 use crate::world::World;
 
@@ -142,11 +140,7 @@ fn fill_blocks(
     selection: FillSelection<'_>,
     strict: bool,
 ) -> Result<i32, CommandSyntaxError> {
-    let area = block_region_volume(region);
-    let limit = world.get_game_rule(&MAX_BLOCK_MODIFICATIONS);
-    if area > i64::from(limit) {
-        return Err(area_too_large(limit, area));
-    }
+    ensure_within_block_limit(world, region, &translations::COMMANDS_FILL_TOOBIG)?;
     // Block-ticking readiness guarantees the radius-one Full-chunk halo needed by
     // direct shape and neighbor access. Callbacks that propagate farther retain
     // Steel's normal loaded-world boundary behavior instead of acquiring chunks.
@@ -223,23 +217,6 @@ const fn input_at<'input>(
             Some(target)
         }
     }
-}
-
-fn block_region_volume(region: BoundingBox) -> i64 {
-    let x_span = i64::from(region.max_x()) - i64::from(region.min_x()) + 1;
-    let y_span = i64::from(region.max_y()) - i64::from(region.min_y()) + 1;
-    let z_span = i64::from(region.max_z()) - i64::from(region.min_z()) + 1;
-    x_span.saturating_mul(y_span).saturating_mul(z_span)
-}
-
-fn area_too_large(limit: i32, area: i64) -> CommandSyntaxError {
-    let message = translations::COMMANDS_FILL_TOOBIG
-        .message([
-            TextComponent::from(limit.to_string()),
-            TextComponent::from(area.to_string()),
-        ])
-        .component();
-    CommandSyntaxError::dynamic(message)
 }
 
 #[cfg(test)]

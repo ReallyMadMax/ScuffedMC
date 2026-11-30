@@ -1,7 +1,6 @@
 use glam::DVec3;
 use steel_utils::types::InteractionHand;
 
-use super::reduced_tick_delay;
 use super::selector::{Goal, GoalControls};
 use crate::entity::ai::path::Path;
 use crate::entity::entity_selector;
@@ -19,6 +18,17 @@ const PATH_RECALC_FAILED_MOVE_PENALTY: i32 = 15;
 const PATHED_TARGET_RECALC_DISTANCE_SQR: f64 = 1.0;
 const RANDOM_PATH_RECALC_CHANCE: f32 = 0.05;
 
+/// What the attacker does with its target each tick (vanilla `checkAndPerformAttack`,
+/// which subclasses override).
+pub(crate) type MeleeAttack = fn(
+    goal: &mut MeleeAttackGoal,
+    mob: &dyn PathfinderMob,
+    entity: &SharedEntity,
+    target: &SharedEntity,
+);
+
+/// Vanilla `MeleeAttackGoal`. It ticks every game tick, so vanilla's `adjustedTickDelay`
+/// leaves its delays unchanged.
 pub(crate) struct MeleeAttackGoal {
     speed_modifier: f64,
     following_target_even_if_not_seen: bool,
@@ -27,11 +37,27 @@ pub(crate) struct MeleeAttackGoal {
     ticks_until_next_path_recalculation: i32,
     ticks_until_next_attack: i32,
     last_can_use_check: i64,
+    attack: MeleeAttack,
 }
 
 impl MeleeAttackGoal {
     #[must_use]
     pub(crate) const fn new(speed_modifier: f64, following_target_even_if_not_seen: bool) -> Self {
+        Self::with_attack(
+            speed_modifier,
+            following_target_even_if_not_seen,
+            Self::check_and_perform_attack,
+        )
+    }
+
+    /// A melee attack goal that runs `attack` instead of the default swing and hit, as
+    /// vanilla subclasses override `checkAndPerformAttack`.
+    #[must_use]
+    pub(crate) const fn with_attack(
+        speed_modifier: f64,
+        following_target_even_if_not_seen: bool,
+        attack: MeleeAttack,
+    ) -> Self {
         Self {
             speed_modifier,
             following_target_even_if_not_seen,
@@ -40,6 +66,7 @@ impl MeleeAttackGoal {
             ticks_until_next_path_recalculation: 0,
             ticks_until_next_attack: 0,
             last_can_use_check: 0,
+            attack,
         }
     }
 
@@ -63,15 +90,19 @@ impl MeleeAttackGoal {
         }
     }
 
-    const fn reset_attack_cooldown(&mut self) {
+    pub(crate) const fn reset_attack_cooldown(&mut self) {
         self.ticks_until_next_attack = Self::attack_interval();
     }
 
-    const fn is_time_to_attack(&self) -> bool {
+    pub(crate) const fn is_time_to_attack(&self) -> bool {
         self.ticks_until_next_attack <= 0
     }
 
-    fn can_perform_attack(&self, mob: &dyn PathfinderMob, target: &dyn LivingEntity) -> bool {
+    pub(crate) fn can_perform_attack(
+        &self,
+        mob: &dyn PathfinderMob,
+        target: &dyn LivingEntity,
+    ) -> bool {
         self.is_time_to_attack()
             && mob.is_within_melee_attack_range(target)
             && mob.has_line_of_sight_cached(target)
@@ -81,8 +112,8 @@ impl MeleeAttackGoal {
         self.ticks_until_next_attack
     }
 
-    const fn attack_interval() -> i32 {
-        reduced_tick_delay(ATTACK_INTERVAL_TICKS)
+    pub(crate) const fn attack_interval() -> i32 {
+        ATTACK_INTERVAL_TICKS
     }
 
     fn has_no_pathed_target(&self) -> bool {
@@ -126,9 +157,6 @@ impl MeleeAttackGoal {
         if !mob.move_to_pos(target.position(), self.speed_modifier) {
             self.ticks_until_next_path_recalculation += PATH_RECALC_FAILED_MOVE_PENALTY;
         }
-
-        self.ticks_until_next_path_recalculation =
-            reduced_tick_delay(self.ticks_until_next_path_recalculation);
     }
 }
 
@@ -225,7 +253,8 @@ impl Goal for MeleeAttackGoal {
         }
 
         self.ticks_until_next_attack = (self.ticks_until_next_attack - 1).max(0);
-        self.check_and_perform_attack(mob, entity, &target);
+        let attack = self.attack;
+        attack(self, mob, entity, &target);
     }
 }
 
@@ -246,6 +275,16 @@ mod tests {
 
     fn shared_pig(id: i32, position: DVec3) -> SharedEntity {
         Arc::new(pig(id, position))
+    }
+
+    /// Vanilla `adjustedTickDelay(20)` keeps the full delay for this every-tick goal.
+    #[test]
+    fn melee_attackers_strike_once_a_second() {
+        let mut goal = MeleeAttackGoal::new(1.0, true);
+
+        goal.reset_attack_cooldown();
+
+        assert_eq!(goal.get_ticks_until_next_attack(), 20);
     }
 
     #[test]

@@ -4,7 +4,6 @@ use std::ops::Deref;
 use std::sync::{OnceLock, Weak};
 
 use glam::DVec3;
-use rand::Rng;
 use simdnbt::borrow::{
     BaseNbtCompound as BorrowedNbtCompound, NbtCompound as BorrowedNbtCompoundView,
 };
@@ -12,6 +11,7 @@ use steel_registry::RegistryExt;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::{REGISTRY, RegistryEntry};
 use steel_utils::BlockPos;
+use steel_utils::random::RandomSource;
 use uuid::Uuid;
 
 use super::generated_entities::{register_entity_factories, register_spawn_rules};
@@ -19,7 +19,7 @@ use super::{
     EntityBaseLoad, EntityBaseSaveData, EntityFireFreezeState, EntityIdBlock, EntitySpawnReason,
     SharedEntity, reserve_entity_ids,
 };
-use crate::world::{LevelReader, World};
+use crate::world::{ServerLevelAccessor, World};
 
 /// Factory function type for creating entities.
 ///
@@ -33,9 +33,15 @@ pub type EntityFactory = fn(EntityTypeRef, i32, DVec3, Weak<World>) -> SharedEnt
 /// Takes the entity type and all base entity fields needed for reconstruction.
 pub type EntityLoadFactory = fn(EntityTypeRef, EntityBaseLoad) -> SharedEntity;
 
-/// Spawn placement predicate of an entity type.
-pub(crate) type SpawnRule =
-    fn(EntityTypeRef, &dyn LevelReader, EntitySpawnReason, BlockPos, &mut dyn Rng) -> bool;
+/// Spawn placement predicate of an entity type, drawing its rolls from vanilla's
+/// `RandomSource`.
+pub(crate) type SpawnRule = fn(
+    EntityTypeRef,
+    &dyn ServerLevelAccessor,
+    EntitySpawnReason,
+    BlockPos,
+    &mut RandomSource,
+) -> bool;
 
 /// Entity load request before the registry assigns a runtime ID.
 pub struct EntityLoadRequest {
@@ -196,8 +202,7 @@ impl EntityRegistry {
 
     /// Returns the spawn placement predicate of an entity type, if it has one.
     ///
-    /// Read it through `SpawnPlacements`: registered predicates are only checked
-    /// against vanilla for spawner reasons.
+    /// Read it through `SpawnPlacements`, which applies the peaceful gate first.
     #[must_use]
     pub(super) fn spawn_rule(&self, entity_type: EntityTypeRef) -> Option<SpawnRule> {
         self.entries.get(entity_type.id())?.spawn_rule
@@ -404,7 +409,7 @@ mod tests {
 
         let entity = registry.create_and_load(
             EntityLoadRequest {
-                entity_type: &vanilla_entities::VILLAGER,
+                entity_type: &vanilla_entities::WITCH,
                 position: DVec3::new(1.0, 2.0, 3.0),
                 uuid: Uuid::from_u128(1),
                 velocity: DVec3::new(0.1, 0.0, 0.2),

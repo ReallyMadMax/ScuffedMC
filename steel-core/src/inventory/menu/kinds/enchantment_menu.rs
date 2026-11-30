@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use smallvec::{SmallVec, smallvec};
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{
     REGISTRY, RegistryEntry, TaggedRegistryExt, item_stack::ItemStack, sound_events,
@@ -84,7 +85,6 @@ pub fn enchantment(
         lapis,
         player_slots,
         enchantment_seed,
-        table_changes_seen: 0,
         costs: [0; OFFER_COUNT],
         enchant_clue: [None; OFFER_COUNT],
         level_clue: [None; OFFER_COUNT],
@@ -106,8 +106,6 @@ pub struct EnchantmentKind {
     lapis: Section,
     player_slots: PlayerInventorySections,
     enchantment_seed: i32,
-    /// `enchant_slots.times_changed()` when the offers were last computed.
-    table_changes_seen: u32,
     costs: [i32; OFFER_COUNT],
     /// Registry id of the shown enchantment per offer
     enchant_clue: [Option<i32>; OFFER_COUNT],
@@ -191,18 +189,8 @@ impl EnchantmentKind {
         list
     }
 
-    /// `enchant_slots.times_changed()` as seen through `guard`.
-    fn table_changes(&self, guard: &ContainerLockGuard) -> Option<u32> {
-        guard
-            .get_typed::<SimpleContainer>(ContainerId::from_arc(&self.enchant_slots))
-            .map(SimpleContainer::times_changed)
-    }
-
     /// Rerolls the three offers for the table item
     fn update_offers(&mut self, behavior: &mut MenuBehavior, guard: &mut ContainerLockGuard) {
-        if let Some(changes) = self.table_changes(guard) {
-            self.table_changes_seen = changes;
-        }
         let stack = behavior.slots()[self.item.start()].get_item(guard).clone();
         if stack.is_empty() || !stack.is_enchantable() {
             self.clear_offers();
@@ -246,23 +234,28 @@ impl MenuKind for EnchantmentKind {
         )
     }
 
-    /// Rerolls offers only when the table slots change, ignoring player-inventory clicks.
+    fn listened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+        smallvec![ContainerId::from_arc(&self.enchant_slots)]
+    }
+
+    /// Rerolls the offers when the table slots change.
     fn slots_changed(
         &mut self,
         behavior: &mut MenuBehavior,
         guard: &mut ContainerLockGuard,
+        container: ContainerId,
         _player: &Player,
     ) {
-        if self.table_changes(guard) == Some(self.table_changes_seen) {
-            return;
+        if container == ContainerId::from_arc(&self.enchant_slots) {
+            self.update_offers(behavior, guard);
         }
-        self.update_offers(behavior, guard);
     }
 
-    /// Applies the selected offer when the player can pay.
+    /// Applies the selected offer when the player can pay. The table slots' change
+    /// then rerolls the offers with the new seed, like vanilla's direct `slotsChanged`.
     fn click_menu_button(
         &mut self,
-        behavior: &mut MenuBehavior,
+        _behavior: &mut MenuBehavior,
         button_id: i32,
         player: &Player,
     ) -> bool {
@@ -338,8 +331,6 @@ impl MenuKind for EnchantmentKind {
 
         player.award_custom_stat(&vanilla_custom_stats::ENCHANT_ITEM);
         // TODO: Trigger CriteriaTriggers.ENCHANTED_ITEM once Steel has shared advancement foundations.
-
-        self.update_offers(behavior, &mut guard);
         drop(guard);
 
         self.world.play_sound(
@@ -406,7 +397,8 @@ impl MenuKind for EnchantmentKind {
         if remaining.count() == clicked.count() {
             return Some(ItemStack::empty());
         }
-        if let Some(remainder) = behavior.slots()[slot_index].on_take(guard, &remaining, player) {
+        if let Some(remainder) = behavior.slots()[slot_index].on_take(guard, &mut remaining, player)
+        {
             player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
         }
         Some(clicked)

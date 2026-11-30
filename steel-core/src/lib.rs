@@ -22,6 +22,7 @@ pub mod fluid;
 pub mod inventory;
 pub(crate) mod java_block_pos_set;
 pub mod level_data;
+pub mod map;
 pub mod nameable;
 pub mod permission;
 pub mod physics;
@@ -34,6 +35,7 @@ pub mod special_dates;
 #[cfg(test)]
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod test_support;
+pub mod trading;
 pub mod world;
 pub mod worldgen;
 

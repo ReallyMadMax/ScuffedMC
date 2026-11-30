@@ -17,8 +17,12 @@ use binding::DamageHistoryVictim;
 pub use source::RecentDamageSource;
 use source::WeakDamageSource;
 
-/// Maximum retained age from vanilla `LivingEntity.getLastDamageSource`.
-const MAX_DAMAGE_SOURCE_AGE_TICKS: i64 = 40;
+/// Vanilla `LivingEntity.getLastDamageSource()`: a source older than this many ticks is
+/// forgotten.
+pub(crate) const DEFAULT_DAMAGE_SOURCE_TIMEOUT_TICKS: i64 = 40;
+/// The longest timeout vanilla reads `getLastDamageSource(int)` with
+/// (`OwnerHurtByTargetGoal`); records are kept this long.
+pub(crate) const MAX_DAMAGE_SOURCE_AGE_TICKS: i64 = 100;
 
 struct DamageRecord {
     victim_lifetime: Weak<DamageHistoryVictim>,
@@ -32,8 +36,11 @@ struct DamageRecord {
 
 impl DamageRecord {
     fn is_expired(&self) -> bool {
-        self.victim_lifetime.strong_count() == 0
-            || self.clock.ticks().wrapping_sub(self.timestamp) > MAX_DAMAGE_SOURCE_AGE_TICKS
+        self.victim_lifetime.strong_count() == 0 || self.age() > MAX_DAMAGE_SOURCE_AGE_TICKS
+    }
+
+    fn age(&self) -> i64 {
+        self.clock.ticks().wrapping_sub(self.timestamp)
     }
 }
 
@@ -63,6 +70,7 @@ impl DamageHistory {
     pub(crate) fn last_damage_source(
         &self,
         victim: EntityGeneration,
+        timeout_ticks: i64,
     ) -> Option<RecentDamageSource> {
         let (source, expired) = {
             let mut records = self.records.lock();
@@ -70,7 +78,10 @@ impl DamageHistory {
                 (None, records.remove(&victim))
             } else {
                 (
-                    records.get(&victim).map(|record| record.source.resolve()),
+                    records
+                        .get(&victim)
+                        .filter(|record| record.age() <= timeout_ticks)
+                        .map(|record| record.source.resolve()),
                     None,
                 )
             }

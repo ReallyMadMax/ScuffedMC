@@ -13,8 +13,8 @@ enum BiomeFilterMode<'a> {
 }
 
 impl FeatureDecorationRunner {
-    pub(super) fn place_placed_feature_entry(
-        region: &mut WorldGenRegion<'_>,
+    pub(super) fn place_placed_feature_entry<L: WorldGenLevel>(
+        level: &mut L,
         registry: &Registry,
         random: &mut WorldgenRandom,
         origin: BlockPos,
@@ -27,7 +27,7 @@ impl FeatureDecorationRunner {
             feature.key
         );
         Self::place_placed_feature_data(
-            region,
+            level,
             registry,
             random,
             origin,
@@ -37,8 +37,8 @@ impl FeatureDecorationRunner {
         )
     }
 
-    pub(super) fn place_placed_feature_data(
-        region: &mut WorldGenRegion<'_>,
+    pub(super) fn place_placed_feature_data<L: WorldGenLevel>(
+        level: &mut L,
         registry: &Registry,
         random: &mut WorldgenRandom,
         origin: BlockPos,
@@ -47,7 +47,7 @@ impl FeatureDecorationRunner {
         biome_zoom_seed: i64,
     ) -> bool {
         Self::place_placed_feature_from_modifier(
-            region,
+            level,
             registry,
             random,
             origin,
@@ -62,8 +62,8 @@ impl FeatureDecorationRunner {
         clippy::too_many_arguments,
         reason = "threading vanilla placed-feature stream state explicitly"
     )]
-    fn place_placed_feature_from_modifier(
-        region: &mut WorldGenRegion<'_>,
+    fn place_placed_feature_from_modifier<L: WorldGenLevel>(
+        level: &mut L,
         registry: &Registry,
         random: &mut WorldgenRandom,
         origin: BlockPos,
@@ -74,7 +74,7 @@ impl FeatureDecorationRunner {
     ) -> bool {
         let Some(modifier) = feature.placement.get(modifier_index) else {
             return Self::place_configured_feature(
-                region,
+                level,
                 registry,
                 random,
                 &feature.feature,
@@ -89,7 +89,7 @@ impl FeatureDecorationRunner {
             PlacementModifier::Biome => {
                 let biome_allows = match biome_filter {
                     BiomeFilterMode::Check(feature_key) => Self::biome_allows_feature(
-                        region,
+                        level,
                         registry,
                         biome_zoom_seed,
                         origin,
@@ -100,7 +100,7 @@ impl FeatureDecorationRunner {
 
                 if biome_allows {
                     placed = Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         origin,
@@ -113,10 +113,10 @@ impl FeatureDecorationRunner {
             }
             PlacementModifier::BlockPredicateFilter { predicate } => {
                 if BlockStateProviderEvaluator::test_block_predicate(
-                    region, registry, predicate, origin,
+                    level, registry, predicate, origin,
                 ) {
                     placed = Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         origin,
@@ -131,7 +131,7 @@ impl FeatureDecorationRunner {
                 if let Ok(count) = usize::try_from(count.sample(random)) {
                     for _ in 0..count {
                         if Self::place_placed_feature_from_modifier(
-                            region,
+                            level,
                             registry,
                             random,
                             origin,
@@ -146,10 +146,9 @@ impl FeatureDecorationRunner {
                 }
             }
             PlacementModifier::CountOnEveryLayer { count } => {
-                for position in Self::count_on_every_layer_positions(region, random, origin, count)
-                {
+                for position in Self::count_on_every_layer_positions(level, random, origin, count) {
                     if Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         position,
@@ -169,7 +168,7 @@ impl FeatureDecorationRunner {
                 max_steps,
             } => {
                 if let Some(position) = Self::environment_scan_position(
-                    region,
+                    level,
                     registry,
                     origin,
                     *direction_of_search,
@@ -178,7 +177,7 @@ impl FeatureDecorationRunner {
                     *max_steps,
                 ) {
                     placed = Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         position,
@@ -200,7 +199,7 @@ impl FeatureDecorationRunner {
                         continue;
                     }
                     if Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         position,
@@ -218,14 +217,14 @@ impl FeatureDecorationRunner {
                     origin.x(),
                     height.sample(
                         random,
-                        region.generation_min_y(),
-                        region.generation_height(),
-                        region.sea_level(),
+                        level.generation_min_y(),
+                        level.generation_height(),
+                        level.sea_level(),
                     ),
                     origin.z(),
                 );
                 placed = Self::place_placed_feature_from_modifier(
-                    region,
+                    level,
                     registry,
                     random,
                     position,
@@ -236,14 +235,14 @@ impl FeatureDecorationRunner {
                 );
             }
             PlacementModifier::Heightmap { heightmap } => {
-                let height = region.height_at(
+                let height = level.height_at(
                     Self::feature_heightmap_type(*heightmap),
                     origin.x(),
                     origin.z(),
                 );
-                if height > region.min_y() {
+                if height > level.min_y() {
                     placed = Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         BlockPos::new(origin.x(), height, origin.z()),
@@ -261,7 +260,7 @@ impl FeatureDecorationRunner {
                     origin.z() + random.next_i32_bounded(16),
                 );
                 placed = Self::place_placed_feature_from_modifier(
-                    region,
+                    level,
                     registry,
                     random,
                     position,
@@ -285,7 +284,7 @@ impl FeatureDecorationRunner {
                 if let Ok(count) = usize::try_from(count) {
                     for _ in 0..count {
                         if Self::place_placed_feature_from_modifier(
-                            region,
+                            level,
                             registry,
                             random,
                             origin,
@@ -316,7 +315,7 @@ impl FeatureDecorationRunner {
                 if let Ok(count) = usize::try_from(count) {
                     for _ in 0..count {
                         if Self::place_placed_feature_from_modifier(
-                            region,
+                            level,
                             registry,
                             random,
                             origin,
@@ -340,7 +339,7 @@ impl FeatureDecorationRunner {
                     origin.z() + xz_spread.sample(random),
                 );
                 placed = Self::place_placed_feature_from_modifier(
-                    region,
+                    level,
                     registry,
                     random,
                     position,
@@ -357,7 +356,7 @@ impl FeatureDecorationRunner {
                 );
                 if random.next_f32() < 1.0 / (*chance as f32) {
                     placed = Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         origin,
@@ -373,7 +372,7 @@ impl FeatureDecorationRunner {
                 min_inclusive,
                 max_inclusive,
             } => {
-                let surface_y = i64::from(region.height_at(
+                let surface_y = i64::from(level.height_at(
                     Self::feature_heightmap_type(*heightmap),
                     origin.x(),
                     origin.z(),
@@ -383,7 +382,7 @@ impl FeatureDecorationRunner {
                 let origin_y = i64::from(origin.y());
                 if min_y <= origin_y && origin_y <= max_y {
                     placed = Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         origin,
@@ -396,11 +395,11 @@ impl FeatureDecorationRunner {
             }
             PlacementModifier::SurfaceWaterDepthFilter { max_water_depth } => {
                 let ocean_floor =
-                    region.height_at(HeightmapType::OceanFloor, origin.x(), origin.z());
-                let surface = region.height_at(HeightmapType::WorldSurface, origin.x(), origin.z());
+                    level.height_at(HeightmapType::OceanFloor, origin.x(), origin.z());
+                let surface = level.height_at(HeightmapType::WorldSurface, origin.x(), origin.z());
                 if surface - ocean_floor <= *max_water_depth {
                     placed = Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         origin,
@@ -418,7 +417,7 @@ impl FeatureDecorationRunner {
                     origin.z() + z.sample(random),
                 );
                 placed = Self::place_placed_feature_from_modifier(
-                    region,
+                    level,
                     registry,
                     random,
                     position,
@@ -431,7 +430,7 @@ impl FeatureDecorationRunner {
             PlacementModifier::RandomChance { chance } => {
                 if random.next_f32() < *chance {
                     placed = Self::place_placed_feature_from_modifier(
-                        region,
+                        level,
                         registry,
                         random,
                         origin,
@@ -457,7 +456,7 @@ impl FeatureDecorationRunner {
                             origin.z() + z.sample(random),
                         );
                         placed = Self::place_placed_feature_from_modifier(
-                            region,
+                            level,
                             registry,
                             random,
                             position,
@@ -503,7 +502,7 @@ impl FeatureDecorationRunner {
                             let position =
                                 BlockPos::new(origin.x() + x, origin.y() + y, origin.z() + z);
                             if Self::place_placed_feature_from_modifier(
-                                region,
+                                level,
                                 registry,
                                 random,
                                 position,
@@ -523,8 +522,8 @@ impl FeatureDecorationRunner {
         placed
     }
 
-    pub(super) fn place_placed_feature_ref(
-        region: &mut WorldGenRegion<'_>,
+    pub(super) fn place_placed_feature_ref<L: WorldGenLevel>(
+        level: &mut L,
         registry: &Registry,
         random: &mut WorldgenRandom,
         origin: BlockPos,
@@ -537,7 +536,7 @@ impl FeatureDecorationRunner {
         };
 
         Self::place_placed_feature_data(
-            region,
+            level,
             registry,
             random,
             origin,
@@ -547,8 +546,8 @@ impl FeatureDecorationRunner {
         )
     }
 
-    pub(crate) fn place_structure_pool_feature(
-        region: &mut WorldGenRegion<'_>,
+    pub(crate) fn place_structure_pool_feature<L: WorldGenLevel>(
+        level: &mut L,
         registry: &Registry,
         random: &mut WorldgenRandom,
         origin: BlockPos,
@@ -560,7 +559,7 @@ impl FeatureDecorationRunner {
         };
 
         Self::place_placed_feature_from_modifier(
-            region,
+            level,
             registry,
             random,
             origin,

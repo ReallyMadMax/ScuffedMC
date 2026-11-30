@@ -7,17 +7,21 @@ use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use steel_macros::entity_behavior;
+use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::vanilla_damage_type_tags::DamageTypeTag;
-use steel_registry::vanilla_entities;
 use steel_registry::vanilla_entity_data::EndCrystalEntityData;
+use steel_registry::{vanilla_damage_types, vanilla_entities, vanilla_game_events};
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, locks::SyncMutex};
 use steel_utils::{DowncastType, DowncastTypeKey};
 
+use crate::behavior::blocks::FireBlock;
 use crate::entity::damage::DamageSource;
 use crate::entity::{
     Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntitySyncedData, RemovalReason,
+    SharedEntity,
 };
 use crate::world::World;
 use crate::world::explosion::{
@@ -86,6 +90,13 @@ impl EndCrystalEntity {
         *self.entity_data.lock().show_bottom.get()
     }
 
+    /// Vanilla `onDestroyedBy`: tells the world's dragon fight.
+    fn on_destroyed_by(world: &Arc<World>, crystal: Option<&SharedEntity>, source: &DamageSource) {
+        if let (Some(fight), Some(crystal)) = (world.dragon_fight(), crystal) {
+            fight.on_crystal_destroyed(world, crystal, source);
+        }
+    }
+
     const fn nbt_bool(value: bool) -> i8 {
         if value { 1 } else { 0 }
     }
@@ -104,8 +115,25 @@ impl Entity for EndCrystalEntity {
         EntityMovementEmission::None
     }
 
+    /// Vanilla `EndCrystal.tick`: crystals in a dragon fight keep a fire burning under
+    /// them.
     fn tick(self: Arc<Self>) {
-        // TODO: Implement portal handling and fire refresh.
+        self.apply_effects_from_blocks();
+        // TODO: Vanilla also runs `handlePortal` here.
+        let Some(world) = self.level() else {
+            return;
+        };
+        if world.dragon_fight().is_none() {
+            return;
+        }
+        let pos = self.block_position();
+        if world.get_block_state(pos).is_air() {
+            let _ = world.set_block(
+                pos,
+                FireBlock::get_state(&world, pos),
+                UpdateFlags::UPDATE_ALL,
+            );
+        }
     }
 
     /// Vanilla `EndCrystal.hurtServer`: any accepted hit destroys the crystal, so the
@@ -142,15 +170,25 @@ impl Entity for EndCrystalEntity {
             options.damage_source = attacker.map(|attacker| {
                 DamageSource::explosion(crystal.clone(), Some(Arc::clone(attacker)))
             });
-            options.source = crystal;
+            options.source.clone_from(&crystal);
             // The crystal keeps the default block-explosion hooks.
             options.immutable_block_calculator = Some(&DefaultExplosionDamageCalculator);
             world.explode(options);
         }
 
-        // TODO: Notify the dragon fight (`EndCrystal.onDestroyedBy`) here and from `kill`
-        // once the End dragon fight exists.
+        Self::on_destroyed_by(&world, crystal.as_ref(), source);
         true
+    }
+
+    /// Vanilla `kill`: the fight hears of it before the crystal goes.
+    fn kill(&self, _world: &World) {
+        if let Some(world) = self.level() {
+            let crystal = world.get_entity_by_id(self.id());
+            let source = DamageSource::environment(&vanilla_damage_types::GENERIC);
+            Self::on_destroyed_by(&world, crystal.as_ref(), &source);
+        }
+        self.set_removed(RemovalReason::Killed);
+        self.game_event(&vanilla_game_events::ENTITY_DIE);
     }
 
     fn is_pickable(&self) -> bool {
@@ -193,7 +231,6 @@ impl Entity for EndCrystalEntity {
 mod tests {
     use super::*;
 
-    use steel_registry::blocks::block_state_ext::BlockStateExt as _;
     use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_damage_types};
     use steel_utils::ChunkPos;
     use steel_utils::types::UpdateFlags;

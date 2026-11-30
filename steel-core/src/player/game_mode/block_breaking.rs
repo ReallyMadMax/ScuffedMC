@@ -10,6 +10,7 @@ use steel_registry::attribute::AttributeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::equipment::EquipmentSlot;
 use steel_registry::stat::vanilla_stat_types;
+use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{
     REGISTRY, blocks::properties::Direction, item_stack::ItemStack, level_events, vanilla_blocks,
     vanilla_game_events,
@@ -22,6 +23,7 @@ use steel_utils::{
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockLootContext};
 use crate::block_entity::BlockEntity;
+use crate::entity::entities::PiglinAi;
 use crate::entity::{ActiveMobEffect, Entity, LivingEntity};
 use crate::fluid::fluid_state_to_block;
 use crate::player::Player;
@@ -410,6 +412,7 @@ impl BlockBreakingManager {
 
         let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
         let adjusted_state = behavior.player_will_destroy(state, world, pos, player);
+        anger_piglins_guarding(state, world, player);
         world.game_event(
             &vanilla_game_events::BLOCK_DESTROY,
             pos,
@@ -508,7 +511,7 @@ impl BlockBreakingManager {
                     player,
                     world,
                     pos,
-                    adjusted_state,
+                    behavior.player_destroy_drop_state(adjusted_state),
                     &destroyed_with,
                     block_entity.as_deref(),
                 );
@@ -609,8 +612,9 @@ fn get_destroy_progress(player: &Player, block_state: BlockStateId) -> f32 {
     speed / destroy_time / divisor
 }
 
-/// Drops loot for a destroyed block using its loot table.
-fn drop_block_loot(
+/// Drops loot for a destroyed block using its loot table (vanilla
+/// `Block.dropResources(state, level, pos, blockEntity, player, tool)`).
+pub(crate) fn drop_block_loot(
     player: &Player,
     world: &Arc<World>,
     pos: BlockPos,
@@ -640,4 +644,12 @@ fn drop_block_loot(
     BLOCK_BEHAVIORS
         .get_behavior(state.get_block())
         .spawn_after_break(state, world, pos, tool, true);
+}
+
+/// Vanilla `Block.playerWillDestroy`, which every override reaches through `super`:
+/// breaking a block piglins guard angers them.
+fn anger_piglins_guarding(state: BlockStateId, world: &World, player: &Player) {
+    if state.get_block().has_tag(&BlockTag::GUARDED_BY_PIGLINS) {
+        PiglinAi::anger_nearby_piglins(world, player, false);
+    }
 }

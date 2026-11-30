@@ -3,6 +3,7 @@ use std::sync::Arc;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_utils::types::Difficulty;
 
+use crate::entity::ai::brain::memory::{self, MemoryStatus};
 use crate::entity::registry::ENTITIES;
 use crate::entity::{Entity, Mob, RemovalReason, SharedEntity, start_riding_entities};
 use crate::inventory::equipment::EquipmentSlot;
@@ -192,10 +193,12 @@ fn convert_common(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
         to.add_mob_effect(effect);
     }
 
-    if from.is_baby()
-        && let Some(to_ageable) = to.as_ageable_mob()
-    {
-        to_ageable.set_baby(true);
+    if from.is_baby() {
+        // Vanilla `Mob.setBaby`: zombies keep their own baby flag.
+        match to.as_ageable_mob() {
+            Some(to_ageable) => to_ageable.set_baby(true),
+            None => to.set_baby(true),
+        }
     }
 
     if let (Some(old_ageable), Some(converted_ageable)) =
@@ -206,7 +209,14 @@ fn convert_common(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
         converted_ageable.set_forced_age_timer(old_ageable.forced_age_timer());
     }
 
-    // The vanilla `ANGRY_AT` memory copy awaits the Brain foundation.
+    let old_brain = from.living_base().brain();
+    if old_brain.check_memory(&memory::ANGRY_AT, MemoryStatus::Registered)
+        && old_brain.has_memory_value(&memory::ANGRY_AT)
+    {
+        to.living_base()
+            .brain()
+            .set_memory_or_erase(&memory::ANGRY_AT, old_brain.get_memory(&memory::ANGRY_AT));
+    }
 
     if params.preserve_can_pick_up_loot {
         to.set_can_pick_up_loot(from.can_pick_up_loot());
@@ -254,6 +264,7 @@ mod tests {
     use std::sync::Arc;
 
     use glam::DVec3;
+    use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::item_stack::ItemStack;
     use steel_registry::{
         init_vanilla_registry, vanilla_attributes, vanilla_entities, vanilla_items,
@@ -270,11 +281,14 @@ mod tests {
     use crate::entity::entities::PigEntity;
     use crate::entity::mob_effect::ABSORPTION_PER_LEVEL;
     use crate::entity::{
-        AgeableMob, Mob, MobEffectInstance, SharedEntity, init_entities, next_entity_id,
+        AgeableMob, ENTITIES, Mob, MobEffectInstance, SharedEntity, init_entities, next_entity_id,
     };
     use crate::inventory::equipment::EquipmentSlot;
     use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
     use crate::world::World;
+
+    /// A vanilla entity type Steel registers no factory for.
+    const UNREGISTERED: EntityTypeRef = &vanilla_entities::MANNEQUIN;
 
     fn conversion_world() -> TestWorld {
         let world_fixture = fresh_test_world("conversion");
@@ -512,6 +526,7 @@ mod tests {
     fn convert_to_fails_without_a_registered_factory() {
         init_vanilla_registry();
         init_entities();
+        assert!(!ENTITIES.has_factory(UNREGISTERED));
         let world_fixture = conversion_world();
         let world = &world_fixture.world;
         let pig = add_pig(world);
@@ -519,15 +534,11 @@ mod tests {
         let converted = pig
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
-            .convert_to(
-                &vanilla_entities::AXOLOTL,
-                ConversionParams::single(true, true),
-                None,
-            );
+            .convert_to(UNREGISTERED, ConversionParams::single(true, true), None);
 
         assert!(
             converted.is_none(),
-            "no axolotl factory is registered, so conversion cannot happen"
+            "no giant factory is registered, so conversion cannot happen"
         );
         assert!(
             !pig.is_removed(),
@@ -551,11 +562,7 @@ mod tests {
         let converted = source
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
-            .convert_to(
-                &vanilla_entities::AXOLOTL,
-                ConversionParams::single(true, true),
-                None,
-            );
+            .convert_to(UNREGISTERED, ConversionParams::single(true, true), None);
 
         assert!(converted.is_none());
         assert!(
@@ -585,11 +592,7 @@ mod tests {
         let converted = source
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
-            .convert_to(
-                &vanilla_entities::AXOLOTL,
-                ConversionParams::single(true, true),
-                None,
-            );
+            .convert_to(UNREGISTERED, ConversionParams::single(true, true), None);
 
         assert!(converted.is_none());
         assert!(
@@ -620,11 +623,7 @@ mod tests {
         let converted = source
             .downcast_ref::<PigEntity>()
             .expect("pig is concrete")
-            .convert_to(
-                &vanilla_entities::AXOLOTL,
-                ConversionParams::single(true, true),
-                None,
-            );
+            .convert_to(UNREGISTERED, ConversionParams::single(true, true), None);
 
         assert!(converted.is_none());
         assert!(

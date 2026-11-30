@@ -863,6 +863,33 @@ impl EntityBase {
         self.relationships.lock().vehicle()
     }
 
+    /// Queues `passenger` to start riding this entity when it is added to a world with
+    /// its passengers. A mob finalized before it is in a world has no `SharedEntity` of
+    /// itself yet to mount, as vanilla's spider jockey does in `finalizeSpawn`.
+    pub fn queue_spawn_passenger(&self, passenger: SharedEntity) {
+        self.relationships.lock().spawn_passengers.push(passenger);
+    }
+
+    /// Takes the passengers queued by [`Self::queue_spawn_passenger`].
+    #[must_use]
+    pub fn take_spawn_passengers(&self) -> Vec<SharedEntity> {
+        take(&mut self.relationships.lock().spawn_passengers)
+    }
+
+    /// Queues this entity to start riding the fresh `vehicle` when it is added to a world
+    /// with its passengers; `force` skips the boarding rules. A mob finalized before it is
+    /// in a world has no `SharedEntity` of itself yet to mount, as vanilla's husk and
+    /// drowned jockeys do in `finalizeSpawn`.
+    pub fn queue_spawn_vehicle(&self, vehicle: SharedEntity, force: bool) {
+        self.relationships.lock().spawn_vehicle = Some((vehicle, force));
+    }
+
+    /// Takes the vehicle queued by [`Self::queue_spawn_vehicle`].
+    #[must_use]
+    pub fn take_spawn_vehicle(&self) -> Option<(SharedEntity, bool)> {
+        self.relationships.lock().spawn_vehicle.take()
+    }
+
     /// Gets this entity's direct passengers, pruning stale weak references.
     pub fn passengers(&self) -> Vec<SharedEntity> {
         self.relationships.lock().passengers()
@@ -926,6 +953,8 @@ impl EntityBase {
         } else {
             vehicle_relationships.passengers.push(passenger_ref);
         }
+        drop(vehicle_relationships);
+        vehicle.on_passenger_added(passenger.as_ref());
     }
 
     /// Sets the vanilla boarding cooldown in ticks.
@@ -1080,8 +1109,15 @@ impl EntityBase {
         };
 
         if let Some(vehicle) = vehicle {
+            let passenger = vehicle
+                .passengers()
+                .into_iter()
+                .find(|passenger| passenger.id() == self.id);
             vehicle.base().remove_passenger_id(self.id);
             self.set_boarding_cooldown(BOARDING_COOLDOWN);
+            if let Some(passenger) = passenger {
+                vehicle.on_passenger_removed(passenger.as_ref());
+            }
         }
     }
 

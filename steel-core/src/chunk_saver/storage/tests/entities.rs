@@ -146,8 +146,8 @@ fn block_entity_stored_components_survive_chunk_save_load() {
 fn owned_block_entity_load_preserves_stored_components() {
     init_globals();
     assert!(
-        !BLOCK_ENTITIES.has_factory(&vanilla_block_entity_types::LECTERN),
-        "the lectern now has a block entity; pick another unimplemented type for this test"
+        !BLOCK_ENTITIES.has_factory(&vanilla_block_entity_types::COMMAND_BLOCK),
+        "the command block now has a block entity; pick another unimplemented type for this test"
     );
 
     for (entity_type, state) in [
@@ -156,8 +156,8 @@ fn owned_block_entity_load_preserves_stored_components() {
             vanilla_blocks::ENCHANTING_TABLE.default_state(),
         ),
         (
-            &vanilla_block_entity_types::LECTERN,
-            vanilla_blocks::LECTERN.default_state(),
+            &vanilla_block_entity_types::COMMAND_BLOCK,
+            vanilla_blocks::COMMAND_BLOCK.default_state(),
         ),
     ] {
         let mut components = NbtCompound::new();
@@ -422,7 +422,7 @@ fn unsupported_persistent_entity_is_dropped_after_load_and_resave() {
         panic!("forced proto chunk save should prepare");
     };
     let mut unsupported = test_persistent_end_crystal(DVec3::new(5.5, 6.0, 7.5));
-    unsupported.entity_type = vanilla_entities::VILLAGER.key.clone();
+    unsupported.entity_type = vanilla_entities::MANNEQUIN.key.clone();
     prepared.persistent.entities.push(unsupported);
 
     let loaded = ChunkStorage::persistent_to_chunk(
@@ -633,13 +633,13 @@ fn unimplemented_block_entities_preserve_nbt_through_proto_save_load() {
     let pos = ChunkPos::new(0, 0);
     let block_pos = BlockPos::new(4, 4, 6);
     let proto = Chunk::new(single_empty_section(), pos, 0, 16, Weak::new());
-    let banner = REGISTRY
+    let command_block = REGISTRY
         .blocks
-        .get_default_state_id(&vanilla_blocks::WHITE_BANNER);
+        .get_default_state_id(&vanilla_blocks::COMMAND_BLOCK);
     proto.set_block_state_for_generation(
         ChunkStatus::Features,
         block_pos,
-        banner,
+        command_block,
         UpdateFlags::UPDATE_NONE,
     );
 
@@ -650,10 +650,10 @@ fn unimplemented_block_entities_preserve_nbt_through_proto_save_load() {
     components.insert("minecraft:repair_cost", 3_i32);
     nbt.insert("components", components);
     let entity = BLOCK_ENTITIES.create_and_load_owned_or_unimplemented(
-        &vanilla_block_entity_types::BANNER,
+        &vanilla_block_entity_types::COMMAND_BLOCK,
         proto.level_weak(),
         block_pos,
-        banner,
+        command_block,
         nbt,
     );
     assert!(proto.set_block_entity(entity));
@@ -682,7 +682,7 @@ fn unimplemented_block_entities_preserve_nbt_through_proto_save_load() {
     let mut saved = NbtCompound::new();
     assert_eq!(
         loaded_entity.get_type().id(),
-        vanilla_block_entity_types::BANNER.id()
+        vanilla_block_entity_types::COMMAND_BLOCK.id()
     );
     loaded_entity.save_additional(&mut saved);
 

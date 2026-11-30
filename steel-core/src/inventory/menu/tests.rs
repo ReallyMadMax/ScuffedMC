@@ -1,15 +1,17 @@
 use std::sync::Arc;
 
-use super::{MenuBuilder, kinds::BasicKind};
+use smallvec::{SmallVec, smallvec};
+
+use super::{Menu, MenuBehavior, MenuBuilder, MenuKind, kinds::BasicKind};
 use crate::{
     behavior::init_behaviors,
     block_entity::init_block_entities,
     chunk::{Chunk, status::ChunkStatus},
     entity::{Entity as _, entities::ItemEntity},
     inventory::{
-        click::{Click, DragKind, QuickCraft, SwapTarget},
+        click::{Click, DragKind, MouseButton, QuickCraft, SwapTarget},
         container::{Container as _, SimpleContainer},
-        lock::{ContainerLockGuard, ContainerRef},
+        lock::{ContainerId, ContainerLockGuard, ContainerRef},
         slots::{NormalSlot, Slot, SlotStorage},
     },
     player::Player,
@@ -17,10 +19,10 @@ use crate::{
 };
 use glam::DVec3;
 use steel_registry::{
-    init_vanilla_registry, item_stack::ItemStack, vanilla_blocks, vanilla_entities, vanilla_items,
-    vanilla_menu_types,
+    init_vanilla_registry, item_stack::ItemStack, mob_effect::MobEffectRef, vanilla_blocks,
+    vanilla_entities, vanilla_items, vanilla_menu_types,
 };
-use steel_utils::locks::{IntoShared as _, Shared};
+use steel_utils::locks::{IntoShared as _, Shared, SyncMutex};
 use steel_utils::types::{GameType, UpdateFlags};
 use steel_utils::{ChunkPos, Downcast as _, DowncastType, DowncastTypeKey, WorldAabb};
 
@@ -276,4 +278,156 @@ fn partial_swap_overflow_is_discarded_in_creative() {
             )
             .is_empty()
     );
+}
+
+/// Records the containers its menu reports as changed.
+struct RecordingKind {
+    listened: ContainerId,
+    changes: Arc<SyncMutex<Vec<ContainerId>>>,
+}
+
+// SAFETY: This test-only key uniquely identifies `RecordingKind`.
+unsafe impl DowncastType for RecordingKind {
+    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:test/menu/recording_changes");
+}
+
+impl MenuKind for RecordingKind {
+    fn listened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+        smallvec![self.listened]
+    }
+
+    fn slots_changed(
+        &mut self,
+        _behavior: &mut MenuBehavior,
+        _guard: &mut ContainerLockGuard,
+        container: ContainerId,
+        _player: &Player,
+    ) {
+        self.changes.lock().push(container);
+    }
+
+    fn on_rename(&mut self, behavior: &mut MenuBehavior, _name: String, _player: &Player) {
+        if let Ok(mut guard) = behavior.lock_all_containers() {
+            guard.set_changed(self.listened);
+        }
+    }
+
+    fn click_menu_button(
+        &mut self,
+        behavior: &mut MenuBehavior,
+        _button_id: i32,
+        _player: &Player,
+    ) -> bool {
+        if let Ok(mut guard) = behavior.lock_all_containers() {
+            guard.set_changed(self.listened);
+        }
+        true
+    }
+
+    fn on_update_effects(
+        &mut self,
+        _behavior: &mut MenuBehavior,
+        guard: &mut ContainerLockGuard,
+        _primary: Option<MobEffectRef>,
+        _secondary: Option<MobEffectRef>,
+    ) -> bool {
+        guard.set_changed(self.listened);
+        true
+    }
+}
+
+/// A menu over `listened` then `other`, one slot each, recording `listened`'s changes.
+fn recording_menu(
+    listened: &Shared<SimpleContainer>,
+    other: &Shared<SimpleContainer>,
+) -> (Menu, Arc<SyncMutex<Vec<ContainerId>>>) {
+    let changes = Arc::new(SyncMutex::new(Vec::new()));
+    let mut builder = MenuBuilder::new(None, 1);
+    builder.section(Arc::clone(listened), 1);
+    builder.section(Arc::clone(other), 1);
+    let menu = builder.build(RecordingKind {
+        listened: ContainerId::from_arc(listened),
+        changes: Arc::clone(&changes),
+    });
+    (menu, changes)
+}
+
+fn click_slot(menu: &mut Menu, slot: usize, player: &Player) {
+    menu.clicked(
+        Click::Pickup {
+            slot,
+            button: MouseButton::Left,
+        },
+        player,
+    );
+}
+
+#[test]
+fn a_click_reports_each_listened_change_once_even_when_nothing_differs() {
+    init_vanilla_registry();
+    let world_fixture = fresh_test_world("menu_change_reports");
+    let player = TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "Listener", 1).build();
+    let listened = SimpleContainer::new(1).into_shared();
+    let other = SimpleContainer::new(1).into_shared();
+    listened.lock().set_changed();
+    let (mut menu, changes) = recording_menu(&listened, &other);
+    let listened_id = ContainerId::from_arc(&listened);
+
+    click_slot(&mut menu, 1, &player);
+    assert!(
+        changes.lock().is_empty(),
+        "neither other containers nor changes before the menu existed are reported"
+    );
+
+    // An empty-handed click on an empty slot still calls `Slot.setChanged`.
+    click_slot(&mut menu, 0, &player);
+    assert_eq!(*changes.lock(), [listened_id]);
+
+    *menu.behavior_mut().carried_mut() = ItemStack::new(&vanilla_items::STONE);
+    click_slot(&mut menu, 0, &player);
+    assert_eq!(*changes.lock(), [listened_id, listened_id]);
+}
+
+#[test]
+fn a_change_from_outside_the_menu_reaches_it_on_its_next_tick() {
+    init_vanilla_registry();
+    let world_fixture = fresh_test_world("menu_outside_change_reports");
+    let player = TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "Listener", 1).build();
+    let listened = SimpleContainer::new(1).into_shared();
+    let other = SimpleContainer::new(1).into_shared();
+    let (mut first, first_changes) = recording_menu(&listened, &other);
+    let (mut second, second_changes) = recording_menu(&listened, &other);
+
+    click_slot(&mut first, 0, &player);
+    assert_eq!(first_changes.lock().len(), 1);
+    assert!(second_changes.lock().is_empty());
+
+    second.on_tick(&player);
+    assert_eq!(*second_changes.lock(), [ContainerId::from_arc(&listened)]);
+    second.on_tick(&player);
+    assert_eq!(second_changes.lock().len(), 1, "a change is reported once");
+
+    // Like vanilla `SimpleContainer.setItem`, setting a stack reports a change.
+    listened
+        .lock()
+        .set_item(0, ItemStack::new(&vanilla_items::STONE));
+    second.on_tick(&player);
+    assert_eq!(second_changes.lock().len(), 2);
+}
+
+#[test]
+fn kind_hooks_report_their_container_changes_before_returning() {
+    init_vanilla_registry();
+    let world_fixture = fresh_test_world("menu_hook_change_reports");
+    let player = TestPlayerBuilder::new(Arc::clone(&world_fixture.world), "Listener", 1).build();
+    let listened = SimpleContainer::new(1).into_shared();
+    let other = SimpleContainer::new(1).into_shared();
+    let (mut menu, changes) = recording_menu(&listened, &other);
+
+    menu.set_item_name("Renamed", &player);
+    assert_eq!(changes.lock().len(), 1);
+    assert!(menu.click_menu_button(0, &player));
+    assert_eq!(changes.lock().len(), 2);
+    assert!(menu.update_effects(None, None, &player));
+    assert_eq!(changes.lock().len(), 3);
 }

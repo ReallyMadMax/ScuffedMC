@@ -99,8 +99,16 @@ impl DamageHistoryBinding {
     }
 
     pub(crate) fn last_damage_source(&self) -> Option<RecentDamageSource> {
+        self.last_damage_source_within(super::DEFAULT_DAMAGE_SOURCE_TIMEOUT_TICKS)
+    }
+
+    /// The last damage source, unless it is older than `timeout_ticks`.
+    pub(crate) fn last_damage_source_within(
+        &self,
+        timeout_ticks: i64,
+    ) -> Option<RecentDamageSource> {
         let (history, victim) = self.bound_history()?;
-        history.last_damage_source(victim)
+        history.last_damage_source(victim, timeout_ticks)
     }
 
     /// Clears transient history when a target domain's state is restored.

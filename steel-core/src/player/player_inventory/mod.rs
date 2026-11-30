@@ -132,13 +132,29 @@ enum DeferredMenuAction {
 
 type MenuFactory = Box<dyn for<'a> FnOnce(MenuOpenContext<'a>) -> Menu + Send + 'static>;
 
+/// The packet that opens a menu's screen on the client.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "menus open rarely, and a title is the common case"
+)]
+enum MenuScreen {
+    /// Vanilla `ClientboundOpenScreenPacket`: a menu type and a title.
+    Titled(TextComponent),
+    /// Vanilla `ClientboundMountScreenOpenPacket`: a mount's inventory, built from the
+    /// mount's entity and its chest columns.
+    Mount {
+        inventory_columns: i32,
+        entity_id: i32,
+    },
+}
+
 struct PendingMenuOpen {
-    title: TextComponent,
+    screen: MenuScreen,
     create: MenuFactory,
 }
 
 struct PreparedMenu {
-    title: TextComponent,
+    screen: MenuScreen,
     menu: Menu,
 }
 

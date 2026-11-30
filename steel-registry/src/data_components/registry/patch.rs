@@ -115,6 +115,11 @@ impl DataComponentPatch {
         self.entries.remove(&component.key);
     }
 
+    /// Clears the patch entry for `key` (neither set nor removed).
+    pub fn clear_raw(&mut self, key: &Identifier) {
+        self.entries.remove(key);
+    }
+
     /// Gets the patch entry for a key.
     #[must_use]
     pub fn get_entry(&self, key: &Identifier) -> Option<&ComponentPatchEntry> {

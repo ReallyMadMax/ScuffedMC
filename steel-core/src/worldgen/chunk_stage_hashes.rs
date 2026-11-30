@@ -52,6 +52,7 @@ type FeatureHolderMap = Arc<FxHashMap<(i32, i32), Arc<ChunkHolder>>>;
 
 struct FeatureGenerationInputs<'a> {
     holders: &'a FeatureHolderMap,
+    world: &'a Arc<World>,
     context: &'a Arc<WorldGenContext>,
     generator: &'a Arc<ChunkGeneratorType>,
     feature_step: &'a ChunkStep,
@@ -994,6 +995,7 @@ fn generate_features_for_positions(
             .generator
             .create_worldgen_region_random(inputs.seed as i64, center);
         let mut region = crate::worldgen::WorldGenRegion::new(
+            inputs.world,
             inputs.context,
             inputs.feature_step,
             &cache,
@@ -1457,7 +1459,7 @@ fn chunk_stage_hashes_inner() {
                 let Some(holders) = &feature_holders else {
                     panic!("features stage missing chunk holders");
                 };
-                let Some(context) = &feature_context else {
+                let (Some(world), Some(context)) = (&feature_world, &feature_context) else {
                     panic!("features stage missing worldgen context");
                 };
                 let feature_stage_positions = stage_entries
@@ -1469,6 +1471,7 @@ fn chunk_stage_hashes_inner() {
                     &mut generated_feature_positions,
                     FeatureGenerationInputs {
                         holders,
+                        world,
                         context,
                         generator: &generator,
                         feature_step,
@@ -1480,7 +1483,7 @@ fn chunk_stage_hashes_inner() {
                 let Some(holders) = &feature_holders else {
                     panic!("light stage missing chunk holders");
                 };
-                let Some(context) = &feature_context else {
+                let (Some(world), Some(context)) = (&feature_world, &feature_context) else {
                     panic!("light stage missing worldgen context");
                 };
 
@@ -1489,6 +1492,7 @@ fn chunk_stage_hashes_inner() {
                     &mut generated_feature_positions,
                     FeatureGenerationInputs {
                         holders,
+                        world,
                         context,
                         generator: &generator,
                         feature_step,
@@ -1506,6 +1510,7 @@ fn chunk_stage_hashes_inner() {
                     &mut generated_feature_positions,
                     FeatureGenerationInputs {
                         holders,
+                        world,
                         context,
                         generator: &generator,
                         feature_step,

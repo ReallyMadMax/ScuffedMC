@@ -8,6 +8,8 @@ use std::sync::OnceLock;
 use rustc_hash::FxHashMap;
 use steel_utils::Identifier;
 
+use crate::RegistryTags;
+
 pub mod data;
 
 pub use data::*;
@@ -30,6 +32,7 @@ pub type ConfiguredFeatureEntryRef = &'static ConfiguredFeature;
 pub struct ConfiguredFeatureRegistry {
     features_by_id: Vec<ConfiguredFeatureEntryRef>,
     features_by_key: FxHashMap<Identifier, usize>,
+    tags: RegistryTags,
     allows_registering: bool,
 }
 
@@ -40,6 +43,7 @@ impl ConfiguredFeatureRegistry {
         Self {
             features_by_id: Vec::new(),
             features_by_key: FxHashMap::default(),
+            tags: RegistryTags::default(),
             allows_registering: true,
         }
     }
@@ -81,6 +85,12 @@ crate::impl_registry_ext!(
     ConfiguredFeature,
     features_by_id,
     features_by_key
+);
+
+crate::impl_tagged_registry!(
+    ConfiguredFeatureRegistry,
+    features_by_key,
+    "configured feature"
 );
 
 crate::impl_registry_entry_eq!(ConfiguredFeature);
@@ -247,5 +257,49 @@ impl crate::RegistryEntry for BlockStateProvider {
 
     fn try_id(&self) -> Option<usize> {
         self.id.get().copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Registry, RegistryExt, TaggedRegistryExt};
+
+    use super::*;
+
+    #[test]
+    fn vanilla_feature_tags_are_registered() {
+        let registry = Registry::new_vanilla();
+        let tag = Identifier::vanilla_static("can_spawn_from_bone_meal");
+        let features = registry.configured_features.get_tag(&tag);
+        assert!(features.as_ref().is_some_and(|entries| {
+            entries
+                .iter()
+                .any(|feature| feature.key == Identifier::vanilla_static("flower_plain"))
+        }));
+    }
+
+    #[test]
+    fn placed_feature_lists_its_feature_then_sub_features() {
+        let registry = Registry::new_vanilla();
+        let Some(trees) = registry
+            .placed_features
+            .by_key(&Identifier::vanilla_static("trees_plains"))
+        else {
+            panic!("trees_plains is a vanilla placed feature");
+        };
+        let mut keys = Vec::new();
+        trees.data.for_each_feature(&mut |feature| match feature {
+            ConfiguredFeatureRef::Reference(entry) => keys.push(entry.key.path.to_string()),
+            ConfiguredFeatureRef::Inline(_) => keys.push(String::from("<inline>")),
+        });
+        assert_eq!(
+            keys,
+            [
+                "trees_plains",
+                "fancy_oak_bees_005",
+                "fallen_oak_tree",
+                "oak_bees_005"
+            ]
+        );
     }
 }

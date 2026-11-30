@@ -1,13 +1,16 @@
 //! Typed, plugin-extensible recipe registries and vanilla recipe data.
 
+mod brewing;
 mod crafting;
 mod ingredient;
 mod properties;
+mod property_set;
 mod registry;
 mod single_item;
 mod smithing;
 mod types;
 
+pub use brewing::{BrewingInput, BrewingRecipe, PotionIngredient};
 pub use crafting::{
     BannerDuplicateRecipe, BookCloningRecipe, CraftingInput, CraftingRecipe, DecoratedPotRecipe,
     DyeRecipe, FireworkRocketRecipe, FireworkStarFadeRecipe, FireworkStarRecipe, ImbueRecipe,
@@ -20,6 +23,7 @@ pub use properties::{
     RecipeBookCategoryKind, RecipeBookCategoryRef, RecipeBookCategoryRegistry,
     RecipeBookProperties, RecipeProperties, vanilla_recipe_book_categories,
 };
+pub use property_set::{RecipePropertySet, StonecutterRecipeRef, vanilla_recipe_property_sets};
 pub use registry::{
     CachedRecipeCheck, RecipeRegistry, TypedRecipeRef, TypedRecipeSet, UntypedRecipeRef,
 };

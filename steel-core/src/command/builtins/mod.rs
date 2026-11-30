@@ -1,11 +1,15 @@
 //! Steel-owned built-in command declarations.
 
 pub mod advancement;
+mod attribute;
+mod block_region;
 mod clear;
+mod clone;
 mod damage;
 mod defaultgamemode;
 mod difficulty;
 mod domain;
+mod effect;
 mod emote;
 mod enchant;
 mod execute;
@@ -20,19 +24,24 @@ mod kick;
 mod kill;
 mod list;
 mod locate;
+mod msg;
 mod operator;
+mod particle;
 mod perf;
 mod perms;
 mod playsound;
 mod position;
 mod reload;
 mod return_command;
+mod ride;
 mod say;
 mod seed;
 mod setblock;
 mod setidletimeout;
 mod setworldspawn;
 mod spawnpoint;
+mod spectate;
+mod spreadplayers;
 mod stop;
 mod stopsound;
 mod summon;
@@ -78,12 +87,15 @@ pub(crate) fn create_registered_dispatcher(
     builder.declare_permission(perms::GROUP_ALL_PERMISSION)?;
     builder.declare_permission(perms::METADATA_PERMISSION)?;
     builder.register(advancement::registration())?;
+    builder.register(attribute::registration())?;
     builder.register(clear::registration())?;
+    builder.register(clone::registration())?;
     builder.register(operator::deop_registration())?;
     builder.register(damage::registration())?;
     builder.register(defaultgamemode::registration())?;
     builder.register(difficulty::registration())?;
     builder.register(domain::registration())?;
+    builder.register(effect::registration())?;
     builder.register(emote::registration())?;
     builder.register(enchant::registration())?;
     builder.register(execute::registration())?;
@@ -97,16 +109,21 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(kill::registration())?;
     builder.register(list::registration())?;
     builder.register(locate::registration())?;
+    builder.register(msg::registration())?;
     builder.register(operator::op_registration())?;
+    builder.register(particle::registration())?;
     builder.register(perf::registration())?;
     builder.register(perms::registration())?;
     builder.register(playsound::registration())?;
     builder.register(reload::registration())?;
     builder.register(return_command::registration())?;
+    builder.register(ride::registration())?;
     builder.register(say::registration())?;
     builder.register(seed::registration())?;
     builder.register(setblock::registration())?;
     builder.register(spawnpoint::registration())?;
+    builder.register(spectate::registration())?;
+    builder.register(spreadplayers::registration())?;
     builder.register(setidletimeout::registration())?;
     builder.register(setworldspawn::registration())?;
     builder.register(stop::registration())?;
@@ -168,12 +185,15 @@ mod tests {
             names,
             [
                 "advancement",
+                "attribute",
                 "clear",
+                "clone",
                 "deop",
                 "damage",
                 "defaultgamemode",
                 "difficulty",
                 "domain",
+                "effect",
                 "me",
                 "enchant",
                 "execute",
@@ -188,16 +208,23 @@ mod tests {
                 "kill",
                 "list",
                 "locate",
+                "msg",
+                "tell",
+                "w",
                 "op",
+                "particle",
                 "perf",
                 "perms",
                 "playsound",
                 "reload",
                 "return",
+                "ride",
                 "say",
                 "seed",
                 "setblock",
                 "spawnpoint",
+                "spectate",
+                "spreadplayers",
                 "setidletimeout",
                 "setworldspawn",
                 "stop",

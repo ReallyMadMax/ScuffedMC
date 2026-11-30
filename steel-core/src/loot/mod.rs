@@ -7,6 +7,7 @@
 mod behavior_registry;
 mod container;
 mod context;
+mod context_providers;
 mod entries;
 mod modifiers;
 mod output;
@@ -19,11 +20,13 @@ mod world_random;
 pub use behavior_registry::{LootTableBehaviorRegistry, LootTableFunction};
 pub use container::GeneratedLoot;
 pub use context::*;
+pub use context_providers::{resolve_context_float, resolve_context_int};
 pub use entries::LootCandidate;
 pub use output::{LootModifier, LootOutput, with_modifier};
 pub use table::{LootTable, LootTableRef};
 pub use table_registry::{LOOT_TABLES, LootTableRegistry};
 pub use vanilla::vanilla_loot_tables;
+pub use vanilla::{vanilla_trade_sets, vanilla_villager_trades};
 
 use steel_utils::Identifier;
 

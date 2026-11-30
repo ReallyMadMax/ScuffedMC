@@ -8,6 +8,8 @@ use rustc_hash::FxHashMap;
 use steel_utils::Identifier;
 
 use crate::RegistryTags;
+use crate::entity_type::MobCategory;
+use crate::mob_spawn_settings::SpawnerList;
 
 /// A registered worldgen structure definition.
 ///
@@ -34,6 +36,14 @@ pub struct StructureData {
 }
 
 impl StructureData {
+    /// Vanilla `spawnOverrides().get(category)`.
+    #[must_use]
+    pub fn spawn_override(&self, category: MobCategory) -> Option<&StructureSpawnOverrideData> {
+        self.spawn_overrides
+            .iter()
+            .find(|spawn_override| spawn_override.category == category)
+    }
+
     /// Vanilla inflates the structure start bounding box by 12 for every terrain
     /// adaptation mode except `none`.
     #[must_use]
@@ -174,28 +184,15 @@ pub enum StructureSpawnBoundingBox {
     Piece,
 }
 
-/// A structure mob spawn override for one mob category.
+/// Vanilla `StructureSpawnOverride`: the spawns a structure offers for one mob category.
 #[derive(Debug, Clone)]
 pub struct StructureSpawnOverrideData {
-    /// Mob category name, e.g. `monster`.
-    pub category: String,
+    /// The overridden category.
+    pub category: MobCategory,
     /// Bounding box mode.
     pub bounding_box: StructureSpawnBoundingBox,
     /// Weighted spawns for this override.
-    pub spawns: Vec<StructureSpawnerData>,
-}
-
-/// Spawn entry inside a structure spawn override.
-#[derive(Debug, Clone)]
-pub struct StructureSpawnerData {
-    /// Entity type id.
-    pub entity_type: Identifier,
-    /// Spawn weight.
-    pub weight: i32,
-    /// Minimum group size.
-    pub min_count: i32,
-    /// Maximum group size.
-    pub max_count: i32,
+    pub spawns: SpawnerList,
 }
 
 /// Type-specific structure config.

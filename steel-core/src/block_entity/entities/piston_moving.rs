@@ -9,7 +9,7 @@ use simdnbt::owned::NbtCompound;
 use steel_registry::blocks::behavior::PushReaction;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::{BlockStateProperties, Direction, PistonType};
-use steel_registry::{vanilla_block_entity_types, vanilla_blocks};
+use steel_registry::{REGISTRY, vanilla_block_entity_types, vanilla_blocks};
 use steel_utils::axis::Axis;
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
@@ -20,7 +20,6 @@ use steel_utils::{
 };
 
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionBoxes, BlockCollisionContext};
-use crate::block_entity::block_state_nbt;
 use crate::block_entity::{BlockEntity, BlockEntityBase, BlockEntityLifecycleExt as _};
 use crate::entity::{Entity, SharedEntity};
 use crate::physics::MoverType;
@@ -609,8 +608,8 @@ impl BlockEntity for PistonMovingBlockEntity {
         let view = NbtCompoundView::from(nbt);
         let mut moving = self.moving.lock();
         moving.moved_state = view
-            .compound("blockState")
-            .and_then(block_state_nbt::load)
+            .get("blockState")
+            .and_then(|state| REGISTRY.blocks.state_from_nbt(state).ok())
             .unwrap_or_else(|| vanilla_blocks::AIR.default_state());
         moving.direction = PistonMovingState::direction_from_legacy_id(
             view.get("facing")
@@ -625,7 +624,10 @@ impl BlockEntity for PistonMovingBlockEntity {
 
     fn save_additional(&self, nbt: &mut NbtCompound) {
         let moving = self.moving.lock();
-        nbt.insert("blockState", block_state_nbt::save(moving.moved_state));
+        nbt.insert(
+            "blockState",
+            REGISTRY.blocks.state_to_nbt(moving.moved_state),
+        );
         nbt.insert(
             "facing",
             PistonMovingState::direction_legacy_id(moving.direction),

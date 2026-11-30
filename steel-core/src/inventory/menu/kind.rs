@@ -19,6 +19,12 @@ use crate::inventory::click::{Click, ClickOutcome, QuickCraft};
 /// Per-menu behavior that isn't shared: recompute-on-change, validity, close
 /// cleanup, and the optional shift-click override.
 ///
+/// Like vanilla, a kind recomputes only when told a container changed: the
+/// containers it listens to report their changes (see
+/// [`Container::menu_change_count`](crate::inventory::container::Container::menu_change_count)),
+/// and the menu hands each reported change to [`Self::slots_changed`] once the
+/// operation that made it is done, before anything reads the result again.
+///
 /// Menu transitions requested while a hook owns mutable access to the current
 /// menu are applied after that hook returns.
 ///
@@ -30,8 +36,41 @@ pub trait MenuKind: ErasedType + Send + Sync {
     fn opened_containers(&self) -> SmallVec<[ContainerId; 2]> {
         SmallVec::new()
     }
-    /// Recompute recipe-driven slots after a click touched a real slot.
+    /// The containers whose reported changes reach [`Self::slots_changed`], like the
+    /// containers vanilla builds to call back their menu's `slotsChanged`. Each must
+    /// be one of the menu's containers.
+    fn listened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+        SmallVec::new()
+    }
+
+    /// Vanilla `slotsChanged(container)`: `container` reported a change, either one
+    /// of [`Self::listened_containers`] or the one a direct
+    /// [`Menu::slots_changed`](crate::inventory::menu::Menu::slots_changed) call names.
+    ///
+    /// It may change results but not the listened inputs, as vanilla menus do.
     fn slots_changed(
+        &mut self,
+        _behavior: &mut MenuBehavior,
+        _guard: &mut ContainerLockGuard,
+        _container: ContainerId,
+        _player: &Player,
+    ) {
+    }
+
+    /// Vanilla `ContainerListener.slotChanged` for a menu listening to its own slots
+    /// (`CrafterMenu`): runs whenever the menu broadcasts, before changed slots are
+    /// synced, so the kind can react to any slot that differs from the last broadcast.
+    fn on_broadcast(
+        &mut self,
+        _behavior: &mut MenuBehavior,
+        _guard: &mut ContainerLockGuard,
+        _player: &Player,
+    ) {
+    }
+
+    /// Runs after every click, once its container changes reached
+    /// [`Self::slots_changed`]. Steel-only; vanilla menus have no such hook.
+    fn after_click(
         &mut self,
         _behavior: &mut MenuBehavior,
         _guard: &mut ContainerLockGuard,

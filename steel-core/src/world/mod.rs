@@ -19,8 +19,11 @@ use crate::chunk::light::{
 };
 use crate::chunk::status::ChunkStatus;
 use crate::entity::damage::DamageHistory;
+use crate::entity::entities::WanderingTraderSpawner;
+use crate::entity::raid::Raids;
 use crate::poi::OccupationStatus;
 use crate::portal::WorldChangeRequest;
+use crate::world::dragon_fight::EnderDragonFight;
 use crate::world::game_event::{
     GameEventContext, GameEventDispatcher, GameEventListenerCount, GameEventListenerStorage,
     SharedGameEventListener,
@@ -44,14 +47,15 @@ use steel_protocol::{
 };
 
 use crate::loot::{LootContext, random_sequences::RandomSequences};
+use crate::map::MapDataStorage;
 use rustc_hash::{FxHashMap, FxHashSet};
 use simdnbt::owned::NbtCompound;
 use steel_registry::biome::{BiomeRef, TemperatureModifier};
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{Axis, BlockStateProperties, Direction};
 use steel_registry::blocks::shapes::{
-    BooleanOp, OffsetVoxelShape, SupportType, VoxelShape, is_offset_face_full, is_shape_full_block,
-    join_is_not_empty,
+    BooleanOp, OffsetVoxelShape, SupportType, VoxelShape, is_face_full, is_offset_face_full,
+    is_shape_full_block, join_is_not_empty,
 };
 use steel_registry::fluid::{FluidRef, FluidState};
 use steel_registry::game_events::GameEventRef;
@@ -109,13 +113,17 @@ use crate::{
 
 mod block_entity_ticker;
 mod block_event;
+pub mod block_pattern;
 mod block_region;
 mod block_updates;
 mod border;
+pub mod boss_event;
 mod broadcasts;
 pub(crate) mod clock;
+pub(crate) mod custom_spawner;
 mod difficulty;
 mod domain_entity_directory;
+pub mod dragon_fight;
 mod entity_management;
 mod environment;
 mod events;
@@ -124,19 +132,26 @@ pub mod explosion;
 pub mod game_event;
 mod level_effects;
 mod level_reader;
+mod lightning;
+mod maps;
+pub(crate) mod natural_spawner;
 mod player_index;
 pub(crate) mod player_spawn_finder;
 mod portals;
 mod properties;
 mod raycast;
 mod redstone;
+mod server_level_accessor;
 mod signal_getter;
 mod sleep;
 mod sleep_status;
 mod spawn;
+mod structure_manager;
 pub mod tick_scheduler;
+mod village;
 mod weather;
 mod world_entities;
+mod world_gen_level;
 
 #[cfg(test)]
 mod tests;
@@ -164,11 +179,13 @@ pub(crate) use explosion::{ExplosionBlockReader, ImmutableExplosionBlockCalculat
 pub use level_reader::{LevelAccessor, LevelReader, ScheduledTickAccess};
 pub use player_index::{PlayerAreaMap, PlayerMap};
 pub use raycast::{ClipBlockShape, ClipFluid, ClipHitResult, RaytraceAction};
+pub use server_level_accessor::ServerLevelAccessor;
 #[cfg(test)]
 pub(crate) use signal_getter::get_best_neighbor_signal;
 pub use signal_getter::{SignalGetter, SignalQueryContext};
 pub(crate) use signal_getter::{get_control_input_signal, get_signal, is_redstone_conductor};
 pub use tick_scheduler::ScheduledTick;
+pub use world_gen_level::WorldGenLevel;
 
 #[cfg(test)]
 use level_effects::sound_is_within_range;
@@ -271,7 +288,15 @@ pub struct World {
     /// Per-world saved data storage.
     pub(crate) saved_data: SavedDataManager,
     pub(crate) random_sequences: SyncRwLock<Option<Arc<RandomSequences>>>,
+    /// The domain's map storage, bound when the domain's maps are loaded.
+    pub(crate) maps: SyncRwLock<Option<Arc<MapDataStorage>>>,
     pub(crate) loot_random: SyncMutex<RandomSource>,
+    /// Vanilla's overworld-only `WanderingTraderSpawner`; `None` in other dimensions.
+    pub(crate) wandering_trader_spawner: SyncMutex<Option<WanderingTraderSpawner>>,
+    /// Vanilla `ServerLevel.raids`.
+    pub raids: Raids,
+    /// Vanilla `ServerLevel.dragonFight`: only dimensions with a dragon fight have one.
+    dragon_fight: Option<EnderDragonFight>,
     /// Runtime world border state.
     world_border: SyncMutex<WorldBorder>,
     /// Vanilla sleeping player counts for night-skip checks.
@@ -327,6 +352,11 @@ pub struct World {
     /// Live multipart sub-entities by session ID (vanilla `ServerLevel.dragonParts`), kept
     /// out of the entity manager.
     entity_parts: SyncMutex<FxHashMap<i32, Arc<dyn PartEntity>>>,
+    /// Vanilla `MinecraftServer.effectiveRespawnData` for this world's domain, which the
+    /// server refreshes before every tick.
+    effective_respawn_data: SyncRwLock<RespawnData>,
+    /// Vanilla `ServerChunkCache.spawnEnemies`, set by [`Self::update_mob_spawning_flags`].
+    spawn_enemies: AtomicBool,
 }
 
 impl World {
@@ -362,6 +392,10 @@ impl World {
         .await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the world is built in one literal that initializes every field"
+    )]
     pub(crate) async fn new_with_config_and_encoding_pool(
         chunk_runtime: Arc<Runtime>,
         key: Identifier,
@@ -404,6 +438,14 @@ impl World {
             level_data.save().await?;
         }
         let ticket_storage = ChunkTicketStorage::load(&saved_data, &key).await;
+        let wandering_trader_spawner =
+            WanderingTraderSpawner::load(&saved_data, dimension_type).await;
+        let raids = Raids::load(&saved_data).await;
+        let dragon_fight = if dimension_type.has_ender_dragon_fight {
+            Some(EnderDragonFight::load(&saved_data, seed).await)
+        } else {
+            None
+        };
         let world_border = WorldBorder::new(level_data.data().world_border)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         // let generator = Arc::new(ChunkGeneratorType::Flat(FlatChunkGenerator::new(
@@ -416,6 +458,7 @@ impl World {
         //         .get_default_state_id(vanilla_blocks::GRASS_BLOCK), // Grass Block
         // )));
 
+        let effective_respawn_data = level_data.data().respawn_data_or_local(&key);
         let mut weather = Weather::default();
         if level_data.is_raining() {
             weather.rain_level = 1.0;
@@ -451,6 +494,7 @@ impl World {
                 level_data: SyncRwLock::new(level_data),
                 saved_data,
                 random_sequences: SyncRwLock::new(None),
+                maps: SyncRwLock::new(None),
                 loot_random: SyncMutex::new(RandomSource::Legacy(LegacyRandom::from_seed(
                     rand::random(),
                 ))),
@@ -482,6 +526,11 @@ impl World {
                 poi_storage: SyncMutex::new(PointOfInterestStorage::new()),
                 pending_world_changes: SyncMutex::new(Vec::new()),
                 entity_parts: SyncMutex::new(FxHashMap::default()),
+                effective_respawn_data: SyncRwLock::new(effective_respawn_data),
+                spawn_enemies: AtomicBool::new(true),
+                wandering_trader_spawner: SyncMutex::new(wandering_trader_spawner),
+                raids,
+                dragon_fight,
             }
         }))
     }
@@ -506,6 +555,12 @@ impl World {
         {
             Ok(()) => log::info!("World {} saved chunk ticket data successfully", self.key),
             Err(e) => log::error!("Failed to save world chunk ticket data: {e}"),
+        }
+
+        WanderingTraderSpawner::save(&self.saved_data, &self.wandering_trader_spawner).await;
+        self.raids.save(&self.saved_data).await;
+        if let Some(fight) = &self.dragon_fight {
+            fight.save(&self.saved_data).await;
         }
 
         match self.save_all_chunks().await {
@@ -596,6 +651,12 @@ impl World {
         self.handling_tick.store(false, Ordering::Relaxed);
 
         self.tick_removed_players();
+
+        // Vanilla ticks the dragon fight right before the entities.
+        if runs_normally && let Some(fight) = &self.dragon_fight {
+            let _span = tracing::trace_span!("dragon_fight").entered();
+            fight.tick(self);
+        }
 
         let entity_tick = {
             let _span = tracing::trace_span!("entity_tick").entered();
@@ -696,6 +757,11 @@ impl World {
                         };
                         self.broadcast_to_entity_trackers_encoded(entity_id, encoded, None);
                     },
+                    framed_map: |entity: SharedEntity| {
+                        if let Some(frame) = entity.as_item_frame() {
+                            self.send_framed_map_updates(frame);
+                        }
+                    },
                 },
             );
         }
@@ -717,6 +783,35 @@ impl World {
     pub async fn save_all_chunks(&self) -> io::Result<usize> {
         self.chunk_map.save_all_chunks().await
     }
+
+    /// Vanilla `ServerLevel.getDragonFight`.
+    #[must_use]
+    pub const fn dragon_fight(&self) -> Option<&EnderDragonFight> {
+        self.dragon_fight.as_ref()
+    }
+
+    /// Vanilla `Level.loadedAndEntityCanStandOnFace`: `pos` is loaded and its `face` is
+    /// a full face of the collision shape `entity` meets.
+    pub(crate) fn loaded_and_entity_can_stand_on_face(
+        &self,
+        pos: BlockPos,
+        entity: &dyn Entity,
+        face: Direction,
+    ) -> bool {
+        if !self.is_in_valid_bounds(pos) || !self.is_full_chunk_loaded_at(pos) {
+            return false;
+        }
+        let state = self.get_block_state(pos);
+        let shape = BLOCK_BEHAVIORS
+            .get_behavior(state.get_block())
+            .get_collision_shape(
+                state,
+                self,
+                pos,
+                BlockCollisionContext::entity(entity.position().y, entity.is_descending()),
+            );
+        is_face_full(shape, face)
+    }
 }
 
 impl LevelReader for World {
@@ -726,6 +821,10 @@ impl LevelReader for World {
 
     fn get_block_entity(&self, pos: BlockPos) -> Option<SharedBlockEntity> {
         Self::get_block_entity(self, pos)
+    }
+
+    fn has_chunk_at(&self, pos: BlockPos) -> bool {
+        self.is_full_chunk_loaded_at(pos)
     }
 
     fn is_face_sturdy_for(
@@ -787,6 +886,10 @@ impl LevelReader for Arc<World> {
 
     fn get_block_entity(&self, pos: BlockPos) -> Option<SharedBlockEntity> {
         self.as_ref().get_block_entity(pos)
+    }
+
+    fn has_chunk_at(&self, pos: BlockPos) -> bool {
+        self.as_ref().is_full_chunk_loaded_at(pos)
     }
 
     fn is_face_sturdy_for(

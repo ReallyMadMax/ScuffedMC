@@ -10,8 +10,10 @@
 //!
 //! The block + entity move-vector raycast mirrors `ProjectileUtil`.
 
+mod arrow;
 mod fireball;
 mod hurting;
+mod mob_arrow;
 mod throwable;
 mod throwable_item;
 mod thrown_potion;
@@ -28,7 +30,7 @@ use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
 use steel_math::trig;
-use steel_math::{DEG_TO_RAD, DEGREE_180, DEGREE_360, RAD_TO_DEG_F64};
+use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_180, DEGREE_360, RAD_TO_DEG_F64};
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::data_components::AdventureModePredicate;
 use steel_registry::item_stack::ItemStack;
@@ -56,8 +58,16 @@ use super::{
     BUBBLE_COLUMN_INSIDE_UP_ACCELERATION,
 };
 
+pub use arrow::{
+    ARROW_BASE_DAMAGE, ARROW_GRAVITY, AbstractArrow, AbstractArrowSyncedData, ArrowBase,
+    ArrowPickup, DESPAWN_LIFE, HasAbstractArrowData, SHAKE_TIME, WATER_INERTIA,
+};
 pub use fireball::Fireball;
-pub use hurting::{AbstractHurtingProjectile, HurtingProjectileBase, INITIAL_ACCELERATION_POWER};
+pub use hurting::{
+    AbstractHurtingProjectile, DEFAULT_INERTIA, HurtingProjectileBase, INITIAL_ACCELERATION_POWER,
+};
+pub(crate) use mob_arrow::apply_on_projectile_spawned;
+pub use mob_arrow::{get_mob_arrow, get_weapon_holding_hand};
 pub use throwable::ThrowableProjectile;
 pub use throwable_item::ThrowableItemProjectile;
 pub use thrown_potion::{
@@ -110,6 +120,37 @@ pub struct EntityHitResult {
     pub entity: SharedEntity,
     /// The world-space location of the hit.
     pub location: DVec3,
+}
+
+/// Vanilla `ProjectileUtil.rotateTowardsMovement`: lerps `entity`'s rotation from its old
+/// rotation toward its movement direction.
+pub(crate) fn rotate_towards_movement(entity: &dyn Entity, rotation_speed: f32) {
+    let movement = entity.velocity();
+    if movement.length_squared() == 0.0 {
+        return;
+    }
+    let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
+    let yaw = (trig::atan2(movement.z, movement.x) * RAD_TO_DEG_F64) as f32 + DEGREE_90;
+    let pitch = (trig::atan2(horizontal, movement.y) * RAD_TO_DEG_F64) as f32 - DEGREE_90;
+
+    let (mut yaw_old, mut pitch_old) = entity.base().old_rotation();
+    while pitch - pitch_old < -DEGREE_180 {
+        pitch_old -= DEGREE_360;
+    }
+    while pitch - pitch_old >= DEGREE_180 {
+        pitch_old += DEGREE_360;
+    }
+    while yaw - yaw_old < -DEGREE_180 {
+        yaw_old -= DEGREE_360;
+    }
+    while yaw - yaw_old >= DEGREE_180 {
+        yaw_old += DEGREE_360;
+    }
+    entity.base().set_old_rotation((yaw_old, pitch_old));
+    entity.set_rotation((
+        yaw_old + rotation_speed * (yaw - yaw_old),
+        pitch_old + rotation_speed * (pitch - pitch_old),
+    ));
 }
 
 /// Vanilla projectile deflection behaviors (`ProjectileDeflection`).
@@ -260,8 +301,15 @@ pub trait Projectile: Entity + ProjectileEventSource {
         self.projectile_base().state.lock().owner = owner.map(EntityReference::from_uuid);
     }
 
-    /// Sets the owning entity and caches its live reference.
+    /// Sets the owning entity and caches its live reference (vanilla
+    /// `Projectile.setOwner(Entity)`).
     fn set_owner_entity(&self, owner: Option<&SharedEntity>) {
+        self.projectile_set_owner_entity(owner);
+    }
+
+    /// Base vanilla `Projectile.setOwner(Entity)`, for overrides of
+    /// [`Projectile::set_owner_entity`].
+    fn projectile_set_owner_entity(&self, owner: Option<&SharedEntity>) {
         self.projectile_base().state.lock().owner = owner.map(EntityReference::from_entity);
     }
 
@@ -270,6 +318,11 @@ pub trait Projectile: Entity + ProjectileEventSource {
         if let Some(reference) = &self.projectile_base().state.lock().owner {
             reference.cache_entity(owner);
         }
+    }
+
+    /// Vanilla `Projectile.owner`: the stored owner reference.
+    fn projectile_owner_reference(&self) -> Option<EntityReference> {
+        self.projectile_base().state.lock().owner.clone()
     }
 
     /// Returns the owner UUID, if any.
@@ -435,6 +488,11 @@ pub trait Projectile: Entity + ProjectileEventSource {
     /// Sets this projectile's velocity and facing rotation toward `direction`
     /// at `power`, with random spread scaled by `uncertainty`.
     fn shoot(&self, direction: DVec3, power: f32, uncertainty: f32) {
+        self.projectile_shoot(direction, power, uncertainty);
+    }
+
+    /// Base vanilla `Projectile.shoot`, for overrides of [`Projectile::shoot`].
+    fn projectile_shoot(&self, direction: DVec3, power: f32, uncertainty: f32) {
         let movement = self.get_movement_to_shoot(direction, power, uncertainty);
         self.set_velocity(movement);
         self.mark_velocity_sync();
@@ -625,14 +683,7 @@ pub trait Projectile: Entity + ProjectileEventSource {
                     &EntityTypeTag::REDIRECTABLE_PROJECTILE,
                 ) && let Some(projectile) = entity_hit.entity.as_projectile()
                 {
-                    let owner_entity = self.get_owner();
-                    let owner = self.projectile_base().state.lock().owner.clone();
-                    projectile.deflect(
-                        ProjectileDeflection::AimDeflect,
-                        owner_entity.as_deref(),
-                        owner,
-                        true,
-                    );
+                    self.on_redirect_projectile(projectile);
                 }
                 Arc::clone(&self).on_hit_entity(&entity_hit.entity, entity_hit.location);
                 if let Some(world) = world {
@@ -655,6 +706,19 @@ pub trait Projectile: Entity + ProjectileEventSource {
                 }
             }
         }
+    }
+
+    /// Vanilla `Projectile.onRedirectProjectile`: a redirectable projectile this one
+    /// hits is aimed along the owner's look.
+    fn on_redirect_projectile(&self, hit_projectile: &dyn Projectile) {
+        let owner_entity = self.get_owner();
+        let owner = self.projectile_owner_reference();
+        hit_projectile.deflect(
+            ProjectileDeflection::AimDeflect,
+            owner_entity.as_deref(),
+            owner,
+            true,
+        );
     }
 
     /// Vanilla `Projectile.onHitEntity` (no-op by default).
@@ -873,7 +937,7 @@ pub fn get_hit_result_on_view_vector(
 
 /// Vanilla `ProjectileUtil.getEntityHitResult` (entity-margin overload): returns
 /// the nearest entity whose inflated box the segment `from -> to` enters.
-fn get_entity_hit_result(
+pub(crate) fn get_entity_hit_result(
     world: &World,
     from: DVec3,
     to: DVec3,
@@ -900,6 +964,101 @@ fn get_entity_hit_result(
     }
 
     nearest
+}
+
+/// Vanilla `ProjectileUtil.getManyEntityHitResult` with `includeFromEntity` and
+/// `projectSurfaceHitLocation` off and `ClipContext.Block.COLLIDER`: every entity whose
+/// box the segment `from -> to` enters, either exactly or within `margin` with a clear
+/// line to the box.
+pub(crate) fn get_many_entity_hit_result(
+    world: &World,
+    from: DVec3,
+    to: DVec3,
+    search_box: WorldAabb,
+    margin: f64,
+    predicate: impl Fn(&dyn Entity) -> bool,
+) -> Vec<EntityHitResult> {
+    get_many_entity_hit_result_with(
+        world,
+        ManyEntityHitScan {
+            from,
+            to,
+            search_box,
+            margin,
+            clip: ClipBlockShape::Collider,
+            include_from_entity: false,
+            project_surface_hit_location: false,
+        },
+        predicate,
+    )
+}
+
+/// The segment and flags of one vanilla `ProjectileUtil.getManyEntityHitResult` call.
+#[derive(Clone, Copy)]
+pub(crate) struct ManyEntityHitScan {
+    pub from: DVec3,
+    pub to: DVec3,
+    pub search_box: WorldAabb,
+    /// Extra reach around each box; a margin hit needs a clear line to the box.
+    pub margin: f64,
+    /// The block shape that can hide a box from a margin hit.
+    pub clip: ClipBlockShape,
+    /// Hits a box that already contains `from` at `from`.
+    pub include_from_entity: bool,
+    /// Reports a margin hit where the line reaches the box instead of at the margin.
+    pub project_surface_hit_location: bool,
+}
+
+/// Vanilla `ProjectileUtil.getManyEntityHitResult`.
+pub(crate) fn get_many_entity_hit_result_with(
+    world: &World,
+    scan: ManyEntityHitScan,
+    predicate: impl Fn(&dyn Entity) -> bool,
+) -> Vec<EntityHitResult> {
+    let ManyEntityHitScan {
+        from,
+        to,
+        search_box,
+        margin,
+        clip,
+        include_from_entity,
+        project_surface_hit_location,
+    } = scan;
+    let mut collector = Vec::new();
+    for entity in world.get_entities_in_aabb(&search_box) {
+        if !predicate(entity.as_ref()) {
+            continue;
+        }
+        let entity_box = entity.bounding_box();
+        if include_from_entity && entity_box.contains(from) {
+            collector.push(EntityHitResult {
+                entity,
+                location: from,
+            });
+        } else if let Some(location) = clip_segment(entity_box, from, to) {
+            collector.push(EntityHitResult { entity, location });
+        } else if margin > 0.0
+            && let Some(outside_hit) = clip_segment(entity_box.inflate(margin), from, to)
+        {
+            let mut towards_target = entity_box.center();
+            let block_hit =
+                world.clip_including_border(outside_hit, towards_target, clip, ClipFluid::None);
+            if !block_hit.is_miss() {
+                towards_target = block_hit.location;
+            }
+            if let Some(surface_hit) =
+                clip_segment(entity.bounding_box(), outside_hit, towards_target)
+            {
+                let location = if project_surface_hit_location {
+                    surface_hit
+                } else {
+                    outside_hit
+                };
+                collector.push(EntityHitResult { entity, location });
+            }
+        }
+    }
+    collector
 }
 
 /// Clips the segment `from -> to` against `aabb`, returning the entry point.
@@ -952,7 +1111,7 @@ const fn axis_component(vec: DVec3, axis: Axis) -> f64 {
 }
 
 /// Vanilla `Mth.lerp(0.2, rotO, rot)` after wrapping the old angle into range.
-fn lerp_rotation(mut rot_old: f32, rot: f32) -> f32 {
+pub(super) fn lerp_rotation(mut rot_old: f32, rot: f32) -> f32 {
     while rot - rot_old < -DEGREE_180 {
         rot_old -= DEGREE_360;
     }

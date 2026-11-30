@@ -13,6 +13,7 @@ use quote::{format_ident, quote};
 use serde::de::DeserializeOwned;
 
 mod conditions;
+mod context_providers;
 mod entries;
 mod metadata;
 mod model;
@@ -20,6 +21,7 @@ mod modifiers;
 mod numbers;
 mod predicates;
 mod test_tables;
+mod trades;
 
 const INPUT_ROOT: &str = "../steel-utils/build_assets/builtin_datapacks/minecraft";
 
@@ -116,6 +118,8 @@ pub(crate) fn build() -> TokenStream {
         inputs.push((key, table));
     }
     let metadata = metadata::build(&inputs);
+    let context_providers = context_providers::build(&mut compiler);
+    let trades = trades::build(&mut compiler);
     let definitions = compiler.definitions;
     let test_tables = test_tables::build();
     quote! {
@@ -135,6 +139,8 @@ pub(crate) fn build() -> TokenStream {
                 registry.register(table, function);
             }
         }
+        #context_providers
+        #trades
         #test_tables
     }
 }

@@ -2924,6 +2924,7 @@ dependencies = [
  "glam",
  "glob",
  "heck",
+ "indexmap",
  "log",
  "md5",
  "parking_lot 0.13.0",
@@ -3028,6 +3029,21 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "steel-map-converter"
+version = "0.17.1+mc26.3"
+dependencies = [
+ "clap",
+ "flate2",
+ "simdnbt",
+ "steel-core",
+ "steel-registry",
+ "steel-utils",
+ "text_components",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

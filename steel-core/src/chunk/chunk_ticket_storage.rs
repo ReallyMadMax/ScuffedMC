@@ -472,6 +472,23 @@ impl ChunkTicketStorage {
     fn ticket_count(&self) -> usize {
         self.tickets.values().map(Vec::len).sum()
     }
+
+    /// The types of the tickets held at `pos`.
+    #[cfg(test)]
+    pub(crate) fn ticket_types_at(&self, pos: ChunkPos) -> Vec<TicketTypeRef> {
+        self.tickets.get(&pos).map_or_else(Vec::new, |tickets| {
+            tickets
+                .iter()
+                .map(|stored| stored.ticket.ticket_type())
+                .collect()
+        })
+    }
+
+    /// The timed-ticket generation, which every add or refresh of a timed ticket advances.
+    #[cfg(test)]
+    pub(crate) const fn timed_generation(&self) -> u64 {
+        self.timed_generation
+    }
 }
 
 #[cfg(test)]

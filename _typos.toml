@@ -13,6 +13,7 @@ BlockBehaviour = "BlockBehaviour"
 behaviour = "behaviour"
 interruptable = "interruptable"
 neighbour = "neighbour"
+neighbours = "neighbours"
 # Vanilla stronghold piece-type IDs (shs, shsd, shrc, ...).
 shs = "shs"
 # Vanilla carver tag name (minecraft:overworld_carver_replaceables).
@@ -23,6 +24,8 @@ undescore = "undescore"
 convertable = "convertable"
 # Vanilla block name: OCHRE_FROGLIGHT.
 OCHRE = "OCHRE"
+# Vanilla TransportItemsBetweenContainers names (TRAVELLING, onStartTravelling).
+travelling = "travelling"
 
 [default.extend-identifiers]
 player_mode_customisation = "player_mode_customisation"

@@ -2,7 +2,6 @@ use std::iter::empty;
 use std::sync::Weak;
 
 use glam::DVec3;
-use rand::Rng;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
@@ -13,6 +12,7 @@ use steel_registry::vanilla_entity_data::EndermiteEntityData;
 use steel_registry::{sound_events, vanilla_attributes};
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::random::RandomSource;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
 
 use crate::entity::ai::goal::{
@@ -26,11 +26,13 @@ use crate::entity::{
     PathfinderMob, RemovalReason, SharedEntity, SpawnRule, sync_dirty_mob_effects,
 };
 use crate::physics::MoveResult;
-use crate::world::{LevelReader, World};
+use crate::world::{ServerLevelAccessor, World};
 
 const DEFAULT_STEP_HEIGHT: f32 = 0.6;
 const MAX_LIFETIME: i32 = 2400;
 const XP_REWARD: i32 = 3;
+/// Radius around a non-spawner spawn in which a non-creative player blocks it.
+const SPAWN_BLOCKING_PLAYER_RANGE: f64 = 5.0;
 
 /// A hostile endermite entity.
 #[entity_behavior(class = "Endermite", spawn_rule)]
@@ -50,18 +52,31 @@ unsafe impl DowncastType for EndermiteEntity {
 }
 
 impl EndermiteEntity {
-    /// Vanilla `SpawnPlacements` predicate: `Endermite.checkEndermiteSpawnRules`.
     pub(crate) const SPAWN_RULE: SpawnRule = Self::check_endermite_spawn_rules;
 
-    /// Checks the Endermite placement predicate for the spawner-only dispatcher.
+    /// Outside spawners, also requires no player outside creative and spectator mode
+    /// within [`SPAWN_BLOCKING_PLAYER_RANGE`] of the spawn position.
     pub(crate) fn check_endermite_spawn_rules(
-        _entity_type: EntityTypeRef,
-        _level: &dyn LevelReader,
+        entity_type: EntityTypeRef,
+        level: &dyn ServerLevelAccessor,
         spawn_reason: EntitySpawnReason,
-        _pos: BlockPos,
-        _random: &mut dyn Rng,
+        pos: BlockPos,
+        random: &mut RandomSource,
     ) -> bool {
+        if !<Self as Monster>::check_any_light_monster_spawn_rules(
+            entity_type,
+            level,
+            spawn_reason,
+            pos,
+            random,
+        ) {
+            return false;
+        }
+
         spawn_reason.is_spawner()
+            || level
+                .get_nearest_player(pos.get_center(), SPAWN_BLOCKING_PLAYER_RANGE, true)
+                .is_none()
     }
 
     /// Creates a new endermite entity instance.

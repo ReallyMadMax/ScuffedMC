@@ -4,6 +4,8 @@ use std::mem;
 
 use steel_registry::item_stack::ItemStack;
 
+use crate::inventory::container::Container;
+
 pub use steel_registry::equipment::{EquipmentSlot, EquipmentSlotType};
 
 /// Equipment access shared by player inventories and owned entity storage.
@@ -92,4 +94,25 @@ impl EntityEquipment for OwnedEntityEquipment {
             self.slots[slot.index()] = ItemStack::empty();
         }
     }
+}
+
+// SAFETY: This key is owned by Steel and uniquely identifies `OwnedEntityEquipment`.
+unsafe impl steel_utils::DowncastType for OwnedEntityEquipment {
+    const TYPE_KEY: steel_utils::DowncastTypeKey =
+        steel_utils::DowncastTypeKey::new("steel:container/entity_equipment");
+}
+
+/// A mob's equipment as a container indexed by [`EquipmentSlot::index`], the storage
+/// vanilla `Mob.createEquipmentSlotContainer` exposes to mount menus.
+impl Container for OwnedEntityEquipment {
+    fn items(&self) -> &[ItemStack] {
+        &self.slots
+    }
+
+    fn items_mut(&mut self) -> &mut [ItemStack] {
+        &mut self.slots
+    }
+
+    /// Vanilla `ContainerSingleItem.setChanged` does nothing.
+    fn set_changed(&mut self) {}
 }

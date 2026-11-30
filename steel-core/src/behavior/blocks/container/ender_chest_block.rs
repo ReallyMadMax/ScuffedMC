@@ -14,6 +14,7 @@ use crate::behavior::InventoryAccess;
 use crate::behavior::block::{BlockBehavior, BlockEntityCreation};
 use crate::behavior::context::{BlockHitResult, BlockPlaceContext, InteractionResult};
 use crate::block_entity::BLOCK_ENTITIES;
+use crate::entity::entities::PiglinAi;
 use crate::inventory::menu::kinds::ender_chest;
 use crate::player::Player;
 use crate::world::{World, is_redstone_conductor};
@@ -82,7 +83,7 @@ impl BlockBehavior for EnderChestBlock {
         );
 
         player.award_custom_stat(&vanilla_custom_stats::OPEN_ENDERCHEST);
-        // TODO: Anger nearby piglins
+        PiglinAi::anger_nearby_piglins(world, player, true);
 
         InteractionResult::Success
     }

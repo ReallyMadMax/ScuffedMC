@@ -1,4 +1,4 @@
-use std::{collections::BTreeSet, io::Cursor, sync::Arc};
+use std::{collections::BTreeSet, io::Cursor, ptr, sync::Arc};
 
 use glam::DVec3;
 use simdnbt::borrow::{BaseNbtCompound, NbtCompound as BorrowedNbtCompoundView, read_compound};
@@ -8,6 +8,7 @@ use steel_registry::data_components::vanilla_components::{CUSTOM_DATA, CUSTOM_NA
 use steel_registry::entity_data::EntityPose;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::mob_effect::MobEffectRef;
 use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::nbt::{NbtNumeric, merge_nbt_compounds, nbt_collection_values};
@@ -16,8 +17,14 @@ use text_components::TextComponent;
 use uuid::Uuid;
 
 use super::{AddEntityError, ENTITIES, SharedEntity};
+use crate::entity::entities::{
+    AxolotlGroupData, FoxGroupData, HorseGroupData, LlamaGroupData, RabbitGroupData,
+    TropicalFishGroupData, WolfPackData,
+};
 use crate::entity::entity::{read_nbt_dvec3, read_nbt_rotation, sanitize_nbt_motion};
-use crate::entity::{EntityBaseSaveData, EntityFireFreezeState, EntityLoadRequest};
+use crate::entity::{
+    Entity, EntityBaseSaveData, EntityFireFreezeState, EntityLoadRequest, SchoolSpawnGroupData,
+};
 use crate::physics::{CollisionWorld, WorldCollisionProvider, collide};
 use crate::world::World;
 
@@ -158,7 +165,7 @@ pub(crate) fn load_entity_recursive(
     post_load: impl Fn(&SharedEntity),
 ) -> Option<LoadedEntity> {
     let nbt: BorrowedNbtCompoundView<'_, '_> = nbt.into();
-    load_entity_recursive_inner(world, &nbt, reason, &post_load)
+    load_entity_recursive_inner(world, &nbt, reason, false, &post_load)
 }
 
 /// Reborrows an owned compound and loads it through the recursive entity path.
@@ -174,18 +181,37 @@ pub(crate) fn load_entity_recursive_owned(
     load_entity_recursive(world, &borrowed, reason, post_load)
 }
 
+/// Loads an owned entity tree like [`load_entity_recursive_owned`], skipping the
+/// peaceful-difficulty spawn check: vanilla `EntitySpawnRequest(reason, true)`, which
+/// spawners use for the entity they display.
+pub(crate) fn load_display_entity_recursive_owned(
+    world: &Arc<World>,
+    nbt: &NbtCompound,
+    reason: EntitySpawnReason,
+) -> Option<LoadedEntity> {
+    let mut bytes = Vec::new();
+    nbt.write(&mut bytes);
+    let borrowed = read_compound(&mut Cursor::new(bytes.as_slice())).ok()?;
+    let nbt: BorrowedNbtCompoundView<'_, '_> = (&borrowed).into();
+    load_entity_recursive_inner(world, &nbt, reason, true, &|_| {})
+}
+
 #[expect(
     clippy::only_used_in_recursion,
-    reason = "The spawn reason must be propagated to every nested passenger load."
+    reason = "The spawn request must be propagated to every nested passenger load."
 )]
 fn load_entity_recursive_inner(
     world: &Arc<World>,
     nbt: &BorrowedNbtCompoundView<'_, '_>,
     reason: EntitySpawnReason,
+    ignore_checks: bool,
     post_load: &impl Fn(&SharedEntity),
 ) -> Option<LoadedEntity> {
     let entity_type = entity_type_from_nbt(nbt)?;
-    if world.difficulty() == Difficulty::Peaceful && !entity_type.allowed_in_peaceful {
+    if !ignore_checks
+        && world.difficulty() == Difficulty::Peaceful
+        && !entity_type.allowed_in_peaceful
+    {
         return None;
     }
     let position = read_nbt_dvec3(nbt, "Pos").unwrap_or(DVec3::ZERO);
@@ -257,7 +283,8 @@ fn load_entity_recursive_inner(
         return Some(loaded);
     };
     for passenger_nbt in passengers {
-        let Some(passenger) = load_entity_recursive_inner(world, &passenger_nbt, reason, post_load)
+        let Some(passenger) =
+            load_entity_recursive_inner(world, &passenger_nbt, reason, ignore_checks, post_load)
         else {
             continue;
         };
@@ -323,6 +350,12 @@ fn load_entity_save_data(nbt: &BorrowedNbtCompoundView<'_, '_>) -> EntityBaseSav
 
 /// Applies the implicit entity data carried by an item stack.
 pub(crate) fn apply_implicit_item_stack_components(entity: &SharedEntity, item_stack: &ItemStack) {
+    apply_implicit_item_stack_components_to(entity.as_ref(), item_stack);
+}
+
+/// [`apply_implicit_item_stack_components`] for an entity not yet shared, such as one
+/// still being constructed.
+pub(crate) fn apply_implicit_item_stack_components_to(entity: &dyn Entity, item_stack: &ItemStack) {
     entity.apply_implicit_item_components(item_stack);
 
     if let Some(custom_name) = item_stack.get(CUSTOM_NAME) {
@@ -367,6 +400,24 @@ pub(crate) fn apply_item_stack_components(
 
 /// Mirrors vanilla `EntityType.spawn` for server-side entity creation.
 pub(crate) fn spawn_entity(
+    world: &Arc<World>,
+    request: EntitySpawnRequest<'_>,
+) -> Result<SharedEntity, EntitySpawnError> {
+    let entity = create_spawned_entity(world, request)?;
+    add_spawned_entity(world, Arc::clone(&entity)).map_err(|_| EntitySpawnError::AddEntity)?;
+
+    if request.play_ambient_sound
+        && let Some(mob) = entity.as_mob()
+    {
+        mob.play_ambient_sound();
+    }
+
+    Ok(entity)
+}
+
+/// Mirrors vanilla `EntityType.create` with a spawn position: a placed, finalized entity
+/// that is not yet in the world.
+pub(crate) fn create_spawned_entity(
     world: &Arc<World>,
     request: EntitySpawnRequest<'_>,
 ) -> Result<SharedEntity, EntitySpawnError> {
@@ -420,14 +471,6 @@ pub(crate) fn spawn_entity(
         apply_item_stack_components(&entity, item_stack, request.user_is_operator)?;
     }
 
-    add_spawned_entity(world, Arc::clone(&entity)).map_err(|_| EntitySpawnError::AddEntity)?;
-
-    if request.play_ambient_sound
-        && let Some(mob) = entity.as_mob()
-    {
-        mob.play_ambient_sound();
-    }
-
     Ok(entity)
 }
 
@@ -458,6 +501,87 @@ fn entity_y_offset(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SpawnGroupData {
     AgeableMob(AgeableMobGroupData),
+    /// Vanilla `AbstractSchoolingFish.SchoolSpawnGroupData`.
+    School(SchoolSpawnGroupData),
+    /// Vanilla `TropicalFish.TropicalFishGroupData`, a school with one variant.
+    TropicalFish(TropicalFishGroupData),
+    /// Vanilla `Axolotl.AxolotlGroupData`, an ageable group with two variants.
+    Axolotl(AxolotlGroupData),
+    /// Vanilla `Rabbit.RabbitGroupData`, an ageable group with one variant.
+    Rabbit(RabbitGroupData),
+    /// Vanilla `Fox.FoxGroupData`, an ageable group with one variant.
+    Fox(FoxGroupData),
+    /// Vanilla `Horse.HorseGroupData`, an ageable group with one coat.
+    Horse(HorseGroupData),
+    /// Vanilla `Llama.LlamaGroupData`, an ageable group with one coat.
+    Llama(LlamaGroupData),
+    /// Vanilla `Wolf.WolfPackData`, an ageable group without pups sharing one variant.
+    Wolf(WolfPackData),
+    /// Vanilla `Zombie.ZombieGroupData`.
+    Zombie(ZombieGroupData),
+    /// Vanilla `Spider.SpiderEffectsGroupData`.
+    SpiderEffects(SpiderEffectsGroupData),
+}
+
+impl SpawnGroupData {
+    /// The school of fish group data, as vanilla's cast to `SchoolSpawnGroupData` sees it.
+    #[must_use]
+    pub const fn school(self) -> Option<SchoolSpawnGroupData> {
+        match self {
+            Self::School(school) => Some(school),
+            Self::TropicalFish(tropical_fish) => Some(tropical_fish.school()),
+            Self::AgeableMob(_)
+            | Self::Axolotl(_)
+            | Self::Rabbit(_)
+            | Self::Fox(_)
+            | Self::Horse(_)
+            | Self::Llama(_)
+            | Self::Wolf(_)
+            | Self::Zombie(_)
+            | Self::SpiderEffects(_) => None,
+        }
+    }
+
+    /// The ageable group data, as vanilla's cast to `AgeableMobGroupData` sees it.
+    pub const fn ageable_mut(&mut self) -> Option<&mut AgeableMobGroupData> {
+        match self {
+            Self::AgeableMob(ageable) => Some(ageable),
+            Self::Axolotl(axolotl) => Some(axolotl.ageable_mut()),
+            Self::Rabbit(rabbit) => Some(rabbit.ageable_mut()),
+            Self::Fox(fox) => Some(fox.ageable_mut()),
+            Self::Horse(horse) => Some(horse.ageable_mut()),
+            Self::Llama(llama) => Some(llama.ageable_mut()),
+            Self::Wolf(wolf) => Some(wolf.ageable_mut()),
+            Self::School(_) | Self::TropicalFish(_) | Self::Zombie(_) | Self::SpiderEffects(_) => {
+                None
+            }
+        }
+    }
+}
+
+/// Vanilla `Zombie.ZombieGroupData`: whether a spawned zombie is a baby, and whether a
+/// baby may ride a chicken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ZombieGroupData {
+    pub is_baby: bool,
+    pub can_spawn_jockey: bool,
+}
+
+/// Vanilla `Spider.SpiderEffectsGroupData`: the effect every spider of a spawned group
+/// carries, if any.
+#[derive(Debug, Clone, Copy)]
+pub struct SpiderEffectsGroupData {
+    pub effect: Option<MobEffectRef>,
+}
+
+impl PartialEq for SpiderEffectsGroupData {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.effect, other.effect) {
+            (Some(effect), Some(other)) => ptr::eq(effect, other),
+            (None, None) => true,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -576,7 +700,7 @@ mod tests {
                 .is_none()
         );
 
-        let unimplemented = entity_nbt("minecraft:zombie");
+        let unimplemented = entity_nbt("minecraft:mannequin");
         assert!(
             load_entity_recursive_owned(world, &unimplemented, EntitySpawnReason::Spawner, |_| {},)
                 .is_none()
@@ -595,7 +719,7 @@ mod tests {
             "Passengers",
             NbtList::Compound(vec![
                 entity_nbt("minecraft:not_an_entity"),
-                entity_nbt("minecraft:zombie"),
+                entity_nbt("minecraft:mannequin"),
                 entity_nbt("minecraft:chicken"),
                 entity_nbt("minecraft:pig"),
             ]),

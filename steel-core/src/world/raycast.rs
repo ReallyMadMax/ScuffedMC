@@ -824,6 +824,27 @@ impl World {
         })
     }
 
+    /// Vanilla `BlockGetter.isBlockInLine`: traverses the blocks from `from` to `to` and hits
+    /// at `to` once any traversed state satisfies `is_target_block`.
+    pub fn is_block_in_line(
+        &self,
+        from: DVec3,
+        to: DVec3,
+        mut is_target_block: impl FnMut(BlockStateId) -> bool,
+    ) -> ClipHitResult {
+        if is_collision_path_clear(from, to, |pos| is_target_block(self.get_block_state(pos))) {
+            return Self::clip_miss(from, to);
+        }
+        ClipHitResult {
+            location: to,
+            direction: Self::approximate_nearest_direction(from - to),
+            block_pos: BlockPos::from(to),
+            miss: false,
+            inside: false,
+            world_border_hit: false,
+        }
+    }
+
     /// Performs a normal ray clip, then clamps the hit to the world border if
     /// the ray started inside it but the hit landed outside.
     #[must_use]

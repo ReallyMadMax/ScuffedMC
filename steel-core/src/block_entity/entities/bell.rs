@@ -17,6 +17,7 @@ use steel_utils::{
 };
 
 use crate::block_entity::{BlockEntity, BlockEntityBase};
+use crate::entity::ai::brain::memory;
 use crate::entity::{MobEffectInstance, SharedEntity};
 use crate::world::World;
 
@@ -119,6 +120,28 @@ impl BellBlockEntity {
             let mut state = self.state.lock();
             state.nearby_entities = Some(entities);
             state.last_ring_timestamp = game_time;
+        }
+        self.tell_nearby_entities_they_heard(game_time);
+    }
+
+    /// Vanilla `updateEntities`' second half: every living entity near the bell
+    /// remembers hearing it.
+    fn tell_nearby_entities_they_heard(&self, game_time: i64) {
+        let center = self.get_block_pos().get_center();
+        let state = self.state.lock();
+        for entity in state.nearby_entities.iter().flatten() {
+            if !entity.is_alive()
+                || entity.is_removed()
+                || entity.position().distance_squared(center) >= HEAR_BELL_RADIUS * HEAR_BELL_RADIUS
+            {
+                continue;
+            }
+            if let Some(living) = entity.as_living_entity() {
+                living
+                    .living_base()
+                    .brain()
+                    .set_memory(&memory::HEARD_BELL_TIME, game_time);
+            }
         }
     }
 
@@ -240,10 +263,14 @@ impl BlockEntity for BellBlockEntity {
 #[cfg(test)]
 mod tests {
     use steel_registry::blocks::properties::Direction;
-    use steel_registry::{init_vanilla_registry, vanilla_blocks};
+    use steel_registry::{init_vanilla_registry, vanilla_blocks, vanilla_entities};
+    use steel_utils::ChunkPos;
 
     use super::*;
-    use crate::test_support::fresh_test_world;
+    use crate::behavior::init_behaviors;
+    use crate::entity::entities::VillagerEntity;
+    use crate::entity::{LivingEntity as _, init_entities, next_entity_id};
+    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
 
     #[test]
     fn ring_event_starts_shaking_in_the_supplied_direction() {
@@ -277,5 +304,49 @@ mod tests {
 
         assert!(!bell.trigger_event(2, 0));
         assert!(!bell.state.lock().shaking);
+    }
+
+    #[test]
+    fn a_ring_tells_living_entities_in_hearing_range() {
+        init_vanilla_registry();
+        init_behaviors();
+        init_entities();
+        let world_fixture = fresh_test_world("bell_tells_nearby");
+        let world = &world_fixture.world;
+        for chunk_x in 0..=2 {
+            insert_ready_full_chunk(world, ChunkPos::new(chunk_x, 0));
+        }
+        let bell_pos = BlockPos::new(8, 64, 8);
+        let bell = BellBlockEntity::new(
+            Arc::downgrade(world),
+            bell_pos,
+            vanilla_blocks::BELL.default_state(),
+        );
+        let villager_at = |x: f64| {
+            let villager = Arc::new(VillagerEntity::new(
+                &vanilla_entities::VILLAGER,
+                next_entity_id(),
+                DVec3::new(x, 64.0, 8.5),
+                Arc::downgrade(world),
+            ));
+            world
+                .try_add_entity(Arc::<VillagerEntity>::clone(&villager))
+                .expect("the villager attaches to the loaded chunk");
+            villager
+        };
+        let bell_x = bell_pos.get_center().x;
+        let within_hearing = villager_at(bell_x + HEAR_BELL_RADIUS - 1.0);
+        let out_of_hearing = villager_at(bell_x + HEAR_BELL_RADIUS + 1.0);
+
+        assert!(bell.trigger_event(RING_EVENT_ID, Direction::West.get_3d_data_value()));
+
+        let heard = |villager: &VillagerEntity| {
+            villager
+                .living_base()
+                .brain()
+                .get_memory(&memory::HEARD_BELL_TIME)
+        };
+        assert_eq!(heard(&within_hearing), Some(world.game_time()));
+        assert_eq!(heard(&out_of_hearing), None);
     }
 }

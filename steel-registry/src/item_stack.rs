@@ -483,6 +483,24 @@ impl ItemStack {
         }
     }
 
+    /// Sets a type-erased component value, as vanilla `applyComponents` does for each
+    /// entry of a component map. Returns `false` when `data` is not a valid value for
+    /// the registered component `key`.
+    pub fn set_raw(&mut self, key: Identifier, data: ComponentData) -> bool {
+        if self.prototype().get_raw(&key) == Some(&data) {
+            use crate::{REGISTRY, RegistryExt};
+            let valid = REGISTRY
+                .data_components
+                .by_key(&key)
+                .is_some_and(|entry| entry.validates(&data));
+            if valid {
+                self.patch.clear_raw(&key);
+            }
+            return valid;
+        }
+        self.patch.set_raw(key, data)
+    }
+
     /// Removes a component from this item (marks it as removed in the patch).
     /// This will hide the component even if it exists in the prototype.
     pub fn remove<T: 'static>(&mut self, component: DataComponentType<T>) {

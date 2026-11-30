@@ -2,6 +2,10 @@
 use super::{Compiler, TokenStream, identifier, quote};
 use serde_json::json;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one flat list of fixture tables reads better than split groups"
+)]
 fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
     [
         (
@@ -30,11 +34,19 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
         ),
         (
             "UNSUPPORTED_AFTER_OUTPUT",
-            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]},{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_ingot","modifier":{"type":"minecraft:enchant_randomly"}}]}]}),
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}]},{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_ingot","modifier":{"type":"minecraft:set_name"}}]}]}),
         ),
         (
             "CONDITIONAL_UNSUPPORTED",
-            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","modifier":{"type":"minecraft:enchant_randomly","condition":{"type":"minecraft:random_chance","chance":0.0}}}]}]}),
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","modifier":{"type":"minecraft:set_name","condition":{"type":"minecraft:random_chance","chance":0.0}}}]}]}),
+        ),
+        (
+            "ENCHANT_RANDOMLY_BOOK",
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:book","modifier":{"type":"minecraft:enchant_randomly","options":"#minecraft:on_random_loot"}}]}]}),
+        ),
+        (
+            "ENCHANT_WITH_LEVELS_SWORD",
+            json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:iron_sword","modifier":{"type":"minecraft:enchant_with_levels","levels":30,"options":"#minecraft:on_random_loot"}}]}]}),
         ),
         (
             "OVERSIZED",
@@ -97,6 +109,15 @@ fn inputs() -> impl IntoIterator<Item = (&'static str, serde_json::Value)> {
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/fishing_hook":{}}}}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:gold_ingot","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/fishing_hook":{"in_open_water":false}}}}]},
                 {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/fishing_hook":{"in_open_water":true}}}}]}
+            ]}),
+        ),
+        (
+            "CUBE_MOB_SIZES",
+            json!({"pools":[
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:stone","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/cube_mob":{}}}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:gold_ingot","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/cube_mob":{"size":{"max":2}}}}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/cube_mob":{"size":{"min":2,"max":3}}}}}]},
+                {"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:emerald","condition":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:type_specific/cube_mob":{"size":4}}}}]}
             ]}),
         ),
     ]

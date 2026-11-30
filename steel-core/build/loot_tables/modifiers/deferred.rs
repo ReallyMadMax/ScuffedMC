@@ -1,6 +1,6 @@
 use super::super::{
     Compiler, TokenStream,
-    model::{CompileModifier, Condition, ContextIntProvider, Holder, HolderSet, StewEffect},
+    model::{CompileModifier, Condition, Holder},
 };
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -25,24 +25,6 @@ macro_rules! deferred {
     };
 }
 
-// TODO: Decode compatibility/additional-cost options and implement seeded
-// enchantment selection, level rolls, and book conversion.
-deferred!(EnchantRandomly, "minecraft:enchant_randomly" { options: Option<HolderSet> });
-
-// TODO: Evaluate the level provider and implement vanilla enchanting with
-// configured options, book conversion, and additional-cost handling.
-deferred!(EnchantWithLevels, "minecraft:enchant_with_levels" {
-    levels: Option<ContextIntProvider>,
-    options: Option<HolderSet>,
-});
-
-// TODO: Copy the selected context block-state properties into the item's
-// block_state component using the configured block's property definitions.
-deferred!(CopyState, "minecraft:copy_state" {
-    block: Option<String>,
-    properties: Option<Vec<String>>,
-});
-
 // TODO: Decode typed component patches and apply them with item validation.
 deferred!(SetComponents, "minecraft:set_components" { components: Option<IgnoredAny> });
 
@@ -53,6 +35,7 @@ deferred!(ExplorationMap, "minecraft:exploration_map" {
     destination: Option<String>,
     decoration: Option<String>,
     zoom: Option<i32>,
+    search_radius: Option<i32>,
     skip_existing_chunks: Option<bool>,
 });
 
@@ -62,7 +45,3 @@ deferred!(SetName, "minecraft:set_name" {
     name: Option<IgnoredAny>,
     target: Option<String>,
 });
-
-// TODO: Select a stew effect with the loot RNG, evaluate its duration with
-// vanilla instant-effect units, and append it to suspicious-stew effects.
-deferred!(SetStewEffect, "minecraft:set_stew_effect" { effects: Option<Vec<StewEffect>> });

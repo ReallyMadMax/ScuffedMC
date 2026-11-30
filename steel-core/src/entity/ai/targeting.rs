@@ -2,12 +2,15 @@ use std::sync::Arc;
 
 use steel_utils::types::Difficulty;
 
-use crate::entity::LivingEntity;
+use crate::entity::{LivingEntity, Mob};
 use crate::world::World;
 
 const MIN_VISIBILITY_DISTANCE_FOR_INVISIBLE_TARGET: f64 = 2.0;
 
-pub(crate) type TargetingSelector = Arc<dyn Fn(&dyn LivingEntity, &World) -> bool + Send + Sync>;
+/// Vanilla `TargetingConditions.Selector`, which also gets the targeter: vanilla binds some
+/// selectors to the searching mob (`this::isAngryAt`), Steel passes that mob in instead.
+pub(crate) type TargetingSelector =
+    Arc<dyn Fn(&dyn LivingEntity, &World, Option<&dyn LivingEntity>) -> bool + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) struct TargetingConditions {
@@ -59,8 +62,20 @@ impl TargetingConditions {
 
     #[must_use]
     pub(crate) fn selector(
-        mut self,
+        self,
         selector: impl Fn(&dyn LivingEntity, &World) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.targeter_selector(move |target, world, _targeter| selector(target, world))
+    }
+
+    /// Like [`Self::selector`], for selectors that also read the targeter.
+    #[must_use]
+    pub(crate) fn targeter_selector(
+        mut self,
+        selector: impl Fn(&dyn LivingEntity, &World, Option<&dyn LivingEntity>) -> bool
+        + Send
+        + Sync
+        + 'static,
     ) -> Self {
         self.selector = Some(Arc::new(selector));
         self
@@ -80,7 +95,7 @@ impl TargetingConditions {
             return false;
         }
         if let Some(selector) = &self.selector
-            && !selector(target, world)
+            && !selector(target, world, targeter)
         {
             return false;
         }
@@ -90,7 +105,8 @@ impl TargetingConditions {
                 || target.can_be_seen_as_enemy() && world.difficulty() != Difficulty::Peaceful;
         };
 
-        if self.is_combat && (!targeter.can_attack(target) || targeter.is_allied_to(target)) {
+        if self.is_combat && (!Self::can_attack(targeter, target) || targeter.is_allied_to(target))
+        {
             return false;
         }
 
@@ -117,6 +133,17 @@ impl TargetingConditions {
         }
 
         true
+    }
+}
+
+impl TargetingConditions {
+    /// Vanilla `targeter.canAttack(target)`, dispatching to the mob override when the
+    /// targeter is a mob.
+    fn can_attack(targeter: &dyn LivingEntity, target: &dyn LivingEntity) -> bool {
+        targeter.as_mob().map_or_else(
+            || targeter.can_attack(target),
+            |mob| Mob::can_attack(mob, target),
+        )
     }
 }
 

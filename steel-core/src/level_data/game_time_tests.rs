@@ -144,8 +144,8 @@ async fn game_time_wraps_and_persists_the_signed_value() {
 }
 
 #[test]
-fn damage_history_expires_at_forty_one_ticks_across_signed_clock_wrap() {
-    use crate::entity::damage::{DamageHistory, DamageSource};
+fn damage_history_expires_past_its_longest_timeout_across_signed_clock_wrap() {
+    use crate::entity::damage::{DamageHistory, DamageSource, MAX_DAMAGE_SOURCE_AGE_TICKS};
     use crate::test_support::TestEntity;
     use steel_registry::{vanilla_damage_types, vanilla_entities};
 
@@ -164,11 +164,15 @@ fn damage_history_expires_at_forty_one_ticks_across_signed_clock_wrap() {
             &clock,
         );
         drop(entity);
-        for _ in 0..40 {
+        for _ in 0..MAX_DAMAGE_SOURCE_AGE_TICKS {
             clock.advance();
         }
         history.expire();
-        assert!(history.last_damage_source(generation).is_some());
+        assert!(
+            history
+                .last_damage_source(generation, MAX_DAMAGE_SOURCE_AGE_TICKS)
+                .is_some()
+        );
         clock.advance();
         if sweep {
             history.expire();
@@ -177,7 +181,11 @@ fn damage_history_expires_at_forty_one_ticks_across_signed_clock_wrap() {
                 "cleanup must release without a getter"
             );
         }
-        assert!(history.last_damage_source(generation).is_none());
+        assert!(
+            history
+                .last_damage_source(generation, MAX_DAMAGE_SOURCE_AGE_TICKS)
+                .is_none()
+        );
         assert!(weak.upgrade().is_none());
     }
 }

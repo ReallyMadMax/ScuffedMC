@@ -12,14 +12,13 @@ use steel_macros::entity_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::fluid::FluidState;
-use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_entity_data::PrimedTntEntityData;
 use steel_registry::vanilla_game_rules::TNT_EXPLODES;
+use steel_registry::{REGISTRY, vanilla_blocks};
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
 
-use crate::block_entity::block_state_nbt;
 use crate::entity::damage::DamageSource;
 use crate::entity::{
     Entity, EntityBase, EntityBaseLoad, EntityMovementEmission, EntityReference, EntitySyncedData,
@@ -57,7 +56,7 @@ impl PrimedTntState {
     }
 }
 
-struct NetherPortalPreservingExplosionDamageCalculator;
+pub(crate) struct NetherPortalPreservingExplosionDamageCalculator;
 
 impl ExplosionDamageCalculator for NetherPortalPreservingExplosionDamageCalculator {
     fn block_explosion_resistance(
@@ -126,7 +125,7 @@ impl ImmutableExplosionBlockCalculator for NetherPortalPreservingExplosionDamage
     }
 }
 
-static USED_PORTAL_DAMAGE_CALCULATOR: NetherPortalPreservingExplosionDamageCalculator =
+pub(crate) static USED_PORTAL_DAMAGE_CALCULATOR: NetherPortalPreservingExplosionDamageCalculator =
     NetherPortalPreservingExplosionDamageCalculator;
 
 /// Vanilla primed TNT entity.
@@ -347,7 +346,10 @@ impl Entity for PrimedTntEntity {
 
     fn save_additional(&self, nbt: &mut NbtCompound) {
         nbt.insert("fuse", self.fuse() as i16);
-        nbt.insert("block_state", block_state_nbt::save(self.block_state()));
+        nbt.insert(
+            "block_state",
+            REGISTRY.blocks.state_to_nbt(self.block_state()),
+        );
         let state = self.state.lock();
         if state.explosion_power != DEFAULT_EXPLOSION_POWER {
             nbt.insert("explosion_power", state.explosion_power);
@@ -363,8 +365,8 @@ impl Entity for PrimedTntEntity {
                 .unwrap_or(Self::DEFAULT_FUSE_TIME as i16),
         ));
         self.set_block_state(
-            nbt.compound("block_state")
-                .and_then(block_state_nbt::load)
+            nbt.get("block_state")
+                .and_then(|state| REGISTRY.blocks.state_from_nbt(state).ok())
                 .unwrap_or_else(|| vanilla_blocks::TNT.default_state()),
         );
         let mut state = self.state.lock();

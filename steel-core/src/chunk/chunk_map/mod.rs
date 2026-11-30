@@ -1,4 +1,6 @@
+use crate::entity::entities::WanderingTraderSpawner;
 use arc_swap::ArcSwap;
+use rand::Rng;
 use rayon::ThreadPool;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::{
@@ -15,10 +17,15 @@ use steel_protocol::packets::game::{
 };
 use steel_protocol::utils::ConnectionProtocol;
 use steel_registry::dimension_type::DimensionTypeRef;
+use steel_registry::entity_type::MobCategory;
+use steel_registry::steel_ticket_types::MAP_UPDATE;
+use steel_registry::vanilla_game_rules::SPAWN_MOBS;
+use steel_registry::vanilla_ticket_types::DRAGON;
 use steel_registry::{
     blocks::{BlockRef, block_state_ext::BlockStateExt},
     fluid::FluidRef,
 };
+use steel_utils::random::{Random as _, RandomSource, legacy_random::LegacyRandom};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedChunkPos, SectionPos, locks::SyncMutex};
 use tokio::runtime::Runtime;
 use tokio::sync::Notify;
@@ -37,9 +44,10 @@ pub use crate::chunk::chunk_scheduler::ChunkMapSchedulingTimings;
 #[cfg(test)]
 use crate::chunk::chunk_scheduler::PlayerTicketOperation;
 use crate::chunk::chunk_scheduler::{ChunkSchedulingCoordinator, ChunkTicketReceipt};
+use crate::chunk::chunk_ticket::ChunkTicket;
 use crate::chunk::chunk_ticket_manager::{
     ChunkTicketLevel, LoadLevelChange, generation_status, is_block_ticking, is_entity_ticking,
-    is_full,
+    is_full, ticket_level_for_status,
 };
 use crate::chunk::chunk_ticket_storage::{
     ChunkTicketStorage, ENDER_PEARL_TICKET_TIMEOUT_TICKS, PersistentChunkTickets,
@@ -72,6 +80,8 @@ use crate::chunk::{
 use crate::chunk_saver::ChunkStorage;
 use crate::player::connection::NetworkConnection;
 use crate::world::World;
+use crate::world::custom_spawner::CustomSpawners;
+use crate::world::natural_spawner::{NaturalSpawner, SpawnState, SpawningCategories};
 use crate::world::tick_scheduler::{BlockTick, FluidTick, ScheduledTickRunBatch};
 use crate::worldgen::{ChunkGeneratorType, WorldGenContext};
 use crate::{entity::Entity, player::Player};
@@ -94,11 +104,8 @@ pub use region_generation::RegionGenerationError;
 const GENERATION_THREAD_MULTIPLE: usize = 2;
 // Vanilla applies this limit independently to block ticks and fluid ticks.
 const MAX_SCHEDULED_TICKS_PER_TICK: usize = 65_536;
-/// Squared block distance from a chunk center within which a non-spectator
-/// player makes that chunk a natural-spawn candidate.
-const SPAWN_CANDIDATE_PLAYER_DISTANCE_SQUARED: f64 = 16_384.0;
-/// Chunk radius around a player tracked by vanilla's natural-spawn counter.
-const NATURAL_SPAWN_CHUNK_RADIUS: i32 = 8;
+/// Natural spawning includes the persistent categories every this many ticks.
+const PERSISTENT_SPAWN_INTERVAL_TICKS: i64 = 400;
 
 /// Lifetime, in ticks, of a thrown ender pearl's chunk ticket (vanilla
 /// `TicketType.ENDER_PEARL` timeout). The pearl refreshes it every
@@ -144,6 +151,13 @@ struct TickingChunkSnapshot {
     block: Box<[TickableChunk]>,
     random_chunk_indices: Box<[usize]>,
     entity_indices: Box<[usize]>,
+}
+
+/// Vanilla `ServerChunkCache.lastSpawnState` and `spawningChunks`, reused across ticks.
+#[derive(Default)]
+struct NaturalSpawning {
+    state: SpawnState,
+    spawning_chunks: Vec<Arc<ChunkHolder>>,
 }
 
 struct FinalizedBlockEntityUnload {
@@ -238,6 +252,11 @@ pub struct ChunkMap {
     scheduling: ChunkSchedulingCoordinator,
     /// Serializes live and startup chunk-phase drivers.
     source_phase_guard: SyncMutex<()>,
+    /// Natural spawning state reused across ticks (vanilla `ServerChunkCache.lastSpawnState`
+    /// and `spawningChunks`).
+    natural_spawning: SyncMutex<NaturalSpawning>,
+    /// Vanilla `ServerLevel.customSpawners`.
+    custom_spawners: SyncMutex<CustomSpawners>,
     /// Full status completions awaiting lifecycle-boundary reconciliation.
     full_publications: Arc<FullPublicationQueue>,
     /// Incremental radius-1/radius-2 Full-neighborhood state.
@@ -392,6 +411,8 @@ impl ChunkMap {
                 simulation_distance,
             ),
             source_phase_guard: SyncMutex::new(()),
+            natural_spawning: SyncMutex::new(NaturalSpawning::default()),
+            custom_spawners: SyncMutex::new(CustomSpawners::new()),
             full_publications,
             full_neighborhood: SyncMutex::new(FullNeighborhoodIndex::default()),
             ticking_chunks: ArcSwap::from_pointee(TickingChunkSnapshot::default()),
@@ -623,7 +644,8 @@ impl ChunkMap {
                 break;
             }
 
-            if self.cancel_token.is_cancelled() {
+            // Scheduling stops once the world is gone, so the square would never be ready.
+            if self.cancel_token.is_cancelled() || self.world_gen_context.world().is_none() {
                 drop(lease);
                 self.advance_scheduling();
                 return None;
@@ -664,6 +686,12 @@ impl ChunkMap {
         self.scheduling.persistent_chunk_tickets()
     }
 
+    /// Runs `f` on the authoritative ticket storage.
+    #[cfg(test)]
+    pub(crate) fn with_ticket_storage<R>(&self, f: impl FnOnce(&ChunkTicketStorage) -> R) -> R {
+        self.scheduling.with_ticket_storage(f)
+    }
+
     fn can_timed_ticket_expire(&self, pos: ChunkPos) -> bool {
         self.chunks
             .read_sync(&pos, |_, holder| holder.is_ready_for_saving())
@@ -702,12 +730,13 @@ impl ChunkMap {
             mem::take(&mut *guard)
         };
 
-        let mut world = None;
+        let Some(world) = self.world_gen_context.world() else {
+            return;
+        };
 
         for holder in holders {
             let chunk_pos = holder.get_pos();
             // Vanilla publishes block changes independently of unfinished light propagation.
-            let world = world.get_or_insert_with(|| self.world_gen_context.world());
             let has_skylight = world.dimension_type.has_skylight;
             let min_y = holder.min_y();
             holder.clear_broadcast_queued();
@@ -864,54 +893,76 @@ impl ChunkMap {
         }
     }
 
-    /// Advances inhabited time for loaded Full chunks that are natural-spawn candidates.
-    ///
-    /// Vanilla's spawn-candidate tracker only retains chunks near a non-spectator
-    /// player, and `collectSpawningChunks` still requires the chunk center to be
-    /// within 128 blocks of that player.
-    fn tick_spawning_chunks(&self, world: &World) {
-        let mut player_positions = Vec::new();
-        world.players.iter_players(|_, player| {
-            if !player.is_spectator() {
-                player_positions.push(player.position());
+    /// Vanilla `ServerChunkCache.tickChunks`' spawning part: counts the mobs, then ticks every
+    /// spawning chunk in shuffled order, advancing its inhabited time, rolling thunder and
+    /// running natural spawning.
+    pub(crate) fn tick_spawning_chunks(&self, world: &Arc<World>) {
+        let mut natural_spawning = self.natural_spawning.lock();
+        let NaturalSpawning {
+            state,
+            spawning_chunks,
+        } = &mut *natural_spawning;
+        state.create(world);
+        let spawning_categories = if world.get_game_rule(&SPAWN_MOBS) {
+            let spawn_persistent = world.game_time() % PERSISTENT_SPAWN_INTERVAL_TICKS == 0;
+            NaturalSpawner::get_filtered_spawning_categories(
+                state,
+                world.spawn_enemies(),
+                spawn_persistent,
+            )
+        } else {
+            SpawningCategories::new()
+        };
+
+        // Vanilla `collectSpawningChunks`: ticking chunks near a non-spectator player.
+        spawning_chunks.clear();
+        for pos in state.players().spawn_candidate_chunks() {
+            let Some(holder) = self.chunks.read_sync(&pos, |_, holder| Arc::clone(holder)) else {
+                continue;
+            };
+            if is_block_ticking(holder.load_level())
+                && holder.ticking_readiness_snapshot().is_block_ticking()
+                && holder.try_full_chunk().is_some()
+                && state.players().any_player_close_enough_for_spawning(pos)
+            {
+                spawning_chunks.push(holder);
             }
-            true
-        });
-        // The radius square bounds every chunk within spawn distance, so checking
-        // distance against the producing player yields the full spawning set.
-        // The set dedups chunks near several players so each ticks once.
-        let mut spawning_chunks = FxHashSet::default();
-        for &position in &player_positions {
-            let ChunkPos(center) = ChunkPos::from_entity_pos(position);
-            for x in center.x - NATURAL_SPAWN_CHUNK_RADIUS..=center.x + NATURAL_SPAWN_CHUNK_RADIUS {
-                for z in
-                    center.y - NATURAL_SPAWN_CHUNK_RADIUS..=center.y + NATURAL_SPAWN_CHUNK_RADIUS
-                {
-                    let pos = ChunkPos::new(x, z);
-                    let delta_x = f64::from(pos.middle_block_x()) - position.x;
-                    let delta_z = f64::from(pos.middle_block_z()) - position.z;
-                    if delta_x * delta_x + delta_z * delta_z
-                        < SPAWN_CANDIDATE_PLAYER_DISTANCE_SQUARED
-                        && spawning_chunks.insert(pos)
-                    {
-                        self.tick_spawning_chunk(pos);
-                    }
-                }
-            }
+        }
+        // Intentional Steel difference, as for random ticks: the level random is seeded per
+        // tick from runtime randomness.
+        let mut random = RandomSource::Legacy(LegacyRandom::from_seed(rand::random()));
+        random.shuffle(spawning_chunks);
+        let mut thunder_random = rand::rng();
+        for holder in spawning_chunks.drain(..) {
+            Self::tick_spawning_chunk(
+                world,
+                &holder,
+                &spawning_categories,
+                state,
+                &mut random,
+                &mut thunder_random,
+            );
         }
     }
 
-    fn tick_spawning_chunk(&self, pos: ChunkPos) {
-        let Some(holder) = self.chunks.read_sync(&pos, |_, holder| Arc::clone(holder)) else {
-            return;
-        };
-        if !is_block_ticking(holder.load_level())
-            || !holder.ticking_readiness_snapshot().is_block_ticking()
-        {
-            return;
-        }
+    /// Vanilla `tickSpawningChunk`.
+    fn tick_spawning_chunk(
+        world: &Arc<World>,
+        holder: &ChunkHolder,
+        spawning_categories: &[MobCategory],
+        state: &mut SpawnState,
+        random: &mut RandomSource,
+        thunder_random: &mut dyn Rng,
+    ) {
+        let pos = holder.get_pos();
         if let Some(chunk) = holder.try_full_chunk() {
             chunk.common().increment_inhabited_time();
+        }
+        if is_entity_ticking(holder.simulation_level()) {
+            world.tick_thunder(pos, thunder_random);
+        }
+        if !spawning_categories.is_empty() && world.can_spawn_entities_in_chunk(pos) {
+            NaturalSpawner::spawn_for_chunk(world, pos, state, spawning_categories, random);
         }
     }
 
@@ -969,6 +1020,13 @@ impl ChunkMap {
             timings.lookup_cache.merge(lookup_cache_scope.finish());
         }
 
+        // Vanilla `ServerLevel.tick` ticks raids between the scheduled ticks and the chunk
+        // source.
+        if runs_normally {
+            let _span = tracing::trace_span!("raid").entered();
+            world.raids.tick(world);
+        }
+
         // Vanilla purges stale tickets only during normal level ticks, then
         // propagates simulation and loading levels together in ServerChunkCache::tick.
         if runs_normally {
@@ -1012,6 +1070,13 @@ impl ChunkMap {
                     }
                 }
                 timings.tick_chunks += start.elapsed();
+            }
+            // TODO(zombie): vanilla also ticks `VillageSiege` (overworld) here.
+            if runs_normally && world.get_game_rule(&SPAWN_MOBS) {
+                self.custom_spawners
+                    .lock()
+                    .tick(world, world.spawn_enemies());
+                WanderingTraderSpawner::tick_world(world);
             }
             timings.lookup_cache.merge(lookup_cache_scope.finish());
         }
@@ -1058,7 +1123,9 @@ impl ChunkMap {
     }
 
     fn apply_simulation_changes(&self, changes: &[SimulationLevelChange]) -> bool {
-        let world = self.world_gen_context.world();
+        let Some(world) = self.world_gen_context.world() else {
+            return false;
+        };
         let mut snapshot_changed = false;
         for change in changes {
             let Some(holder) = self
@@ -1097,10 +1164,12 @@ impl ChunkMap {
         // end before active-map membership changes, as in Vanilla's clearCache.
         debug_assert!(!GameplayChunkLookupCacheScope::is_active_for(self));
         let mut timings = ChunkMapSchedulingTimings::default();
+        let Some(world) = self.world_gen_context.world() else {
+            return timings;
+        };
         let mut batch = {
             let _span = tracing::trace_span!("ticket_updates").entered();
             let start = Instant::now();
-            let world = self.world_gen_context.world();
             let batch = self
                 .scheduling
                 .run_all_updates(world.view_distance, world.simulation_distance);
@@ -1280,7 +1349,9 @@ impl ChunkMap {
     /// Re-selects one ticker from the live state without retaining a component lock
     /// across behavior selection or manager registration.
     pub(crate) fn reconcile_block_entity_ticker(&self, holder: &Arc<ChunkHolder>, pos: BlockPos) {
-        let world = self.world_gen_context.world();
+        let Some(world) = self.world_gen_context.world() else {
+            return;
+        };
         let chunk_pos = ChunkPos::from_block_pos(pos);
         let active = self
             .chunks
@@ -1371,7 +1442,9 @@ impl ChunkMap {
             return;
         }
 
-        let world = self.world_gen_context.world();
+        let Some(world) = self.world_gen_context.world() else {
+            return;
+        };
         for mut unload in finalized {
             let mut lifecycle_dispatchers = unload
                 .holder
@@ -1397,6 +1470,30 @@ impl ChunkMap {
     // idle-dimension system that consumes it yet.
     pub fn place_ender_pearl_ticket(&self, chunk: ChunkPos) {
         self.scheduling.add_or_refresh_ender_pearl_ticket(chunk);
+    }
+
+    /// Vanilla `addTicketWithRadius(TicketType.DRAGON, chunk, radius)`: keeps the End
+    /// arena loaded while players fight there.
+    pub(crate) fn place_dragon_ticket(&self, chunk: ChunkPos, radius: u8) {
+        self.scheduling
+            .add_or_refresh_ticket(chunk, ChunkTicket::for_full_chunk_radius(&DRAGON, radius));
+    }
+
+    /// Vanilla `removeTicketWithRadius(TicketType.DRAGON, chunk, radius)`.
+    pub(crate) fn remove_dragon_ticket(&self, chunk: ChunkPos, radius: u8) {
+        self.scheduling
+            .remove_ticket(chunk, ChunkTicket::for_full_chunk_radius(&DRAGON, radius));
+    }
+
+    /// Asks for `chunk` to load to Full for a map scan, without waiting for it.
+    ///
+    /// The [`MAP_UPDATE`] ticket holds the chunk while it loads and until the scan has had
+    /// one more pass over it; placing it again restarts that countdown.
+    pub(crate) fn place_map_update_ticket(&self, chunk: ChunkPos) {
+        self.scheduling.add_or_refresh_ticket(
+            chunk,
+            ChunkTicket::new(&MAP_UPDATE, ticket_level_for_status(ChunkStatus::Full)),
+        );
     }
 }
 

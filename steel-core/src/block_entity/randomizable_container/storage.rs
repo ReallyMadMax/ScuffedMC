@@ -21,27 +21,48 @@ use crate::loot::{GeneratedLoot, LOOT_TABLES, LootContext, LootError, LootResult
 use crate::player::Player;
 use crate::world::World;
 
+/// Slot rules a randomizable container layers over plain storage, for vanilla
+/// subclasses that override `canPlaceItem` or `setItem`.
+pub(crate) trait RandomizableSlotRules: Send + Sync + 'static {
+    /// Key of the inventory type that carries these rules.
+    const INVENTORY_KEY: DowncastTypeKey;
+
+    /// Vanilla `canPlaceItem`.
+    fn can_place_item(&self, _items: &[ItemStack], _slot: usize, _stack: &ItemStack) -> bool {
+        true
+    }
+
+    /// Runs at the start of vanilla `setItem`, before `slot` is overwritten.
+    fn before_set_item(&mut self, _items: &[ItemStack], _slot: usize) {}
+}
+
+/// Vanilla `RandomizableContainerBlockEntity` without slot overrides.
+impl RandomizableSlotRules for () {
+    const INVENTORY_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:container/randomizable");
+}
+
 /// Shared inventory, pending loot, and persistence for randomizable block containers.
-pub(crate) struct RandomizableContainerStorage {
+pub(crate) struct RandomizableContainerStorage<R: RandomizableSlotRules = ()> {
     pub(crate) base: Arc<BlockEntityBase>,
-    pub(crate) container: Arc<SyncMutex<RandomizableContainerInventory>>,
+    pub(crate) container: Arc<SyncMutex<RandomizableContainerInventory<R>>>,
     pub(crate) container_ref: ContainerRef,
 }
 
-pub(crate) struct RandomizableContainerInventory {
+pub(crate) struct RandomizableContainerInventory<R: RandomizableSlotRules = ()> {
     items: Vec<ItemStack>,
     loot_table: Option<SeededContainerLoot>,
     generation: u64,
     unpacking: bool,
+    rules: R,
 }
 
-// SAFETY: This key is owned by Steel and uniquely identifies the independently
-// lockable inventory data used by randomizable block containers.
-unsafe impl DowncastType for RandomizableContainerInventory {
-    const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:container/randomizable");
+// SAFETY: Each `RandomizableSlotRules` implementation owns a unique key, so the key
+// identifies exactly one instantiation of this inventory.
+unsafe impl<R: RandomizableSlotRules> DowncastType for RandomizableContainerInventory<R> {
+    const TYPE_KEY: DowncastTypeKey = R::INVENTORY_KEY;
 }
 
-impl RandomizableContainerStorage {
+impl<R: RandomizableSlotRules> RandomizableContainerStorage<R> {
     /// Creates independent inventory storage owned by one concrete block entity.
     #[must_use]
     pub(crate) fn new(
@@ -50,6 +71,22 @@ impl RandomizableContainerStorage {
         level: Weak<World>,
         pos: BlockPos,
         state: BlockStateId,
+    ) -> Self
+    where
+        R: Default,
+    {
+        Self::with_rules(entity_type, slots, level, pos, state, R::default())
+    }
+
+    /// Creates storage whose inventory applies `rules`.
+    #[must_use]
+    pub(crate) fn with_rules(
+        entity_type: BlockEntityTypeRef,
+        slots: usize,
+        level: Weak<World>,
+        pos: BlockPos,
+        state: BlockStateId,
+        rules: R,
     ) -> Self {
         let base = Arc::new(BlockEntityBase::new(entity_type, level, pos, state));
         let container = Arc::new(SyncMutex::new(RandomizableContainerInventory {
@@ -57,9 +94,10 @@ impl RandomizableContainerStorage {
             loot_table: None,
             generation: 0,
             unpacking: false,
+            rules,
         }));
         let shared_container: SharedContainer =
-            Arc::<SyncMutex<RandomizableContainerInventory>>::clone(&container);
+            Arc::<SyncMutex<RandomizableContainerInventory<R>>>::clone(&container);
         let loot_base = Arc::clone(&base);
         let loot_container = Arc::clone(&container);
         Self {
@@ -91,7 +129,16 @@ impl RandomizableContainerStorage {
     }
 
     pub(crate) fn load_additional(&self, nbt: &BorrowedNbtCompound<'_>) {
-        // Convert to NbtCompound view for accessing methods
+        if self.try_load_loot_table(nbt) {
+            return;
+        }
+        let nbt_view: NbtCompoundView<'_, '_> = nbt.into();
+        load_all_items(nbt_view, &mut self.container.lock().items);
+    }
+
+    /// Vanilla `RandomizableContainer.tryLoadLootTable`: clears the inventory, then loads a
+    /// pending loot table, returning whether one was present.
+    pub(crate) fn try_load_loot_table(&self, nbt: &BorrowedNbtCompound<'_>) -> bool {
         let nbt_view: NbtCompoundView<'_, '_> = nbt.into();
         let mut container = self.container.lock();
         container.items.fill(ItemStack::empty());
@@ -120,23 +167,15 @@ impl RandomizableContainerStorage {
                     .unwrap_or(0);
                 SeededContainerLoot::new(key, seed)
             });
-        if container.loot_table.is_some() {
-            return;
-        }
-
-        load_all_items(nbt_view, &mut container.items);
+        container.loot_table.is_some()
     }
 
     pub(crate) fn save_additional(&self, nbt: &mut NbtCompound) {
-        // Save items to NBT (only non-empty slots)
-        let container = self.container.lock();
-        if let Some(loot) = &container.loot_table {
-            nbt.insert("LootTable", loot.loot_table().to_string());
-            if loot.seed() != 0 {
-                nbt.insert("LootTableSeed", loot.seed());
-            }
+        if self.try_save_loot_table(nbt) {
             return;
         }
+        // Save items to NBT (only non-empty slots)
+        let container = self.container.lock();
         let mut items: Vec<NbtCompound> = Vec::new();
         for (slot, item) in container.items.iter().enumerate() {
             if !item.is_empty() {
@@ -148,6 +187,25 @@ impl RandomizableContainerStorage {
             }
         }
         nbt.insert("Items", NbtList::Compound(items));
+    }
+
+    /// Vanilla `RandomizableContainer.trySaveLootTable`: saves a pending loot table,
+    /// returning whether one was present.
+    pub(crate) fn try_save_loot_table(&self, nbt: &mut NbtCompound) -> bool {
+        let container = self.container.lock();
+        let Some(loot) = &container.loot_table else {
+            return false;
+        };
+        nbt.insert("LootTable", loot.loot_table().to_string());
+        if loot.seed() != 0 {
+            nbt.insert("LootTableSeed", loot.seed());
+        }
+        true
+    }
+
+    /// Runs `f` on the stored items without unpacking loot.
+    pub(crate) fn with_items<T>(&self, f: impl FnOnce(&mut [ItemStack]) -> T) -> T {
+        f(&mut self.container.lock().items)
     }
 
     pub(crate) fn apply_implicit_components(&self, components: &mut ImplicitComponentGetter<'_>) {
@@ -173,7 +231,7 @@ impl RandomizableContainerStorage {
     }
 }
 
-impl RandomizableContainer for RandomizableContainerStorage {
+impl<R: RandomizableSlotRules> RandomizableContainer for RandomizableContainerStorage<R> {
     fn loot_table(&self) -> Option<SeededContainerLoot> {
         self.container.lock().loot_table.clone()
     }
@@ -190,10 +248,10 @@ impl RandomizableContainer for RandomizableContainerStorage {
     }
 }
 
-impl RandomizableContainerStorage {
+impl<R: RandomizableSlotRules> RandomizableContainerStorage<R> {
     fn unpack(
         base: &BlockEntityBase,
-        storage: &SyncMutex<RandomizableContainerInventory>,
+        storage: &SyncMutex<RandomizableContainerInventory<R>>,
         player: Option<&Player>,
     ) -> LootResult<()> {
         let Some(world) = base.level() else {
@@ -252,7 +310,7 @@ impl RandomizableContainerStorage {
     }
 }
 
-impl Container for RandomizableContainerInventory {
+impl<R: RandomizableSlotRules> Container for RandomizableContainerInventory<R> {
     fn items(&self) -> &[ItemStack] {
         &self.items
     }
@@ -261,7 +319,12 @@ impl Container for RandomizableContainerInventory {
         &mut self.items
     }
 
+    fn can_place_item(&self, slot: usize, stack: &ItemStack) -> bool {
+        self.rules.can_place_item(&self.items, slot, stack)
+    }
+
     fn set_item(&mut self, slot: usize, mut stack: ItemStack) {
+        self.rules.before_set_item(&self.items, slot);
         if slot < self.items.len() {
             let max_stack_size = self.get_max_stack_size_for_item(&stack);
             if !stack.is_empty() && stack.count() > max_stack_size {

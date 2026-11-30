@@ -296,16 +296,56 @@ pub enum SnifferState {
     Rising = 6,
 }
 
-/// Armadillo entity state.
+/// Armadillo entity state (vanilla `Armadillo.ArmadilloState`), numbered by its network id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(u8)]
 pub enum ArmadilloState {
     #[default]
     Idle = 0,
-    RollingUp = 1,
-    Rolled = 2,
+    Rolling = 1,
+    Scared = 2,
     Unrolling = 3,
-    Scared = 4,
+}
+
+impl ArmadilloState {
+    /// Every state, in network id order.
+    pub const VALUES: [Self; 4] = [Self::Idle, Self::Rolling, Self::Scared, Self::Unrolling];
+
+    /// The name the state is saved under.
+    #[must_use]
+    pub const fn serialized_name(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Rolling => "rolling",
+            Self::Scared => "scared",
+            Self::Unrolling => "unrolling",
+        }
+    }
+
+    /// The state saved under `name`.
+    #[must_use]
+    pub fn from_serialized_name(name: &str) -> Option<Self> {
+        Self::VALUES
+            .into_iter()
+            .find(|state| state.serialized_name() == name)
+    }
+
+    /// Whether the armadillo is curled up or curling, every state but idle.
+    #[must_use]
+    pub const fn is_threatened(self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+
+    /// How long the state's animation plays, in ticks.
+    #[must_use]
+    pub const fn animation_duration(self) -> i32 {
+        match self {
+            Self::Idle => 0,
+            Self::Rolling => 10,
+            Self::Scared => 50,
+            Self::Unrolling => 30,
+        }
+    }
 }
 
 /// Type-erased entity data for network encoding.

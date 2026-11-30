@@ -638,3 +638,32 @@ fn neighbor_positions(
         .filter_map(|hash| evaluator.node(hash).map(|node| (node.x, node.y, node.z)))
         .collect()
 }
+
+#[test]
+fn home_bound_evaluator_blocks_nodes_far_from_home_unless_already_farther() {
+    init_vanilla_registry();
+    init_behaviors();
+
+    let air = REGISTRY.blocks.get_default_state_id(&vanilla_blocks::AIR);
+    let level = GridLevel::new(air);
+    let home = BlockPos::new(0, 64, 0);
+    let evaluator = WalkNodeEvaluator::new(test_settings(1, 1, 1).with_home(Some(home)));
+
+    let mut near_home = PathfindingContext::new(&level, home);
+    assert_eq!(
+        evaluator.get_path_type_of_mob(&mut near_home, 31, 64, 0),
+        PathType::Open,
+        "within 32 blocks of home"
+    );
+    assert_eq!(
+        evaluator.get_path_type_of_mob(&mut near_home, 33, 64, 0),
+        PathType::Blocked
+    );
+
+    let mut far_from_home = PathfindingContext::new(&level, BlockPos::new(40, 64, 0));
+    assert_eq!(
+        evaluator.get_path_type_of_mob(&mut far_from_home, 33, 64, 0),
+        PathType::Open,
+        "a mob outside its range may still head back"
+    );
+}

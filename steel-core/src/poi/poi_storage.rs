@@ -6,7 +6,8 @@
 //! load/unload and spatial queries.
 
 use rustc_hash::FxHashMap;
-use steel_registry::{REGISTRY, RegistryExt};
+use steel_registry::vanilla_poi_type_tags::PoiTag;
+use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt as _};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos, PackedSectionBlockPos, SectionPos};
 
 use super::poi_instance::PointOfInterest;
@@ -35,6 +36,10 @@ impl OccupationStatus {
         }
     }
 }
+
+/// Vanilla `PoiManager.MAX_VILLAGE_DISTANCE`: the farthest section distance to a village
+/// that is tracked; anything farther counts as one more.
+pub const MAX_VILLAGE_DISTANCE: i32 = 6;
 
 /// Column of POI sets indexed by section Y coordinate.
 type PoiColumn = FxHashMap<i32, PointOfInterestSet>;
@@ -67,6 +72,21 @@ fn max_tickets_for(type_id: usize) -> u32 {
         .poi_types
         .by_id(type_id)
         .map_or(0, |t| t.ticket_count)
+}
+
+pub(crate) fn is_village_poi(type_id: usize) -> bool {
+    REGISTRY
+        .poi_types
+        .by_id(type_id)
+        .is_some_and(|poi_type| REGISTRY.poi_types.is_in_tag(poi_type, &PoiTag::VILLAGE))
+}
+
+/// Vanilla `PoiManager.isVillageCenter`: the section holds a claimed village POI.
+fn is_village_center(set: &PointOfInterestSet) -> bool {
+    set.iter().any(|(_, poi)| {
+        is_village_poi(poi.poi_type_id)
+            && OccupationStatus::Occupied.matches(poi, max_tickets_for(poi.poi_type_id))
+    })
 }
 
 fn distance_sq(a: BlockPos, b: BlockPos) -> i64 {
@@ -294,6 +314,55 @@ impl PointOfInterestStorage {
         results
     }
 
+    /// Returns all matching POIs within `radius` blocks of `center`.
+    ///
+    /// Mirrors `PoiManager.getInRange`: the horizontal square, then a spherical distance cut.
+    #[must_use]
+    pub fn get_in_range(
+        &self,
+        type_predicate: &impl Fn(usize) -> bool,
+        center: BlockPos,
+        radius: i32,
+        status: OccupationStatus,
+    ) -> Vec<(BlockPos, usize)> {
+        let radius_sq = i64::from(radius) * i64::from(radius);
+        let mut results = self.get_in_horizontal_square(type_predicate, center, radius, status);
+        results.retain(|&(pos, _)| distance_sq(pos, center) <= radius_sq);
+        results
+    }
+
+    /// Vanilla `PoiManager.sectionsToVillage`: how many sections away, on the farthest axis,
+    /// the nearest section holding a claimed village POI is, or [`MAX_VILLAGE_DISTANCE`] + 1
+    /// when none is that close.
+    ///
+    /// Vanilla keeps these distances in an incrementally updated section graph; Steel
+    /// computes the same fixed point from the stored POIs on demand.
+    #[must_use]
+    pub fn sections_to_village(&self, section_pos: SectionPos) -> i32 {
+        let mut nearest = MAX_VILLAGE_DISTANCE + 1;
+        for chunk_x in
+            section_pos.x() - MAX_VILLAGE_DISTANCE..=section_pos.x() + MAX_VILLAGE_DISTANCE
+        {
+            for chunk_z in
+                section_pos.z() - MAX_VILLAGE_DISTANCE..=section_pos.z() + MAX_VILLAGE_DISTANCE
+            {
+                let Some(column) = self.columns.get(&ChunkPos::new(chunk_x, chunk_z)) else {
+                    continue;
+                };
+                let horizontal = (chunk_x - section_pos.x())
+                    .abs()
+                    .max((chunk_z - section_pos.z()).abs());
+                for (&section_y, set) in column {
+                    let distance = horizontal.max((section_y - section_pos.y()).abs());
+                    if distance < nearest && is_village_center(set) {
+                        nearest = distance;
+                    }
+                }
+            }
+        }
+        nearest
+    }
+
     /// Counts matching POIs within a spherical region.
     #[must_use]
     pub fn count(
@@ -468,9 +537,9 @@ impl PointOfInterestStorage {
 
 #[cfg(test)]
 mod tests {
-    use super::{OccupationStatus, PointOfInterestStorage};
-    use steel_registry::init_vanilla_registry;
-    use steel_utils::BlockPos;
+    use super::{MAX_VILLAGE_DISTANCE, OccupationStatus, PointOfInterestStorage};
+    use steel_registry::{RegistryEntry as _, init_vanilla_registry, vanilla_poi_types};
+    use steel_utils::{BlockPos, SectionPos};
 
     fn sorted_positions(mut positions: Vec<(BlockPos, usize)>) -> Vec<BlockPos> {
         positions.sort_by_key(|(pos, _)| (pos.x(), pos.y(), pos.z()));
@@ -497,5 +566,51 @@ mod tests {
             positions,
             vec![BlockPos::new(0, -64, 0), BlockPos::new(0, 320, 0)]
         );
+    }
+
+    #[test]
+    fn sections_to_village_counts_sections_to_the_nearest_claimed_village_poi() {
+        init_vanilla_registry();
+        let mut storage = PointOfInterestStorage::new();
+        let bed = BlockPos::new(8, 70, 8);
+        let home = &vanilla_poi_types::HOME;
+        storage.add(bed, home.id(), home.ticket_count);
+        let bed_section = SectionPos::from_block_pos(bed);
+        let none_near = MAX_VILLAGE_DISTANCE + 1;
+
+        assert_eq!(
+            storage.sections_to_village(bed_section),
+            none_near,
+            "an unclaimed bed is no village"
+        );
+
+        assert!(storage.reserve_ticket(bed));
+        assert_eq!(storage.sections_to_village(bed_section), 0);
+        assert_eq!(
+            storage.sections_to_village(SectionPos::new(2, 5, -3)),
+            3,
+            "the farthest axis counts"
+        );
+        assert_eq!(
+            storage.sections_to_village(SectionPos::new(0, 4 - MAX_VILLAGE_DISTANCE, 0)),
+            MAX_VILLAGE_DISTANCE
+        );
+        assert_eq!(
+            storage.sections_to_village(SectionPos::new(-MAX_VILLAGE_DISTANCE - 1, 4, 0)),
+            none_near
+        );
+    }
+
+    #[test]
+    fn the_nearest_of_several_villages_wins() {
+        init_vanilla_registry();
+        let mut storage = PointOfInterestStorage::new();
+        let meeting = &vanilla_poi_types::MEETING;
+        for bell in [BlockPos::new(0, 64, 0), BlockPos::new(48, 64, 0)] {
+            storage.add(bell, meeting.id(), meeting.ticket_count);
+            assert!(storage.reserve_ticket(bell));
+        }
+
+        assert_eq!(storage.sections_to_village(SectionPos::new(2, 4, 0)), 1);
     }
 }

@@ -9,6 +9,7 @@ use steel_utils::{BlockPos, BlockStateId};
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::{BlockPlaceContext, PlacementSource};
+use crate::player::Player;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 use super::{BlockRef, DoublePlantBlock};
@@ -30,6 +31,20 @@ impl TallFlowerBlock {
 }
 
 impl BlockBehavior for TallFlowerBlock {
+    fn player_will_destroy(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        player: &Player,
+    ) -> BlockStateId {
+        DoublePlantBlock::double_plant_player_will_destroy(state, world, pos, player)
+    }
+
+    fn player_destroy_drop_state(&self, _state: BlockStateId) -> BlockStateId {
+        DoublePlantBlock::double_plant_player_destroy_drop_state()
+    }
+
     fn update_shape(
         &self,
         state: BlockStateId,

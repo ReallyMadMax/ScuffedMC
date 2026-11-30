@@ -14,14 +14,14 @@ pub(super) use steel_registry::feature::{
     BlockColumnConfiguration, BlockHolderSet, BlockPileConfiguration, BlockPredicate,
     BlockStateData, BlockStateProviderKind, CherryFoliagePlacer, CherryTrunkPlacer,
     ConfiguredFeatureKind, ConfiguredFeatureRef, DeltaFeatureConfiguration, DiskConfiguration,
-    DripstoneClusterConfiguration, EndGatewayConfiguration, EndSpike, EndSpikeConfiguration,
-    FallenTreeConfiguration, FeatureHeightmap, FeatureSize, FluidStateData, FoliagePlacer,
-    FossilConfiguration, GeodeBlockSettings, GeodeConfiguration, HugeFungusConfiguration,
-    HugeMushroomConfiguration, LakeConfiguration, LargeDripstoneConfiguration,
-    MangroveRootPlacement, MangroveRootPlacer, MultifaceGrowthConfiguration,
-    NetherForestVegetationConfiguration, NetherrackReplaceBlobsConfiguration, OreConfiguration,
-    PlaceOnGroundDecorator, PlacedFeatureData, PlacedFeatureEntryRef, PlacedFeatureRef,
-    PlacementModifier, PointedDripstoneConfiguration, PoplarFoliagePlacer, PoplarTrunkPlacer,
+    DripstoneClusterConfiguration, EndSpike, EndSpikeConfiguration, FallenTreeConfiguration,
+    FeatureHeightmap, FeatureSize, FluidStateData, FoliagePlacer, FossilConfiguration,
+    GeodeBlockSettings, GeodeConfiguration, HugeFungusConfiguration, HugeMushroomConfiguration,
+    LakeConfiguration, LargeDripstoneConfiguration, MangroveRootPlacement, MangroveRootPlacer,
+    MultifaceGrowthConfiguration, NetherForestVegetationConfiguration,
+    NetherrackReplaceBlobsConfiguration, OreConfiguration, PlaceOnGroundDecorator,
+    PlacedFeatureData, PlacedFeatureEntryRef, PlacedFeatureRef, PlacementModifier,
+    PointedDripstoneConfiguration, PoplarFoliagePlacer, PoplarTrunkPlacer,
     ProjectedRandomPatchySquareConfiguration, RandomNeighborSpreadConfiguration,
     RandomSpreadFoliagePlacer, RootPlacer, RootSystemConfiguration, SculkPatchConfiguration,
     SeaPickleConfiguration, SeagrassConfiguration, SimpleBlockConfiguration,
@@ -49,7 +49,7 @@ pub(super) use crate::behavior::BLOCK_BEHAVIORS;
 pub(super) use crate::chunk::heightmap::HeightmapType;
 pub(super) use crate::chunk::status::ChunkStatus;
 pub(super) use crate::fluid::state::get_fluid_state_from_block;
-pub(super) use crate::world::{LevelAccessor, LevelReader};
+pub(super) use crate::world::{LevelAccessor, LevelReader, WorldGenLevel};
 pub(super) use crate::worldgen::generator::vanilla::fuzzed_biome_at_block;
 pub(super) use crate::worldgen::region::{WorldGenBulkSectionAccess, WorldGenRegion};
 

@@ -6,10 +6,11 @@ use std::{
     },
 };
 
-use steel_registry::{item_stack::ItemStack, stat::vanilla_stat_types};
+use steel_registry::item_stack::ItemStack;
 use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::{
+    behavior::ITEM_BEHAVIORS,
     inventory::{
         lock::{ContainerLockGuard, ContainerRef},
         slots::{ResultHandler, Slot, SlotStorage},
@@ -17,11 +18,23 @@ use crate::{
     player::Player,
 };
 
+/// How a [`ResultSlot`] reports the items taken from it as crafted.
+enum CraftedBy {
+    /// Taken items are not crafted, like loom or grindstone output.
+    Nothing,
+    /// Taken items run the item's crafted hook without awarding a stat, like
+    /// cartography table output.
+    Item,
+    /// Vanilla `ResultSlot`: taken items award `ITEM_CRAFTED`, counted like its
+    /// `removeCount`, and run the item's crafted hook.
+    Crafting(AtomicI32),
+}
+
 /// A fake Slot that contains the resulting item of f.e. a craft
 pub struct ResultSlot {
     handler: Arc<dyn ResultHandler + Send + Sync>,
     storage: SlotStorage,
-    remove_count: Option<AtomicI32>,
+    crafted_by: CraftedBy,
 }
 
 // SAFETY: This key uniquely identifies Steel's `ResultSlot`.
@@ -30,39 +43,42 @@ unsafe impl DowncastType for ResultSlot {
 }
 
 impl ResultSlot {
-    /// Creates a result slot that does not award `ITEM_CRAFTED`.
+    /// Creates a result slot whose taken items are not crafted.
     pub fn new(handler: impl ResultHandler + 'static) -> Self {
-        Self::with_remove_count(handler, None)
+        Self::with_crafted_by(handler, CraftedBy::Nothing)
+    }
+
+    /// Creates a result slot whose taken items run their crafted hook
+    /// ([`ItemBehavior::on_crafted_by`](crate::behavior::ItemBehavior::on_crafted_by))
+    /// without awarding `ITEM_CRAFTED`.
+    pub fn post_processed(handler: impl ResultHandler + 'static) -> Self {
+        Self::with_crafted_by(handler, CraftedBy::Item)
     }
 
     /// Creates a crafting result slot whose taken items award `ITEM_CRAFTED`.
     pub fn crafting(handler: impl ResultHandler + 'static) -> Self {
-        Self::with_remove_count(handler, Some(AtomicI32::new(0)))
+        Self::with_crafted_by(handler, CraftedBy::Crafting(AtomicI32::new(0)))
     }
 
-    fn with_remove_count(
-        handler: impl ResultHandler + 'static,
-        remove_count: Option<AtomicI32>,
-    ) -> Self {
+    fn with_crafted_by(handler: impl ResultHandler + 'static, crafted_by: CraftedBy) -> Self {
         let result_container = handler.result_container();
         let storage =
             SlotStorage::physical(result_container, 0).with_dependencies(handler.dependencies());
         Self {
             handler: Arc::new(handler),
             storage,
-            remove_count,
+            crafted_by,
         }
     }
 
-    /// Vanilla also runs `ItemStack.onCraftedBy` here. Its only override is
-    /// `MapItem`, and Steel does not implement maps.
-    fn check_take_achievements(&self, stack: &ItemStack, player: &Player) {
-        let Some(remove_count) = &self.remove_count else {
+    /// Vanilla `ResultSlot.checkTakeAchievements`.
+    fn check_take_achievements(&self, stack: &mut ItemStack, player: &Player) {
+        let CraftedBy::Crafting(remove_count) = &self.crafted_by else {
             return;
         };
         let count = remove_count.swap(0, Ordering::Relaxed);
         if count > 0 {
-            player.award_stat_with_count(&vanilla_stat_types::ITEM_CRAFTED, stack.item(), count);
+            ITEM_BEHAVIORS.on_crafted_by(stack, player, count);
         }
     }
 
@@ -119,18 +135,26 @@ impl Slot for ResultSlot {
         0
     }
 
+    /// Like vanilla, crafting results are crafted before their inputs are
+    /// consumed, other post-processed results after.
     fn on_take(
         &self,
         guard: &mut ContainerLockGuard,
-        stack: &ItemStack,
+        stack: &mut ItemStack,
         player: &Player,
     ) -> Option<ItemStack> {
         self.check_take_achievements(stack, player);
-        self.handler.on_result_taken(guard, player)
+        let remainder = self.handler.on_result_taken(guard, player);
+        if matches!(self.crafted_by, CraftedBy::Item) {
+            ITEM_BEHAVIORS
+                .get_behavior(stack.item())
+                .on_crafted_by(stack, player);
+        }
+        remainder
     }
 
     fn remove(&self, guard: &mut ContainerLockGuard, amount: i32) -> ItemStack {
-        if let Some(remove_count) = &self.remove_count {
+        if let CraftedBy::Crafting(remove_count) = &self.crafted_by {
             let count = self.get_item(guard).count();
             if count > 0 {
                 remove_count.fetch_add(amount.min(count), Ordering::Relaxed);
@@ -139,18 +163,32 @@ impl Slot for ResultSlot {
         mem::take(self.get_item_mut(guard))
     }
 
+    /// Like vanilla, this crafts a copy of the result that the menu then discards,
+    /// so a shift-click crafts a post-processed result twice.
     fn on_quick_craft(&self, stack: &ItemStack, player: &Player) {
-        let Some(remove_count) = &self.remove_count else {
+        let CraftedBy::Crafting(remove_count) = &self.crafted_by else {
             return;
         };
         remove_count.fetch_add(stack.count(), Ordering::Relaxed);
-        self.check_take_achievements(stack, player);
+        self.check_take_achievements(&mut stack.clone(), player);
     }
 
     fn on_swap_craft(&self, count: i32) {
-        if let Some(remove_count) = &self.remove_count {
+        if let CraftedBy::Crafting(remove_count) = &self.crafted_by {
             remove_count.fetch_add(count, Ordering::Relaxed);
         }
+    }
+
+    /// Crafted results are cloned post-processed but award no stat.
+    fn safe_clone(&self, guard: &ContainerLockGuard, player: &Player) -> ItemStack {
+        let item = self.get_item(guard);
+        let mut clone = item.copy_with_count(item.max_stack_size());
+        if !matches!(self.crafted_by, CraftedBy::Nothing) {
+            ITEM_BEHAVIORS
+                .get_behavior(clone.item())
+                .on_crafted_by(&mut clone, player);
+        }
+        clone
     }
 
     fn is_fake(&self) -> bool {
@@ -188,7 +226,7 @@ mod tests {
             Vec::new()
         }
 
-        fn update_result(&self, _guard: &mut ContainerLockGuard) {}
+        fn update_result(&self, _guard: &mut ContainerLockGuard, _player: &Player) {}
 
         fn on_result_taken(
             &self,

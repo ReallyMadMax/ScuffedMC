@@ -1,10 +1,10 @@
 use super::{
     AttributeModifier, AttributeModifierOperation, Axis, BlockCollisionContext, BlockPos,
     CBlockChangedAck, CChangeDifficulty, CGameEvent, CPlayerInfoUpdate,
-    CREATIVE_BLOCK_RANGE_MODIFIER_AMOUNT, CREATIVE_ENTITY_RANGE_MODIFIER_AMOUNT, CSetCamera,
-    CollisionWorld, Difficulty, Entity, FLIGHT_DISABLE_RANGE, GameEventType, GameType, Identifier,
-    LivingEntity, Player, SSpectatorAction, WorldAabb, WorldCollisionProvider,
-    player_can_change_difficulty, shapes, vanilla_attributes,
+    CREATIVE_BLOCK_RANGE_MODIFIER_AMOUNT, CREATIVE_ENTITY_RANGE_MODIFIER_AMOUNT, CollisionWorld,
+    Difficulty, Entity, FLIGHT_DISABLE_RANGE, GameEventType, GameType, Identifier, LivingEntity,
+    Player, SSpectatorAction, WorldAabb, WorldCollisionProvider, player_can_change_difficulty,
+    shapes, vanilla_attributes,
 };
 use crate::behavior::blocks::PowderSnowBlock;
 use steel_protocol::packets::game::SPunch;
@@ -20,7 +20,7 @@ impl Player {
     ///
     /// Returns `true` if the game mode was changed, `false` if the player was already in the requested game mode.
     pub fn set_game_mode(&self, gamemode: GameType) -> bool {
-        let was_spectator = self.game_mode() == GameType::Spectator;
+        let was_spectator = self.is_spectator();
         if !self.change_game_mode_state(gamemode) {
             return false;
         }
@@ -56,15 +56,15 @@ impl Player {
         });
 
         if gamemode == GameType::Spectator {
+            self.remove_entities_on_shoulder();
             self.stop_riding();
-            // TODO: Remove shoulder entities once player shoulder storage is implemented.
             self.stop_using_item();
             // TODO: Stop location-based enchantment effects once those effects are implemented.
-        } else if was_spectator {
-            self.send_packet(CSetCamera {
-                camera_id: self.id(),
-            });
-            // TODO: Restart location-based enchantment effects once those effects are implemented.
+        } else {
+            self.set_camera(None);
+            if was_spectator {
+                // TODO: Restart location-based enchantment effects once those effects are implemented.
+            }
         }
 
         self.send_abilities();
@@ -301,14 +301,11 @@ impl Player {
             return;
         };
 
-        // TODO: Store the camera entity and apply world-border/cross-world
-        // setCamera semantics once those foundations exist.
-        if self.is_within_entity_interaction_range(target.bounding_box(), 3.0)
+        if world.is_block_within_world_border(target.block_position())
+            && self.is_within_entity_interaction_range(target.bounding_box(), 3.0)
             && target.is_pickable()
         {
-            self.send_packet(CSetCamera {
-                camera_id: target.id(),
-            });
+            self.set_camera(Some(&target));
         }
     }
 

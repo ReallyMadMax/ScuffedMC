@@ -5,8 +5,9 @@ use std::cmp::Ordering;
 use steel_utils::BlockPos;
 
 use crate::entity::ai::node::{Node, NodeHeap, Target};
+use crate::entity::ai::node_evaluator::NodeEvaluator;
 use crate::entity::ai::path::{Path, PathfindingContext};
-use crate::entity::ai::walk::{WalkNodeCollision, WalkNodeEvaluator};
+use crate::entity::ai::walk::WalkNodeCollision;
 
 const FUDGING: f32 = 1.5;
 
@@ -22,6 +23,7 @@ pub struct PathRequest<'a> {
 pub struct PathFinder {
     max_visited_nodes: i32,
     open_set: NodeHeap,
+    horizontal_step_distance: bool,
 }
 
 impl PathFinder {
@@ -30,7 +32,14 @@ impl PathFinder {
         Self {
             max_visited_nodes,
             open_set: NodeHeap::new(),
+            horizontal_step_distance: false,
         }
+    }
+
+    /// Makes each step cost its horizontal length only, as the warden's path finder
+    /// overrides vanilla `PathFinder.distance` with `Node.distanceToXZ`.
+    pub const fn set_horizontal_step_distance(&mut self, horizontal: bool) {
+        self.horizontal_step_distance = horizontal;
     }
 
     #[must_use]
@@ -45,7 +54,7 @@ impl PathFinder {
     #[must_use]
     pub fn find_path(
         &mut self,
-        evaluator: &mut WalkNodeEvaluator,
+        evaluator: &mut impl NodeEvaluator,
         context: &mut PathfindingContext<'_>,
         collision: &mut impl WalkNodeCollision,
         request: PathRequest<'_>,
@@ -101,9 +110,12 @@ impl PathFinder {
                     continue;
                 };
 
-                let distance = current_data
-                    .point
-                    .distance_to(NodePoint::from_node(neighbor));
+                let neighbor_point = NodePoint::from_node(neighbor);
+                let distance = if self.horizontal_step_distance {
+                    current_data.point.distance_to_xz(neighbor_point)
+                } else {
+                    current_data.point.distance_to(neighbor_point)
+                };
 
                 neighbor.walked_distance = current_data.walked_distance + distance;
                 let tentative_g_score = current_data.g + distance + neighbor.cost_malus;
@@ -148,7 +160,7 @@ impl PathFinder {
 
     fn prepare_search(
         &mut self,
-        evaluator: &mut WalkNodeEvaluator,
+        evaluator: &mut impl NodeEvaluator,
         from: i32,
         targets: &[BlockPos],
     ) -> Option<(NodePoint, Vec<PathTarget>)> {
@@ -194,7 +206,7 @@ impl PathFinder {
     }
 
     fn best_reached_path(
-        evaluator: &WalkNodeEvaluator,
+        evaluator: &impl NodeEvaluator,
         targets: &[PathTarget],
         reached_targets: &[usize],
     ) -> Option<Path> {
@@ -218,7 +230,7 @@ impl PathFinder {
         best
     }
 
-    fn best_unreached_path(evaluator: &WalkNodeEvaluator, targets: &[PathTarget]) -> Option<Path> {
+    fn best_unreached_path(evaluator: &impl NodeEvaluator, targets: &[PathTarget]) -> Option<Path> {
         let mut best = None;
         for target in targets {
             let Some(path) =
@@ -237,7 +249,7 @@ impl PathFinder {
     }
 
     fn reconstruct_path(
-        evaluator: &WalkNodeEvaluator,
+        evaluator: &impl NodeEvaluator,
         closest: Option<i32>,
         target: BlockPos,
         reached: bool,
@@ -299,6 +311,14 @@ impl NodePoint {
         }
     }
 
+    /// Vanilla `Node.distanceToXZ`.
+    fn distance_to_xz(self, other: Self) -> f32 {
+        let xd = (other.x - self.x) as f32;
+        let zd = (other.z - self.z) as f32;
+
+        (xd * xd + zd * zd).sqrt()
+    }
+
     fn distance_to(self, other: Self) -> f32 {
         let xd = (other.x - self.x) as f32;
         let yd = (other.y - self.y) as f32;
@@ -358,7 +378,7 @@ mod tests {
     use steel_utils::{BlockPos, BlockStateId, WorldAabb};
     use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
-    use super::{PathFinder, PathRequest};
+    use super::{NodePoint, PathFinder, PathRequest};
     use crate::behavior::init_behaviors;
     use crate::entity::ai::node::Node;
     use crate::entity::ai::path::{PathfindingContext, PathfindingMalus};
@@ -504,5 +524,13 @@ mod tests {
             BlockPos::new(0, 64, 0),
             &PathfindingMalus::new(),
         )
+    }
+
+    #[test]
+    fn a_horizontal_step_ignores_the_climb() {
+        let from = NodePoint { x: 0, y: 64, z: 0 };
+        let to = NodePoint { x: 3, y: 70, z: 4 };
+        assert!((from.distance_to_xz(to) - 5.0).abs() < f32::EPSILON);
+        assert!(from.distance_to(to) > 5.0);
     }
 }

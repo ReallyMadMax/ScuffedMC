@@ -113,6 +113,16 @@ pub trait Container: ErasedType + Send + Sync {
     /// Marks this container as changed (dirty) for saving/syncing.
     fn set_changed(&mut self);
 
+    /// How many changes this container has reported to the menus listening to it,
+    /// like the vanilla containers that call back `AbstractContainerMenu.slotsChanged`.
+    ///
+    /// A listening menu compares it with the count it last handled, so a reported
+    /// change that left every stack equal still reaches the menu. Containers no menu
+    /// listens to keep the default.
+    fn menu_change_count(&self) -> u32 {
+        0
+    }
+
     /// Returns true if the specified item can be placed in the specified slot.
     fn can_place_item(&self, _slot: usize, _stack: &ItemStack) -> bool {
         true

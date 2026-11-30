@@ -16,6 +16,7 @@ use steel_registry::{
 use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Direction, Downcast, translations};
 use text_components::TextComponent;
 
+use crate::entity::entities::PiglinAi;
 use crate::{
     behavior::{
         BlockBehavior, BlockCollisionBoxes, BlockCollisionContext, BlockEntityCreation,
@@ -111,7 +112,7 @@ impl BlockBehavior for ShulkerBoxBlock {
             );
 
             player.award_custom_stat(&vanilla_custom_stats::OPEN_SHULKER_BOX);
-            // TODO: Anger nearby piglins (PiglinAi.angerNearbyPiglins)
+            PiglinAi::anger_nearby_piglins(world, player, true);
         }
         InteractionResult::Success
     }

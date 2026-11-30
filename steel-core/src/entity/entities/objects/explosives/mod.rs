@@ -5,3 +5,4 @@ mod primed_tnt;
 
 pub use end_crystal::EndCrystalEntity;
 pub use primed_tnt::PrimedTntEntity;
+pub(crate) use primed_tnt::USED_PORTAL_DAMAGE_CALCULATOR;

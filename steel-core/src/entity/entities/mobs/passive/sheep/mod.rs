@@ -1,5 +1,5 @@
 //! Vanilla Sheep entity with wool color, shearing, and breeding parity.
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 use steel_utils::random::legacy_random::LegacyRandom;
 
 use crate::loot::vanilla_loot_tables;
@@ -39,7 +39,7 @@ use crate::entity::{
 };
 use crate::physics::MoveResult;
 use crate::player::Player;
-use crate::world::{DifficultyInstance, World};
+use crate::world::{DifficultyInstance, ServerLevelAccessor, World};
 
 use color_spawn_rules::TEMPERATE_SPAWN_CONFIGURATION;
 mod color_spawn_rules;
@@ -415,7 +415,7 @@ impl Mob for SheepEntity {
         PathfinderMob::tick_pathfinder_path_navigation(self);
     }
 
-    fn custom_server_ai_step(&self) {
+    fn custom_server_ai_step(&self, _entity: &SharedEntity) {
         Animal::custom_server_ai_step_animal(self);
     }
 
@@ -433,20 +433,20 @@ impl Mob for SheepEntity {
 
     fn finalize_spawn(
         &self,
-        world: &Arc<World>,
+        level: &dyn ServerLevelAccessor,
         difficulty: DifficultyInstance,
         spawn_reason: EntitySpawnReason,
         group_data: Option<SpawnGroupData>,
     ) -> Option<SpawnGroupData> {
         let mut random = LegacyRandom::from_seed(rand::random());
-        let color = match world.biome_at(self.block_position()) {
+        let color = match level.biome_at(self.block_position()) {
             Some(biome) => SheepEntity::random_sheep_color(biome, &mut random),
             None => TEMPERATE_SPAWN_CONFIGURATION.get(&mut random),
         };
 
         self.set_color(color);
 
-        self.finalize_spawn_ageable_mob(world, difficulty, spawn_reason, group_data)
+        self.finalize_spawn_ageable_mob(level, difficulty, spawn_reason, group_data)
     }
 
     fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {

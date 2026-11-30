@@ -27,6 +27,8 @@ use crate::entity::{
 use crate::player::Player;
 
 const BLOCKS_PER_CHUNK: f64 = 16.0;
+/// Vanilla `ServerEntity.sendChanges` refreshes framed maps every this many tracker ticks.
+const FRAMED_MAP_UPDATE_INTERVAL: i32 = 10;
 
 /// World-level entity tracker.
 pub struct EntityTracker {
@@ -44,6 +46,7 @@ pub struct EntityChangeSenders<
     Equipment,
     Passengers,
     EntityLink,
+    FramedMap,
 > {
     /// Broadcasts movement and velocity sync packets.
     pub movement: Movement,
@@ -61,6 +64,8 @@ pub struct EntityChangeSenders<
     pub passengers: Passengers,
     /// Broadcasts leash/link holder updates.
     pub entity_link: EntityLink,
+    /// Refreshes the map shown in a tracked item frame for the level's players.
+    pub framed_map: FramedMap,
 }
 
 /// Tracking data for a single entity.
@@ -206,11 +211,13 @@ impl EntityTracker {
             // Send despawn to all tracking players
             for player_id in tracked.seen_by.read().iter() {
                 if let Some(player) = get_player(*player_id) {
-                    if let Some(entity) = &entity
-                        && let Some(packet) =
+                    if let Some(entity) = &entity {
+                        entity.stop_seen_by_player(&player);
+                        if let Some(packet) =
                             self.vehicle_passenger_packet_for_player(entity.as_ref(), *player_id)
-                    {
-                        player.send_packet(packet);
+                        {
+                            player.send_packet(packet);
+                        }
                     }
                     player.send_packet(CRemoveEntities::single(entity_id));
                 }
@@ -271,13 +278,14 @@ impl EntityTracker {
             if despawn {
                 let vehicle_packet =
                     self.vehicle_passenger_packet_for_player(entity.as_ref(), player_id);
-                entities_to_despawn.push((entity_id, vehicle_packet));
+                entities_to_despawn.push((entity_id, vehicle_packet, entity));
             }
 
             true
         });
 
-        for (entity_id, vehicle_packet) in entities_to_despawn {
+        for (entity_id, vehicle_packet, entity) in entities_to_despawn {
+            entity.stop_seen_by_player(player);
             if let Some(packet) = vehicle_packet {
                 player.send_packet(packet);
             }
@@ -310,6 +318,7 @@ impl EntityTracker {
         Equipment,
         Passengers,
         EntityLink,
+        FramedMap,
     >(
         &self,
         get_players_in_chunk: impl Fn(ChunkPos) -> Vec<i32>,
@@ -323,6 +332,7 @@ impl EntityTracker {
             Equipment,
             Passengers,
             EntityLink,
+            FramedMap,
         >,
     ) where
         Movement: FnMut(i32, EntityMovementSyncPacket),
@@ -333,6 +343,7 @@ impl EntityTracker {
         Equipment: FnMut(i32, CSetEquipment),
         Passengers: FnMut(i32, CSetPassengers),
         EntityLink: FnMut(i32, CSetEntityLink),
+        FramedMap: FnMut(SharedEntity),
     {
         let mut dead_entities = Vec::new();
         let mut entities_to_refresh = Vec::new();
@@ -344,6 +355,7 @@ impl EntityTracker {
         let mut mob_effect_packets_to_send = Vec::new();
         let mut equipment_to_broadcast = Vec::new();
         let mut entity_links_to_broadcast = Vec::new();
+        let mut framed_maps_to_refresh = Vec::new();
 
         self.entities.iter_sync(|entity_id, tracked| {
             let entity_id = *entity_id;
@@ -386,6 +398,12 @@ impl EntityTracker {
                     *last_passenger_ids = passenger_ids;
                     entities_to_refresh.push(entity_id);
                 }
+            }
+
+            if entity.as_item_frame().is_some()
+                && tracked.server_entity.lock().tick_count() % FRAMED_MAP_UPDATE_INTERVAL == 0
+            {
+                framed_maps_to_refresh.push(Arc::clone(&entity));
             }
 
             let dirty_entity_data = entity.pack_dirty_entity_data();
@@ -498,6 +516,10 @@ impl EntityTracker {
             (senders.passengers)(player_id, packet);
         }
 
+        for entity in framed_maps_to_refresh {
+            (senders.framed_map)(entity);
+        }
+
         for entity_id in entities_to_refresh {
             self.refresh_entity_players(entity_id, &get_players_in_chunk, &get_player);
         }
@@ -542,7 +564,7 @@ impl EntityTracker {
 
         self.entities.iter_sync(|entity_id, tracked| {
             if tracked.seen_by.write().remove(&player_id) {
-                entities_to_despawn.push(*entity_id);
+                entities_to_despawn.push((*entity_id, tracked.entity.upgrade()));
             }
             if tracked.entity.strong_count() == 0 {
                 dead_entities.push(*entity_id);
@@ -550,7 +572,10 @@ impl EntityTracker {
             true
         });
 
-        for entity_id in entities_to_despawn {
+        for (entity_id, entity) in entities_to_despawn {
+            if let Some(entity) = entity {
+                entity.stop_seen_by_player(player);
+            }
             player.send_packet(CRemoveEntities::single(entity_id));
         }
 
@@ -606,6 +631,7 @@ impl EntityTracker {
 
         for player_id in players_to_remove {
             if let Some(player) = get_player(player_id) {
+                entity.stop_seen_by_player(&player);
                 if let Some(packet) =
                     self.vehicle_passenger_packet_for_player(entity.as_ref(), player_id)
                 {
@@ -659,6 +685,7 @@ impl EntityTracker {
 
         for player_id in players_to_remove {
             if let Some(player) = get_player(player_id) {
+                entity.stop_seen_by_player(&player);
                 if let Some(packet) =
                     self.vehicle_passenger_packet_for_player(entity.as_ref(), player_id)
                 {
@@ -736,10 +763,12 @@ impl EntityTracker {
         players
     }
 
+    /// Vanilla `ServerEntity.addPairing`: sends the entity, then tells it who sees it.
     fn send_spawn_packets(&self, entity: &SharedEntity, player: &Player) {
         let entity_id = entity.id();
         self.spawn_pairing(entity, player.id())
             .send_to(entity_id, player);
+        entity.start_seen_by_player(player);
     }
 
     fn spawn_pairing(&self, entity: &SharedEntity, player_id: i32) -> EntitySpawnPairing {

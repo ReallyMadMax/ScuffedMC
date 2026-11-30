@@ -4,7 +4,6 @@ use std::mem;
 use std::sync::Arc;
 
 use glam::DVec3;
-use rand::{Rng, RngExt, rng};
 use simdnbt::borrow::NbtCompound as NbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtList};
 use steel_math::DEGREE_360;
@@ -15,11 +14,13 @@ use steel_registry::{
 };
 use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
-use steel_utils::nbt::{NbtNumeric, merge_nbt_compounds};
+use steel_utils::nbt::{NbtNumeric as _, merge_nbt_compounds};
+use steel_utils::random::{Random, RandomSource, legacy_random::LegacyRandom};
 use steel_utils::types::Difficulty;
 use steel_utils::{BlockPos, Identifier, WorldAabb};
 
-use super::spawn_data::{EquipmentTable, SpawnData, WeightedSpawnData};
+use super::spawn_data::CustomSpawnRulesExt as _;
+use super::{EquipmentTable, SpawnData, WeightedSpawnData};
 use crate::entity::{
     Entity, EntitySpawnReason, Mob, SpawnPlacements, entity_loot_ref, living_loot_equipment,
     load_entity_recursive_owned, nbt_dvec3,
@@ -115,13 +116,13 @@ impl SpawnerState {
         }
     }
 
-    fn get_or_create_next_spawn_data<R: Rng + ?Sized>(
+    fn get_or_create_next_spawn_data<R: Random>(
         &mut self,
         random: &mut R,
     ) -> (&mut SpawnData, bool) {
         let created = self.next_spawn_data.is_none();
         let next = self.next_spawn_data.get_or_insert_with(|| {
-            choose_weighted(&self.spawn_potentials, random).map_or_else(
+            choose_weighted(&self.spawn_potentials, |entry| entry.weight, random).map_or_else(
                 || NextSpawnData::Own(SpawnData::default()),
                 NextSpawnData::Potential,
             )
@@ -180,17 +181,7 @@ impl BaseSpawner {
                 .compounds()
                 .unwrap_or_default()
                 .into_iter()
-                .filter_map(|entry| {
-                    let weight = entry.get("weight")?.codec_i32()?;
-                    if weight < 0 {
-                        return None;
-                    }
-                    let data = entry.compound("data")?;
-                    Some(WeightedSpawnData {
-                        weight,
-                        data: SpawnData::from_nbt(&data)?,
-                    })
-                })
+                .filter_map(|entry| WeightedSpawnData::from_nbt(&entry))
                 .collect::<Vec<_>>()
         });
         if let Some(potentials) = loaded_spawn_potentials {
@@ -251,12 +242,7 @@ impl BaseSpawner {
         let potentials = state
             .spawn_potentials
             .iter()
-            .map(|entry| {
-                let mut nbt = NbtCompound::new();
-                nbt.insert("data", entry.data.to_nbt());
-                nbt.insert("weight", entry.weight);
-                nbt
-            })
+            .map(WeightedSpawnData::to_nbt)
             .collect::<Vec<_>>();
         nbt.insert("SpawnPotentials", NbtList::Compound(potentials));
     }
@@ -264,11 +250,11 @@ impl BaseSpawner {
     /// Selects or returns the active spawn data.
     #[cfg(test)]
     pub(super) fn get_or_create_next_spawn_data(&self) -> SpawnData {
-        let mut random = rng();
+        let mut random = level_random();
         self.get_or_create_next_spawn_data_with_rng(&mut random).0
     }
 
-    fn get_or_create_next_spawn_data_with_rng<R: Rng + ?Sized>(
+    fn get_or_create_next_spawn_data_with_rng<R: Random>(
         &self,
         random: &mut R,
     ) -> (SpawnData, bool) {
@@ -279,7 +265,7 @@ impl BaseSpawner {
 
     /// Configures the active spawn entity.
     pub fn set_entity_id(&self, entity_type: EntityTypeRef) {
-        let mut random = rng();
+        let mut random = level_random();
         let mut state = self.state.lock();
         let (data, _) = state.get_or_create_next_spawn_data(&mut random);
         replace_entity_id(&mut data.entity_to_spawn, entity_type);
@@ -287,7 +273,7 @@ impl BaseSpawner {
 
     /// Sets the active spawn entity type and merges the rest of `entity_data` into it.
     pub fn set_entity_data(&self, entity_data: &EntityData) {
-        let mut random = rng();
+        let mut random = level_random();
         let mut state = self.state.lock();
         let (data, _) = state.get_or_create_next_spawn_data(&mut random);
         replace_entity_id(&mut data.entity_to_spawn, entity_data.entity_type());
@@ -372,7 +358,7 @@ impl BaseSpawner {
             return SpawnerTickResult::default();
         }
 
-        let mut random = rng();
+        let mut random = level_random();
         let mut result = SpawnerTickResult::default();
         if self.spawn_delay() == -1 {
             result = self.delay(&mut random, &mut broadcast_event);
@@ -406,14 +392,8 @@ impl BaseSpawner {
                 spawn_range,
                 &mut random,
             );
-            let dimensions = entity_type.dimensions;
-            let spawn_box = WorldAabb::entity_box(
-                spawn_position.x,
-                spawn_position.y,
-                spawn_position.z,
-                f64::from(dimensions.half_width()),
-                f64::from(dimensions.height),
-            );
+            let spawn_box =
+                entity_type.spawn_aabb(spawn_position.x, spawn_position.y, spawn_position.z);
             if has_collision(&WorldCollisionProvider::new(world), spawn_box) {
                 continue;
             }
@@ -428,9 +408,10 @@ impl BaseSpawner {
                 if !custom_rules.is_valid_position(world, spawn_block_pos) {
                     continue;
                 }
-            } else if !SpawnPlacements::check_spawner_spawn_rules(
+            } else if !SpawnPlacements::check_spawn_rules(
                 entity_type,
                 world,
+                EntitySpawnReason::Spawner,
                 spawn_block_pos,
                 &mut random,
             ) {
@@ -460,7 +441,7 @@ impl BaseSpawner {
                 return self.delay_result(&mut random, &mut broadcast_event, result);
             }
 
-            let yaw = random.random::<f32>() * DEGREE_360;
+            let yaw = random.next_f32() * DEGREE_360;
             entity.snap_to(entity.position(), yaw, 0.0);
             if let Some(mob) = entity.as_mob() {
                 if (next_spawn_data.custom_spawn_rules.is_none()
@@ -506,7 +487,7 @@ impl BaseSpawner {
         result
     }
 
-    fn delay_result<R: Rng + ?Sized>(
+    fn delay_result<R: Random>(
         &self,
         random: &mut R,
         broadcast_event: &mut impl FnMut(),
@@ -518,7 +499,7 @@ impl BaseSpawner {
         result
     }
 
-    fn delay<R: Rng + ?Sized>(
+    fn delay<R: Random>(
         &self,
         random: &mut R,
         broadcast_event: &mut impl FnMut(),
@@ -538,9 +519,11 @@ impl BaseSpawner {
             state.spawn_delay = if delay <= 0 {
                 min_spawn_delay
             } else {
-                min_spawn_delay + random.random_range(0..delay)
+                min_spawn_delay + random.next_i32_bounded(delay)
             };
-            if let Some(index) = choose_weighted(&state.spawn_potentials, random) {
+            if let Some(index) =
+                choose_weighted(&state.spawn_potentials, |entry| entry.weight, random)
+            {
                 result.next_spawn_data_changed =
                     state.next_spawn_data() != Some(&state.spawn_potentials[index].data);
                 state.next_spawn_data = Some(NextSpawnData::Potential(index));
@@ -561,22 +544,42 @@ impl BaseSpawner {
     }
 }
 
-/// Returns the index of a weighted pick from `entries`.
-pub(super) fn choose_weighted<R: Rng + ?Sized>(
-    entries: &[WeightedSpawnData],
+/// Vanilla `BaseSpawner` spawn heights: `nextInt(SPAWN_HEIGHT_OFFSET_BOUND) - 1` blocks off
+/// the spawner's.
+const SPAWN_HEIGHT_OFFSET_BOUND: i32 = 3;
+/// Shifts the height roll to center it on the spawner.
+const SPAWN_HEIGHT_OFFSET_SHIFT: i32 = 1;
+
+/// Vanilla `level.getRandom()` for one spawner tick.
+///
+/// Intentional Steel difference, as for natural spawning: the level random is seeded per
+/// use from runtime randomness.
+pub(crate) fn level_random() -> RandomSource {
+    RandomSource::Legacy(LegacyRandom::from_seed(rand::random()))
+}
+
+/// Vanilla `WeightedList.getRandom`: the index of a weighted pick from `entries`, `None`
+/// when the total weight is zero.
+pub(crate) fn choose_weighted<T, R: Random>(
+    entries: &[T],
+    weight: impl Fn(&T) -> i32,
     random: &mut R,
 ) -> Option<usize> {
     let total_weight = entries
         .iter()
-        .map(|entry| i64::from(entry.weight))
+        .map(|entry| i64::from(weight(entry)))
         .sum::<i64>();
     if total_weight == 0 {
         return None;
     }
 
-    let mut selection = random.random_range(0..total_weight);
+    // Vanilla's int total weight rejects larger lists while parsing them.
+    let Ok(total_weight) = i32::try_from(total_weight) else {
+        return None;
+    };
+    let mut selection = i64::from(random.next_i32_bounded(total_weight));
     for (index, entry) in entries.iter().enumerate() {
-        let weight = i64::from(entry.weight);
+        let weight = i64::from(weight(entry));
         if selection < weight {
             return Some(index);
         }
@@ -585,12 +588,14 @@ pub(super) fn choose_weighted<R: Rng + ?Sized>(
     None
 }
 
-fn entity_type_from_owned_nbt(entity: &NbtCompound) -> Option<EntityTypeRef> {
+/// Vanilla `EntityType.by`: the registered type named by an entity tag's `id`.
+pub(crate) fn entity_type_from_owned_nbt(entity: &NbtCompound) -> Option<EntityTypeRef> {
     let id = entity.string("id")?.to_str().parse::<Identifier>().ok()?;
     REGISTRY.entity_types.by_key(&id)
 }
 
-fn configured_or_random_position<R: Rng + ?Sized>(
+/// The entity tag's `Pos`, or a random spot within `spawn_range` of the spawner.
+pub(crate) fn configured_or_random_position<R: Random>(
     entity: &NbtCompound,
     spawner_pos: BlockPos,
     spawn_range: i32,
@@ -603,23 +608,31 @@ fn configured_or_random_position<R: Rng + ?Sized>(
         .unwrap_or_else(|| random_spawn_position(spawner_pos, spawn_range, random))
 }
 
-fn random_spawn_position<R: Rng + ?Sized>(
+fn random_spawn_position<R: Random>(
     spawner_pos: BlockPos,
     spawn_range: i32,
     random: &mut R,
 ) -> DVec3 {
     DVec3::new(
         f64::from(spawner_pos.x())
-            + (random.random::<f64>() - random.random::<f64>()) * f64::from(spawn_range)
+            + (random.next_f64() - random.next_f64()) * f64::from(spawn_range)
             + 0.5,
-        f64::from(spawner_pos.y() + random.random_range(-1..=1)),
+        f64::from(
+            spawner_pos.y() + random.next_i32_bounded(SPAWN_HEIGHT_OFFSET_BOUND)
+                - SPAWN_HEIGHT_OFFSET_SHIFT,
+        ),
         f64::from(spawner_pos.z())
-            + (random.random::<f64>() - random.random::<f64>()) * f64::from(spawn_range)
+            + (random.next_f64() - random.next_f64()) * f64::from(spawn_range)
             + 0.5,
     )
 }
 
-fn equip_from_table(world: &World, mob: &dyn Mob, equipment: &EquipmentTable) -> LootResult<()> {
+/// Vanilla `Mob.equip(EquipmentTable)`: rolls the table and equips one item per slot.
+pub(crate) fn equip_from_table(
+    world: &World,
+    mob: &dyn Mob,
+    equipment: &EquipmentTable,
+) -> LootResult<()> {
     let Some(table) = LOOT_TABLES.by_key(&equipment.loot_table) else {
         return Ok(());
     };

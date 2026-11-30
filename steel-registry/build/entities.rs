@@ -26,6 +26,10 @@ struct EntityTypeEntry {
     summonable: bool,
     allowed_in_peaceful: bool,
     can_spawn_far_from_player: bool,
+    spawn_dimensions_scale: f32,
+    immune_to: String,
+    #[serde(default)]
+    spawn_placement: Option<SpawnPlacementEntry>,
     class_hierarchy: Vec<ClassHierarchyEntry>,
     #[serde(default = "default_can_serialize")]
     can_serialize: bool,
@@ -34,6 +38,40 @@ struct EntityTypeEntry {
     flags: Option<FlagsEntry>,
     #[serde(default)]
     attributes: Option<FxHashMap<String, f64>>,
+}
+
+#[derive(Deserialize)]
+struct SpawnPlacementEntry {
+    placement_type: String,
+    heightmap: String,
+}
+
+fn spawn_placement_tokens(placement: Option<&SpawnPlacementEntry>) -> TokenStream {
+    let Some(placement) = placement else {
+        return quote! { None };
+    };
+    let placement_type = match placement.placement_type.as_str() {
+        "no_restrictions" => quote! { SpawnPlacementType::NoRestrictions },
+        "in_water" => quote! { SpawnPlacementType::InWater },
+        "in_lava" => quote! { SpawnPlacementType::InLava },
+        "on_ground" => quote! { SpawnPlacementType::OnGround },
+        other => panic!("Unknown spawn placement type: {other}"),
+    };
+    let heightmap = match placement.heightmap.as_str() {
+        "WORLD_SURFACE_WG" => quote! { SpawnHeightmap::WorldSurfaceWg },
+        "WORLD_SURFACE" => quote! { SpawnHeightmap::WorldSurface },
+        "OCEAN_FLOOR_WG" => quote! { SpawnHeightmap::OceanFloorWg },
+        "OCEAN_FLOOR" => quote! { SpawnHeightmap::OceanFloor },
+        "MOTION_BLOCKING" => quote! { SpawnHeightmap::MotionBlocking },
+        "MOTION_BLOCKING_NO_LEAVES" => quote! { SpawnHeightmap::MotionBlockingNoLeaves },
+        other => panic!("Unknown spawn placement heightmap: {other}"),
+    };
+    quote! {
+        Some(SpawnPlacementData {
+            placement_type: #placement_type,
+            heightmap: #heightmap,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -149,7 +187,8 @@ pub(crate) fn build() -> TokenStream {
     stream.extend(quote! {
         use crate::entity_type::{
             EntityAttachmentPoint, EntityAttachments, EntityDimensions, EntityFlags, EntityType,
-            EntityTypeRegistry, MobCategory,
+            EntityTypeRegistry, MobCategory, SpawnHeightmap, SpawnPlacementData,
+            SpawnPlacementType,
         };
         use crate::blocks::behavior::PushReaction;
         use steel_utils::Identifier;
@@ -180,6 +219,12 @@ pub(crate) fn build() -> TokenStream {
         let summonable = entity_type.summonable;
         let allowed_in_peaceful = entity_type.allowed_in_peaceful;
         let can_spawn_far = entity_type.can_spawn_far_from_player;
+        let spawn_dimensions_scale = Literal::f32_suffixed(entity_type.spawn_dimensions_scale);
+        let immune_to = entity_type
+            .immune_to
+            .strip_prefix("minecraft:")
+            .unwrap_or_else(|| panic!("immune_to tag must be vanilla: {}", entity_type.immune_to));
+        let spawn_placement = spawn_placement_tokens(entity_type.spawn_placement.as_ref());
         let can_serialize = entity_type.can_serialize;
         let only_op_can_set_nbt = entity_type.only_op_can_set_nbt;
         let is_abstract_boat = entity_type
@@ -262,6 +307,9 @@ pub(crate) fn build() -> TokenStream {
                 summonable: #summonable,
                 allowed_in_peaceful: #allowed_in_peaceful,
                 can_spawn_far_from_player: #can_spawn_far,
+                spawn_dimensions_scale: #spawn_dimensions_scale,
+                immune_to: Identifier::vanilla_static(#immune_to),
+                spawn_placement: #spawn_placement,
                 can_serialize: #can_serialize,
                 only_op_can_set_nbt: #only_op_can_set_nbt,
                 is_abstract_boat: #is_abstract_boat,

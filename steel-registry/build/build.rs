@@ -71,6 +71,7 @@ mod level_events;
 mod map_decoration_types;
 mod menu_types;
 mod mob_effects;
+mod mob_spawn_settings;
 mod packets;
 mod painting_variants;
 mod particle_types;
@@ -80,11 +81,14 @@ mod poi_types;
 mod position_source_types;
 mod potions;
 mod recipes;
+mod slot_display_types;
 mod sound_events;
 mod sound_types;
 mod structure;
+mod sulfur_cube_archetypes;
 mod suspicious_stew_effects;
 mod timelines;
+mod trial_spawner_configs;
 mod trim_materials;
 mod trim_patterns;
 mod villager_professions;
@@ -94,6 +98,7 @@ mod wolf_variants;
 mod world_clocks;
 mod zombie_nautilus_variants;
 
+mod enchantment_providers;
 mod enchantments;
 
 mod advancements;
@@ -129,6 +134,7 @@ const CHICKEN_VARIANTS: &str = "chicken_variants";
 const PAINTING_VARIANTS: &str = "painting_variants";
 const PARTICLE_TYPES: &str = "particle_types";
 const POSITION_SOURCE_TYPES: &str = "position_source_types";
+const SLOT_DISPLAY_TYPES: &str = "slot_display_types";
 const VILLAGER_TYPES: &str = "villager_types";
 const VILLAGER_PROFESSIONS: &str = "villager_professions";
 const DIMENSIONS: &str = "dimension_types";
@@ -141,6 +147,7 @@ const INSTRUMENT_TAGS: &str = "instrument_tags";
 const PAINTING_VARIANT_TAGS: &str = "painting_variant_tags";
 const POI_TYPE_TAGS: &str = "poi_type_tags";
 const JUKEBOX_SONGS: &str = "jukebox_songs";
+const TRIAL_SPAWNER_CONFIGS: &str = "trial_spawner_configs";
 const INSTRUMENTS: &str = "instruments";
 const DIALOGS: &str = "dialogs";
 const DIALOG_TAGS: &str = "dialog_tags";
@@ -152,6 +159,7 @@ const POTION_TAGS: &str = "potion_tags";
 const TIMELINES: &str = "timelines";
 const TIMELINE_TAGS: &str = "timeline_tags";
 const ZOMBIE_NAUTILUS_VARIANTS: &str = "zombie_nautilus_variants";
+const SULFUR_CUBE_ARCHETYPES: &str = "sulfur_cube_archetypes";
 const RECIPES: &str = "recipes";
 const VANILLA_ENTITIES: &str = "entities";
 const ENTITY_DATA: &str = "entity_data";
@@ -161,9 +169,11 @@ const POI_TYPES: &str = "poi_types";
 
 const ENCHANTMENT_TAGS: &str = "enchantment_tags";
 const ENCHANTMENTS: &str = "enchantments";
+const ENCHANTMENT_PROVIDERS: &str = "enchantment_providers";
 const BLOCK_ENTITY_TYPES: &str = "block_entity_types";
 const GAME_RULES: &str = "game_rules";
 const GAME_EVENTS: &str = "game_events";
+const GAME_EVENT_TAGS: &str = "game_event_tags";
 const LEVEL_EVENTS: &str = "level_events";
 const SOUND_EVENTS: &str = "sound_events";
 const SOUND_TYPES: &str = "sound_types";
@@ -176,6 +186,7 @@ const WORLD_CLOCKS: &str = "world_clocks";
 const CARVERS: &str = "configured_carvers";
 const BLOCK_STATE_PROVIDERS: &str = "block_state_providers";
 const CONFIGURED_FEATURES: &str = "configured_features";
+const FEATURE_TAGS: &str = "feature_tags";
 const PLACED_FEATURES: &str = "placed_features";
 const CUSTOM_STATS: &str = "custom_stats";
 const SUSPICIOUS_STEW_EFFECTS: &str = "suspicious_stew_effects";
@@ -223,6 +234,7 @@ pub fn main() {
         (painting_variants::build(), PAINTING_VARIANTS),
         (particle_types::build(), PARTICLE_TYPES),
         (position_source_types::build(), POSITION_SOURCE_TYPES),
+        (slot_display_types::build(), SLOT_DISPLAY_TYPES),
         (villager_types::build(), VILLAGER_TYPES),
         (villager_professions::build(), VILLAGER_PROFESSIONS),
         (dimension_types::build(), DIMENSIONS),
@@ -230,6 +242,7 @@ pub fn main() {
         (block_transformers::build(), BLOCK_TRANSFORMERS),
         (tags::damage_type(), DAMAGE_TYPE_TAGS),
         (jukebox_songs::build(), JUKEBOX_SONGS),
+        (trial_spawner_configs::build(), TRIAL_SPAWNER_CONFIGS),
         (instruments::build(), INSTRUMENTS),
         (dialogs::build(), DIALOGS),
         (tags::dialog(), DIALOG_TAGS),
@@ -240,6 +253,7 @@ pub fn main() {
         (timelines::build(), TIMELINES),
         (tags::timeline(), TIMELINE_TAGS),
         (zombie_nautilus_variants::build(), ZOMBIE_NAUTILUS_VARIANTS),
+        (sulfur_cube_archetypes::build(), SULFUR_CUBE_ARCHETYPES),
         (recipes::build(), RECIPES),
         (entities::build(), VANILLA_ENTITIES),
         (entity_data::build(), ENTITY_DATA),
@@ -248,6 +262,7 @@ pub fn main() {
         (block_entity_types::build(), BLOCK_ENTITY_TYPES),
         (game_rules::build(), GAME_RULES),
         (game_events::build(), GAME_EVENTS),
+        (tags::game_event(), GAME_EVENT_TAGS),
         (level_events::build(), LEVEL_EVENTS),
         (sound_events::build(), SOUND_EVENTS),
         (sound_types::build(), SOUND_TYPES),
@@ -266,12 +281,14 @@ pub fn main() {
         (tags::potion(), POTION_TAGS),
         (tags::enchantment(), ENCHANTMENT_TAGS),
         (enchantments::build(), ENCHANTMENTS),
+        (enchantment_providers::build(), ENCHANTMENT_PROVIDERS),
         (carvers::build(), CARVERS),
         (
             features::build_block_state_providers(),
             BLOCK_STATE_PROVIDERS,
         ),
         (features::build_configured(), CONFIGURED_FEATURES),
+        (tags::feature(), FEATURE_TAGS),
         (features::build_placed(), PLACED_FEATURES),
         (custom_stats::build(), CUSTOM_STATS),
         (suspicious_stew_effects::build(), SUSPICIOUS_STEW_EFFECTS),

@@ -1,4 +1,5 @@
 use crate::loot::LootTable;
+use steel_utils::Identifier;
 use steel_utils::random::{RandomSource, legacy_random::LegacyRandom};
 
 use super::{LootError, LootResult};
@@ -19,7 +20,20 @@ impl World {
                 seed as u64,
             )));
         }
-        if let Some(key) = table.and_then(|table| table.random_sequence.as_ref()) {
+        self.with_random_sequence(
+            table.and_then(|table| table.random_sequence.as_ref()),
+            use_random,
+        )
+    }
+
+    /// Vanilla `LootContext.Builder.create(randomSequence)`: the named domain sequence,
+    /// or the live world stream when there is none.
+    pub fn with_random_sequence<T>(
+        &self,
+        key: Option<&Identifier>,
+        use_random: impl FnOnce(&mut RandomSource) -> LootResult<T>,
+    ) -> LootResult<T> {
+        if let Some(key) = key {
             let sequences = self.random_sequences.read().as_ref().cloned().ok_or(
                 LootError::RandomUnavailable("world is not bound to its domain sequences"),
             )?;

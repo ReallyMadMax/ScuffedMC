@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use glam::DVec3;
 use steel_macros::block_behavior;
 use steel_registry::blocks::BlockRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
@@ -17,17 +18,18 @@ use steel_registry::{
     vanilla_items, vanilla_world_clocks,
 };
 use steel_utils::types::UpdateFlags;
-use steel_utils::{BlockPos, BlockStateId};
+use steel_utils::{BlockPos, BlockStateId, Downcast as _};
 
 use crate::behavior::block::{
     BlockBehavior, EntityFallDamage, EntityFallOnContext, default_can_be_replaced,
 };
 use crate::behavior::context::BlockPlaceContext;
 use crate::block_entity::SharedBlockEntity;
-use crate::entity::Entity;
+use crate::entity::entities::TurtleEntity;
+use crate::entity::{AgeableMob as _, Entity, add_spawned_entity, create_entity_instance};
 use crate::player::Player;
-use crate::world::World;
 use crate::world::game_event::GameEventContext;
+use crate::world::{LevelReader, World};
 
 /// Cracking stages a turtle egg passes through before it hatches.
 const MAX_HATCH_LEVEL: u8 = 2;
@@ -47,6 +49,12 @@ const HATCH_WINDOW_END: i64 = 21_905;
 const STEP_TRAMPLE_ODDS: i32 = 100;
 /// One in this many chance to trample an egg by falling onto it.
 const FALL_TRAMPLE_ODDS: i32 = 3;
+
+/// Vanilla `randomTick` places the first hatchling this far into the nest's block on x
+/// and z, and each further one this much farther along x.
+const HATCHLING_X_OFFSET: f64 = 0.3;
+const HATCHLING_Z_OFFSET: f64 = 0.3;
+const HATCHLING_SPACING: f64 = 0.2;
 
 /// Particle count for the "egg placed on sand" effect.
 const TURTLE_EGG_PLACEMENT_PARTICLE_COUNT: i32 = 15;
@@ -75,9 +83,14 @@ impl TurtleEggBlock {
 
     /// Returns whether the block below `pos` is a sand type (sand, red sand, or
     /// suspicious sand). Turtle eggs only crack and hatch on top of sand.
-    fn on_sand(world: &Arc<World>, pos: BlockPos) -> bool {
-        world
-            .get_block_state(pos.below())
+    pub(crate) fn on_sand(level: &(impl LevelReader + ?Sized), pos: BlockPos) -> bool {
+        Self::is_sand(level, pos.below())
+    }
+
+    /// Returns whether the block at `pos` is in `#minecraft:sand`.
+    pub(crate) fn is_sand(level: &(impl LevelReader + ?Sized), pos: BlockPos) -> bool {
+        level
+            .get_block_state(pos)
             .get_block()
             .has_tag(&BlockTag::SAND)
     }
@@ -183,6 +196,33 @@ impl TurtleEggBlock {
     }
 }
 
+impl TurtleEggBlock {
+    /// Vanilla `randomTick`'s hatchling: a baby turtle in the nest's block, lined up by
+    /// its egg's `index`, that calls the nest home.
+    fn hatch_turtle(world: &Arc<World>, pos: BlockPos, index: u8) {
+        let position = DVec3::new(
+            f64::from(pos.x()) + HATCHLING_X_OFFSET + f64::from(index) * HATCHLING_SPACING,
+            f64::from(pos.y()),
+            f64::from(pos.z()) + HATCHLING_Z_OFFSET,
+        );
+        let hatchling = match create_entity_instance(world, &vanilla_entities::TURTLE, position) {
+            Ok(hatchling) => hatchling,
+            Err(error) => {
+                log::warn!("Failed to hatch a turtle at {pos:?}: {error:?}");
+                return;
+            }
+        };
+        if let Some(turtle) = hatchling.downcast_ref::<TurtleEntity>() {
+            turtle.set_age(turtle.get_baby_start_age());
+            turtle.set_home_pos(pos);
+        }
+        hatchling.snap_to(position, 0.0, 0.0);
+        if let Err(error) = add_spawned_entity(world, hatchling) {
+            log::warn!("Failed to add a hatched turtle at {pos:?}: {error:?}");
+        }
+    }
+}
+
 impl BlockBehavior for TurtleEggBlock {
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
         let existing = context.world.get_block_state(context.place_pos());
@@ -264,17 +304,14 @@ impl BlockBehavior for TurtleEggBlock {
             );
 
             let eggs = state.get_value(EGGS);
-            for _ in 0..eggs {
+            for index in 0..eggs {
                 world.level_event(
                     level_events::PARTICLES_DESTROY_BLOCK,
                     pos,
                     level_events::encode_block_state_data(u32::from(state.0)),
                     None,
                 );
-                // TODO(turtle-entity): spawn one baby Turtle per egg here once the
-                // Turtle entity lands. Vanilla creates it with age -24000, calls
-                // setHomePos(pos), snaps it just above the nest, and adds it to the
-                // world. Wired up in the follow-up entity PR.
+                Self::hatch_turtle(world, pos, index);
             }
         }
     }
@@ -294,15 +331,10 @@ impl BlockBehavior for TurtleEggBlock {
         pos: BlockPos,
         context: EntityFallOnContext<'_>,
     ) -> Option<EntityFallDamage> {
+        // Vanilla spares eggs from falling zombies, which trample them by goal instead.
         if let Some(entity) = context.source_entity()
-            && entity.entity_type() != &vanilla_entities::ZOMBIE
+            && entity.as_zombie().is_none()
         {
-            // Vanilla excludes `instanceof Zombie`, which also covers husks,
-            // drowned, zombie villagers, and zombified piglins. None of those
-            // exist in Steel yet, so this single-type check is currently exact.
-            // TODO(zombie-family): widen this to the whole zombie set (a shared
-            // "is a zombie" predicate or an entity-type tag) once those entities
-            // land, so falling zombies do not double up with their trample AI.
             self.destroy_egg(world, state, pos, entity, FALL_TRAMPLE_ODDS);
         }
         self.default_fall_on(state, world, pos, context)
@@ -333,6 +365,7 @@ mod tests {
 
     use super::*;
     use crate::behavior::{BLOCK_BEHAVIORS, init_behaviors};
+    use crate::entity::init_entities;
     use crate::test_support::{TestWorld, fresh_test_world, insert_ready_full_chunk};
 
     /// A day-time tick inside the pre-dawn window where eggs always advance, so
@@ -372,11 +405,57 @@ mod tests {
         behavior.random_tick(world.get_block_state(pos), world, pos);
         assert_eq!(world.get_block_state(pos).get_value(HATCH), 2);
 
-        // Final advance hatches the egg and removes the block. Spawning the baby
-        // turtle is stubbed until the Turtle entity lands, so only the removal is
-        // asserted here.
+        // The final advance hatches the egg and removes the block.
         behavior.random_tick(world.get_block_state(pos), world, pos);
         assert!(world.get_block_state(pos).is_air());
+    }
+
+    #[test]
+    fn hatching_eggs_release_one_baby_turtle_per_egg_that_calls_the_nest_home() {
+        let (world_fixture, pos) = prepare("turtle_egg_hatchlings");
+        let world = &world_fixture.world;
+        init_entities();
+        assert!(world.set_block(
+            pos.below(),
+            vanilla_blocks::SAND.default_state(),
+            UpdateFlags::UPDATE_NONE,
+        ));
+        let nest = vanilla_blocks::TURTLE_EGG
+            .default_state()
+            .set_value(HATCH, MAX_HATCH_LEVEL)
+            .set_value(EGGS, 3);
+        assert!(world.set_block(pos, nest, UpdateFlags::UPDATE_NONE));
+        let behavior = BLOCK_BEHAVIORS.get_behavior(&vanilla_blocks::TURTLE_EGG);
+
+        behavior.random_tick(nest, world, pos);
+
+        assert!(world.get_block_state(pos).is_air());
+        let mut hatchlings: Vec<_> = world
+            .get_entities_in_aabb_matching(
+                &steel_utils::WorldAabb::of_size(pos.get_center(), 4.0, 4.0, 4.0),
+                |entity| entity.entity_type() == &vanilla_entities::TURTLE,
+            )
+            .into_iter()
+            .filter_map(|entity| {
+                let turtle = entity.downcast_ref::<TurtleEntity>()?;
+                Some((turtle.position(), turtle.get_age(), turtle.home_pos()))
+            })
+            .collect();
+        hatchlings.sort_by(|left, right| left.0.x.total_cmp(&right.0.x));
+        assert_eq!(hatchlings.len(), 3, "one hatchling per egg");
+        for (index, (position, age, home)) in hatchlings.into_iter().enumerate() {
+            let expected = DVec3::new(
+                f64::from(pos.x()) + 0.3 + index as f64 * 0.2,
+                f64::from(pos.y()),
+                f64::from(pos.z()) + 0.3,
+            );
+            assert!(
+                position.distance(expected) < 1e-9,
+                "hatchling {index} at {position}, expected {expected}"
+            );
+            assert_eq!(age, -24_000, "hatchlings are fresh babies");
+            assert_eq!(home, pos, "hatchlings call the nest home");
+        }
     }
 
     #[test]

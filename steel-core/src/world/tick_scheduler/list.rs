@@ -216,6 +216,20 @@ impl<T: TickKey> TickList<T> {
         self.scheduled.contains(&(pos, tick_type.key()))
     }
 
+    /// Returns the live ticks accepted by `predicate`, excluding saved entries that are still
+    /// pending, like `LevelChunkTicks.getAll`.
+    #[must_use]
+    pub(crate) fn live_ticks_matching(
+        &self,
+        mut predicate: impl FnMut(&ScheduledTick<T>) -> bool,
+    ) -> Vec<ScheduledTick<T>> {
+        self.ticks
+            .iter()
+            .map(|queued| queued.tick)
+            .filter(|tick| predicate(tick))
+            .collect()
+    }
+
     /// Returns the saved entries that have not yet been anchored to game time.
     #[must_use]
     pub(crate) fn pending_entries(&self) -> &[SavedTick<T>] {

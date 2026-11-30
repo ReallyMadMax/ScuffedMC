@@ -87,7 +87,7 @@ fn generate_block_state_data(data: &BlockStateData) -> TokenStream {
     }
 }
 
-fn generate_int_provider(provider: &IntProvider) -> TokenStream {
+pub(crate) fn generate_int_provider(provider: &IntProvider) -> TokenStream {
     match provider {
         IntProvider::Constant(value) => quote! { IntProvider::Constant(#value) },
         IntProvider::Uniform {

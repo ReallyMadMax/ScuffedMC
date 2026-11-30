@@ -23,6 +23,16 @@ pub const LEASH_TORSIONAL_ELASTICITY: f64 = 10.0;
 pub const LEASH_STIFFNESS: f64 = 0.11;
 pub const ENTITY_LEASH_ATTACHMENT_POINT: DVec3 = DVec3::new(0.0, 0.5, 0.5);
 pub const LEASHER_ATTACHMENT_POINT: DVec3 = DVec3::new(0.0, 0.5, 0.0);
+/// Vanilla `SHARED_QUAD_ATTACHMENT_POINTS`: the corners both ends of a quad leash
+/// attach to, relative to each entity's box.
+pub const SHARED_QUAD_ATTACHMENT_POINTS: [DVec3; 4] = [
+    DVec3::new(-0.5, 0.5, 0.5),
+    DVec3::new(-0.5, 0.5, -0.5),
+    DVec3::new(0.5, 0.5, -0.5),
+    DVec3::new(0.5, 0.5, 0.5),
+];
+/// A quad leash pulls with the average of its four ropes.
+pub const QUAD_LEASH_WRENCH_SCALE: f64 = 0.25;
 pub const DELAYED_LEASH_DROP_TICKS: i32 = 100;
 pub const BASE_HORIZONTAL_FRICTION: f64 = 0.91;
 /// Angular leash friction in water or lava.
@@ -112,15 +122,41 @@ pub trait Leashable: Entity {
     /// Called every tick this leash is not elastic (pulling) or snappable.
     fn close_range_leash_behaviour(&self, _holder: &dyn Entity) {}
 
+    /// Whether this entity is held by four ropes when its holder supports that
+    /// (vanilla `supportQuadLeash`).
+    fn support_quad_leash(&self) -> bool {
+        false
+    }
+
     /// Performs the calculations to pull this entity towards its leash holder and applies
     /// velocity to it.
     fn check_elastic_interactions(&self, holder: &dyn Entity) -> bool {
+        let quad_connection = holder.support_quad_leash_as_holder() && self.support_quad_leash();
+        let (entity_attachment_points, leasher_attachment_points): (&[DVec3], &[DVec3]) =
+            if quad_connection {
+                (
+                    &SHARED_QUAD_ATTACHMENT_POINTS,
+                    &SHARED_QUAD_ATTACHMENT_POINTS,
+                )
+            } else {
+                (
+                    &[ENTITY_LEASH_ATTACHMENT_POINT],
+                    &[LEASHER_ATTACHMENT_POINT],
+                )
+            };
         let Some(wrench) = compute_elastic_interaction(
             self.as_entity_event_source(),
             holder,
             self.leash_elastic_distance(),
+            entity_attachment_points,
+            leasher_attachment_points,
         ) else {
             return false;
+        };
+        let wrench = if quad_connection {
+            wrench.scale(QUAD_LEASH_WRENCH_SCALE)
+        } else {
+            wrench
         };
 
         {
@@ -374,6 +410,15 @@ impl LeashWrench {
     pub const fn new(force: DVec3, torque: f64) -> Self {
         Self { force, torque }
     }
+
+    /// Both wrenches applied together (vanilla `Wrench.accumulate`).
+    fn add(self, other: Self) -> Self {
+        Self::new(self.force + other.force, self.torque + other.torque)
+    }
+
+    fn scale(self, scale: f64) -> Self {
+        Self::new(self.force * scale, self.torque * scale)
+    }
 }
 
 impl LeashData {
@@ -491,32 +536,38 @@ pub(super) fn axis_specific_leash_elasticity(force: DVec3) -> DVec3 {
     force * LEASH_AXIS_SPECIFIC_ELASTICITY
 }
 
+/// The summed pull of the ropes between each pair of attachment points, or `None`
+/// when none of them is stretched past `slack_distance`.
 pub(super) fn compute_elastic_interaction(
     entity: &dyn Entity,
     holder: &dyn Entity,
     slack_distance: f64,
+    entity_attachment_points: &[DVec3],
+    leasher_attachment_points: &[DVec3],
 ) -> Option<LeashWrench> {
+    let current_movement = leash_holder_movement(entity);
     let entity_y_rot = entity.rotation().0 * DEG_TO_RAD;
-    let entity_attach_vector = y_rot(
-        ENTITY_LEASH_ATTACHMENT_POINT * leash_dimensions(entity),
-        -entity_y_rot,
-    );
-    let entity_attach_pos = entity.position() + entity_attach_vector;
-
+    let entity_dimensions = leash_dimensions(entity);
     let holder_y_rot = holder.rotation().0 * DEG_TO_RAD;
-    let holder_attach_vector = y_rot(
-        LEASHER_ATTACHMENT_POINT * leash_dimensions(holder),
-        -holder_y_rot,
-    );
-    let holder_attach_pos = holder.position() + holder_attach_vector;
+    let holder_dimensions = leash_dimensions(holder);
 
-    compute_dampened_spring_interaction(
-        holder_attach_pos,
-        entity_attach_pos,
-        slack_distance,
-        leash_holder_movement(entity),
-        entity_attach_vector,
-    )
+    entity_attachment_points
+        .iter()
+        .zip(leasher_attachment_points)
+        .filter_map(|(entity_point, leasher_point)| {
+            let entity_attach_vector = y_rot(*entity_point * entity_dimensions, -entity_y_rot);
+            let entity_attach_pos = entity.position() + entity_attach_vector;
+            let holder_attach_vector = y_rot(*leasher_point * holder_dimensions, -holder_y_rot);
+            let holder_attach_pos = holder.position() + holder_attach_vector;
+            compute_dampened_spring_interaction(
+                holder_attach_pos,
+                entity_attach_pos,
+                slack_distance,
+                current_movement,
+                entity_attach_vector,
+            )
+        })
+        .reduce(LeashWrench::add)
 }
 
 pub(super) fn compute_dampened_spring_interaction(

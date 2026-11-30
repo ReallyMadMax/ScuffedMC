@@ -335,6 +335,57 @@ pub enum FrontAndTop {
     SouthUp,
 }
 
+impl FrontAndTop {
+    /// Every orientation, for lookups by front and top.
+    const ALL: [Self; 12] = [
+        Self::DownEast,
+        Self::DownNorth,
+        Self::DownSouth,
+        Self::DownWest,
+        Self::UpEast,
+        Self::UpNorth,
+        Self::UpSouth,
+        Self::UpWest,
+        Self::WestUp,
+        Self::EastUp,
+        Self::NorthUp,
+        Self::SouthUp,
+    ];
+
+    /// The direction the block faces.
+    #[must_use]
+    pub const fn front(self) -> Direction {
+        match self {
+            Self::DownEast | Self::DownNorth | Self::DownSouth | Self::DownWest => Direction::Down,
+            Self::UpEast | Self::UpNorth | Self::UpSouth | Self::UpWest => Direction::Up,
+            Self::WestUp => Direction::West,
+            Self::EastUp => Direction::East,
+            Self::NorthUp => Direction::North,
+            Self::SouthUp => Direction::South,
+        }
+    }
+
+    /// The direction the block's top points.
+    #[must_use]
+    pub const fn top(self) -> Direction {
+        match self {
+            Self::DownEast | Self::UpEast => Direction::East,
+            Self::DownNorth | Self::UpNorth => Direction::North,
+            Self::DownSouth | Self::UpSouth => Direction::South,
+            Self::DownWest | Self::UpWest => Direction::West,
+            Self::WestUp | Self::EastUp | Self::NorthUp | Self::SouthUp => Direction::Up,
+        }
+    }
+
+    /// The orientation with this front and top, if it is one of the twelve.
+    #[must_use]
+    pub fn from_front_and_top(front: Direction, top: Direction) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|orientation| orientation.front() == front && orientation.top() == top)
+    }
+}
+
 impl PropertyEnum for FrontAndTop {
     fn as_str(&self) -> &str {
         match self {
@@ -467,6 +518,62 @@ pub enum SideChainPart {
     Right,
     Center,
     Left,
+}
+
+impl SideChainPart {
+    /// Whether this block links to at least one neighbor.
+    #[must_use]
+    pub const fn is_connected(self) -> bool {
+        !matches!(self, Self::Unconnected)
+    }
+
+    /// Whether the chain continues from this block towards `end_part`.
+    #[must_use]
+    pub const fn is_connection_towards(self, end_part: Self) -> bool {
+        matches!(self, Self::Center) || self == end_part
+    }
+
+    /// Whether the chain stops at this block.
+    #[must_use]
+    pub const fn is_chain_end(self) -> bool {
+        !matches!(self, Self::Center)
+    }
+
+    /// This part after linking to its right-hand neighbor.
+    #[must_use]
+    pub const fn when_connected_to_the_right(self) -> Self {
+        match self {
+            Self::Unconnected | Self::Left => Self::Left,
+            Self::Right | Self::Center => Self::Center,
+        }
+    }
+
+    /// This part after linking to its left-hand neighbor.
+    #[must_use]
+    pub const fn when_connected_to_the_left(self) -> Self {
+        match self {
+            Self::Unconnected | Self::Right => Self::Right,
+            Self::Center | Self::Left => Self::Center,
+        }
+    }
+
+    /// This part after its right-hand neighbor unlinks.
+    #[must_use]
+    pub const fn when_disconnected_from_the_right(self) -> Self {
+        match self {
+            Self::Unconnected | Self::Left => Self::Unconnected,
+            Self::Right | Self::Center => Self::Right,
+        }
+    }
+
+    /// This part after its left-hand neighbor unlinks.
+    #[must_use]
+    pub const fn when_disconnected_from_the_left(self) -> Self {
+        match self {
+            Self::Unconnected | Self::Right => Self::Unconnected,
+            Self::Center | Self::Left => Self::Left,
+        }
+    }
 }
 
 impl PropertyEnum for SideChainPart {

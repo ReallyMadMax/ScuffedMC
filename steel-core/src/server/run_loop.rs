@@ -35,6 +35,9 @@ impl Server {
 
     /// Runs gameplay packets, game ticks, and chunk sending.
     pub async fn run(self: Arc<Self>, cancel_token: CancellationToken) {
+        // Vanilla `prepareLevels` ends by updating the spawning flags and respawn data.
+        self.update_mob_spawning_flags();
+        self.update_effective_respawn_data();
         self.packet_processor.open_after_tick();
         let packet_worker_count =
             worker_threads_for_available(self.config.packet_workers, available_worker_threads());
@@ -138,6 +141,10 @@ impl Server {
         match command_data.random_sequences {
             Ok(saved) => log::info!("Saved {saved} domain random-sequence collections"),
             Err(error) => log::error!("Failed to save domain random sequences: {error}"),
+        }
+        match command_data.maps {
+            Ok(saved) => log::info!("Saved {saved} domain map files"),
+            Err(error) => log::error!("Failed to save domain maps: {error}"),
         }
         let mut total_saved = 0;
         for world in self.worlds.values() {
@@ -356,6 +363,10 @@ impl Server {
         match results.random_sequences {
             Ok(saved) => tracing::debug!(saved, "Domain random-sequence autosave completed"),
             Err(error) => tracing::error!(%error, "Domain random-sequence autosave failed"),
+        }
+        match results.maps {
+            Ok(saved) => tracing::debug!(saved, "Domain map autosave completed"),
+            Err(error) => tracing::error!(%error, "Domain map autosave failed"),
         }
     }
 
@@ -651,6 +662,7 @@ impl Server {
         if runs_normally {
             self.worlds.advance_domain_game_times();
         }
+        self.update_effective_respawn_data();
         self.damage_history.expire();
         let all_timings = workers.tick_all(tick_count, runs_normally).await?;
         for (i, timings) in all_timings.iter().enumerate() {
@@ -694,6 +706,24 @@ impl Server {
             );
         }
         Ok(all_timings)
+    }
+
+    /// Vanilla `updateEffectiveRespawnData`, run before the worlds tick: hands each world its
+    /// domain's respawn data.
+    fn update_effective_respawn_data(&self) {
+        for world in self.worlds.values() {
+            if let Ok(respawn_data) = self.respawn_data_for_domain(world.domain()) {
+                world.set_effective_respawn_data(respawn_data);
+            }
+        }
+    }
+
+    /// Vanilla `updateMobSpawningFlags`: whether each world spawns enemies follows its game
+    /// rules.
+    pub(super) fn update_mob_spawning_flags(&self) {
+        for world in self.worlds.values() {
+            world.update_mob_spawning_flags();
+        }
     }
 
     pub(super) fn tick_jobs(self: &Arc<Self>, tick_count: u64, runs_normally: bool) {

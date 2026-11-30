@@ -1,6 +1,6 @@
 use super::{
     Compiler, TokenStream, ident, identifier,
-    model::{Bounds, IntRange, yes},
+    model::{Bounds, HolderSet, IntRange, yes},
     quote,
 };
 use heck::ToUpperCamelCase;
@@ -36,16 +36,22 @@ impl Compiler {
         if let Some(predicates) = &predicate.predicates {
             let mut components = BTreeMap::new();
             if let Some(enchantments) = &predicates.enchantments {
-                // TODO: Require the enchantments component even for an empty list.
-                let checks = enchantments.iter().map(|enchantment| {
-                    let key = &enchantment.enchantments;
-                    let tag = key.starts_with('#');
-                    let key = identifier(key.trim_start_matches('#'));
-                    let min = enchantment.levels.as_ref().and_then(|levels| levels.min).unwrap_or(0);
-                    let max = enchantment.levels.as_ref().and_then(|levels| levels.max).unwrap_or(i32::MAX);
-                    quote! { crate::loot::predicates::item_enchantment_matches(item, &#key, #tag, #min, #max) }
-                }).collect::<Vec<_>>();
-                components.insert("minecraft:enchantments", checks);
+                components.insert(
+                    "minecraft:enchantments",
+                    vec![Self::enchantments_predicate(
+                        quote! { ENCHANTMENTS },
+                        enchantments,
+                    )],
+                );
+            }
+            if let Some(enchantments) = &predicates.stored_enchantments {
+                components.insert(
+                    "minecraft:stored_enchantments",
+                    vec![Self::enchantments_predicate(
+                        quote! { STORED_ENCHANTMENTS },
+                        enchantments,
+                    )],
+                );
             }
             for key in predicates.presence.keys() {
                 // TODO: Distinguish registered typed component predicates from
@@ -56,6 +62,34 @@ impl Compiler {
             checks.extend(components.into_values().flatten());
         }
         Self::all(&checks)
+    }
+
+    /// Vanilla `EnchantmentsPredicate`: the component must be present and every
+    /// listed `EnchantmentPredicate.containedIn` it.
+    fn enchantments_predicate(
+        component: TokenStream,
+        predicates: &[EnchantmentPredicate],
+    ) -> TokenStream {
+        let checks = predicates.iter().map(|predicate| {
+            let levels = predicate.levels.as_ref();
+            let min = levels.and_then(|levels| levels.min).unwrap_or(i32::MIN);
+            let max = levels.and_then(|levels| levels.max).unwrap_or(i32::MAX);
+            let any_level = levels.is_none_or(|levels| levels.min.is_none() && levels.max.is_none());
+            match &predicate.enchantments {
+                Some(set) => {
+                    let tag = set.starts_with('#');
+                    let key = identifier(set.trim_start_matches('#'));
+                    quote! { crate::loot::predicates::enchantments_contain(enchantments, &#key, #tag, #min, #max) }
+                }
+                None if any_level => quote! { !enchantments.is_empty() },
+                None => quote! { enchantments.iter().any(|(_, level)| (#min..=#max).contains(&(*level as i32))) },
+            }
+        }).collect::<Vec<_>>();
+        let checks = Self::all(&checks);
+        quote! {
+            item.get(steel_registry::data_components::vanilla_components::#component)
+                .is_some_and(|enchantments| { let _ = &enchantments; #checks })
+        }
     }
 
     pub(super) fn entity_predicate(predicate: &EntityPredicate) -> TokenStream {
@@ -82,6 +116,13 @@ impl Compiler {
                     quote! { entity.chicken_variant == Some(&#variant) },
                 );
             }
+            if let Some(variant) = &components.frog_variant {
+                let variant = identifier(variant);
+                component_checks.insert(
+                    "minecraft:frog/variant",
+                    quote! { entity.frog_variant == Some(&#variant) },
+                );
+            }
             if let Some(variant) = &components.mooshroom_variant {
                 component_checks.insert(
                     "minecraft:mooshroom/variant",
@@ -90,7 +131,7 @@ impl Compiler {
             }
             for name in components.unsupported.keys() {
                 // TODO: Match other typed entity components through their entity
-                // capabilities, including frog variants used by extracted tables.
+                // capabilities.
                 let operation = format!("entity component {name}");
                 component_checks.insert(
                     name.as_str(),
@@ -98,6 +139,24 @@ impl Compiler {
                 );
             }
             checks.extend(component_checks.into_values());
+        }
+        if let Some(predicates) = &predicate.predicates
+            && let Some(variants) = &predicates.villager_variant
+        {
+            let variants = match variants {
+                HolderSet::Single(variant) => vec![variant],
+                HolderSet::List(variants) => variants.iter().collect(),
+            };
+            let variants = variants.into_iter().map(|variant| {
+                assert!(
+                    !variant.starts_with('#'),
+                    "villager type tags are not supported: {variant}"
+                );
+                identifier(variant)
+            });
+            checks.push(quote! {
+                entity.villager_variant.is_some_and(|variant| [#(#variants),*].contains(variant))
+            });
         }
         if let Some(equipment) = &predicate.equipment {
             for (slot, predicate) in equipment {
@@ -112,18 +171,19 @@ impl Compiler {
                 checks.push(Self::expected(*value, quote! { entity.flags.#flag }));
             }
         }
-        if predicate.cube_mob.is_some() {
-            // TODO: Match cube-mob size through its entity capability.
-            checks.push(quote! { ctx.unsupported::<bool>("entity predicate minecraft:type_specific/cube_mob")? });
+        if let Some(cube_mob) = &predicate.cube_mob {
+            let (min, max) = Self::int_range_bounds(cube_mob.size.as_ref());
+            checks.push(
+                quote! { crate::loot::predicates::cube_mob_size_matches(entity, #min, #max) },
+            );
         }
         if let Some(hook) = &predicate.fishing_hook
             && let Some(open_water) = hook.in_open_water
         {
             checks.push(quote! { entity.fishing_hook_open_water == Some(#open_water) });
         }
-        if predicate.raider.is_some() {
-            // TODO: Match raider raid/captain state through its entity capability.
-            checks.push(quote! { ctx.unsupported::<bool>("entity predicate minecraft:type_specific/raider")? });
+        if let Some(raider) = &predicate.raider {
+            checks.push(raider_check(raider));
         }
         if let Some(sheep) = &predicate.sheep {
             checks.push(sheep.sheared.map_or_else(
@@ -168,6 +228,19 @@ impl Compiler {
         quote! { match ctx.damage_source { Some(source) => { let _ = &source; #checks }, None => false } }
     }
 
+    /// Vanilla `MinMaxBounds.Ints` as optional inclusive `min` and `max` tokens; an absent
+    /// range is `ANY`.
+    fn int_range_bounds(range: Option<&IntRange>) -> (TokenStream, TokenStream) {
+        let bound = |value: Option<i32>| {
+            value.map_or_else(|| quote! { None }, |value| quote! { Some(#value) })
+        };
+        match range {
+            None => (bound(None), bound(None)),
+            Some(IntRange::Exact(value)) => (bound(Some(*value)), bound(Some(*value))),
+            Some(IntRange::Bounds(bounds)) => (bound(bounds.min), bound(bounds.max)),
+        }
+    }
+
     pub(super) fn all(terms: &[TokenStream]) -> TokenStream {
         Self::join(terms, &quote! { && }, &quote! { true })
     }
@@ -204,6 +277,8 @@ pub struct ItemPredicate {
 pub struct ItemComponentPredicates {
     #[serde(rename = "minecraft:enchantments")]
     pub enchantments: Option<Vec<EnchantmentPredicate>>,
+    #[serde(rename = "minecraft:stored_enchantments")]
+    pub stored_enchantments: Option<Vec<EnchantmentPredicate>>,
     // The currently supported non-enchantment predicates require an empty
     // payload. Unknown nonempty codecs fail decoding instead of becoming presence checks.
     #[expect(
@@ -221,8 +296,8 @@ pub struct EmptyPredicate {}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnchantmentPredicate {
-    // TODO: Support optional enchantment holder sets and exact/ranged levels.
-    pub enchantments: String,
+    // TODO: Support enchantment holder-set lists and exact levels.
+    pub enchantments: Option<String>,
     pub levels: Option<Bounds<i32>>,
 }
 
@@ -241,6 +316,8 @@ pub struct EntityPredicate {
     pub equipment: Option<BTreeMap<String, ItemPredicate>>,
     #[serde(rename = "minecraft:components")]
     pub components: Option<EntityComponents>,
+    #[serde(rename = "minecraft:predicates")]
+    pub predicates: Option<EntityComponentPredicates>,
     #[serde(rename = "minecraft:type_specific/sheep")]
     pub sheep: Option<SheepPredicate>,
     #[serde(
@@ -249,20 +326,12 @@ pub struct EntityPredicate {
         deserialize_with = "deferred_predicate"
     )]
     pub vehicle: Option<IgnoredAny>,
-    #[serde(
-        default,
-        rename = "minecraft:type_specific/cube_mob",
-        deserialize_with = "deferred_predicate"
-    )]
-    pub cube_mob: Option<IgnoredAny>,
+    #[serde(rename = "minecraft:type_specific/cube_mob")]
+    pub cube_mob: Option<CubeMobPredicate>,
     #[serde(rename = "minecraft:type_specific/fishing_hook")]
     pub fishing_hook: Option<FishingHookPredicate>,
-    #[serde(
-        default,
-        rename = "minecraft:type_specific/raider",
-        deserialize_with = "deferred_predicate"
-    )]
-    pub raider: Option<IgnoredAny>,
+    #[serde(rename = "minecraft:type_specific/raider")]
+    pub raider: Option<RaiderPredicate>,
 }
 
 // Even a null payload must retain the unsupported key instead of becoming an
@@ -279,6 +348,8 @@ pub struct EntityComponents {
     pub sheep_color: Option<String>,
     #[serde(rename = "minecraft:chicken/variant")]
     pub chicken_variant: Option<String>,
+    #[serde(rename = "minecraft:frog/variant")]
+    pub frog_variant: Option<String>,
     #[serde(rename = "minecraft:mooshroom/variant")]
     pub mooshroom_variant: Option<String>,
     // Component payloads without a supported entity capability remain explicit
@@ -289,6 +360,37 @@ pub struct EntityComponents {
     )]
     #[serde(flatten)]
     pub unsupported: BTreeMap<String, IgnoredAny>,
+}
+
+/// Vanilla `EntityPartialComponentsPredicate`: partial data component predicates.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntityComponentPredicates {
+    /// Vanilla `VillagerTypePredicate`: the villager type is one of these.
+    #[serde(rename = "minecraft:villager/variant")]
+    pub villager_variant: Option<HolderSet>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CubeMobPredicate {
+    pub size: Option<IntRange>,
+}
+
+/// Vanilla `RaiderPredicate.matches`, as generated code.
+fn raider_check(raider: &RaiderPredicate) -> TokenStream {
+    let (has_raid, is_captain) = (raider.has_raid, raider.is_captain);
+    quote! { crate::loot::predicates::raider_matches(entity, #has_raid, #is_captain) }
+}
+
+/// Vanilla `RaiderPredicate`: both flags default to false.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RaiderPredicate {
+    #[serde(default)]
+    pub has_raid: bool,
+    #[serde(default)]
+    pub is_captain: bool,
 }
 
 #[derive(Deserialize)]

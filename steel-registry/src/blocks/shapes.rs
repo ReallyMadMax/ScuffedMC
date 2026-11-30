@@ -749,6 +749,24 @@ const RIGID_BORDER: f64 = 0.125; // 2/16
 ///
 /// Returns true if the 2D projection of the shape on the given face
 /// completely covers the 1x1 face area.
+/// Where vanilla `VoxelShape.getFaceShape` slices a shape: just inside the face.
+const FACE_SLICE_INSET: f64 = 1.0e-7;
+
+/// Whether `shape` has nothing touching its `direction` face (vanilla
+/// `shape.getFaceShape(direction).isEmpty()`).
+#[must_use]
+pub fn is_face_shape_empty(shape: VoxelShape, direction: Direction) -> bool {
+    let axis = direction.axis();
+    let slice = if direction == Direction::positive_for_axis(axis) {
+        1.0 - FACE_SLICE_INSET
+    } else {
+        FACE_SLICE_INSET
+    };
+    !shape
+        .iter()
+        .any(|aabb| aabb.min(axis) <= slice && slice < aabb.max(axis))
+}
+
 #[must_use]
 pub fn is_face_full(shape: VoxelShape, direction: Direction) -> bool {
     face_rectangles_cover(shape, direction, 0.0, 1.0, 0.0, 1.0)

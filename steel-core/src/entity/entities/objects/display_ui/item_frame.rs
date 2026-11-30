@@ -19,6 +19,7 @@ use steel_utils::{BlockPos, Direction, DowncastType, DowncastTypeKey, WorldAabb,
 
 use crate::entity::block_attached_entity::{BlockAttachedEntity, BlockAttachedEntityBase};
 use crate::entity::damage::DamageSource;
+use crate::entity::entities::LightningBoltEntity;
 use crate::entity::{
     Entity, EntityBase, EntityBaseLoad, EntityBaseState, EntityMoveError, EntitySyncedData,
     ItemFrame, SharedEntity,
@@ -26,12 +27,13 @@ use crate::entity::{
 use crate::physics::{MoveResult, MoverType};
 use crate::world::{Explosion, World};
 
-/// Item frame state needed by end-city structure markers.
+/// Item frame state needed by end-city structure markers and maps.
 ///
 /// This intentionally implements only placement, synced item/facing data,
-/// persistence, and comparator integration.
+/// persistence, comparator integration, and framed-map markers.
 ///
-/// TODO: Add interaction, drops, map tracking, and support checks.
+/// TODO: Add interaction, drops, and support checks. Vanilla `dropItem` and the
+/// map tracked-count check in `interact` also release or refuse framed maps.
 #[entity_behavior(class = "ItemFrame")]
 pub struct ItemFrameEntity {
     base: EntityBase,
@@ -169,6 +171,18 @@ impl ItemFrameEntity {
         self.entity_data.lock().item.get().has(MAP_ID)
     }
 
+    /// Removes this frame's marker from the map `item_stack` shows.
+    fn remove_framed_map(&self, item_stack: &ItemStack) {
+        let Some(id) = item_stack.get(MAP_ID).copied() else {
+            return;
+        };
+        let Some(data) = self.level().and_then(|world| world.get_map_data(id)) else {
+            return;
+        };
+        data.lock()
+            .removed_from_frame(self.block_attached_entity_base.pos(), self.base.id());
+    }
+
     fn frame_center(block_pos: BlockPos, direction: Direction) -> DVec3 {
         let off = direction.offset_vec().as_dvec3() * 0.46875;
         block_pos.0.as_dvec3() + DVec3::splat(0.5) - off
@@ -228,6 +242,14 @@ impl ItemFrame for ItemFrameEntity {
         *self.entity_data.lock().hanging_entity.direction.get()
     }
 
+    fn pos(&self) -> BlockPos {
+        self.block_attached_entity_base.pos()
+    }
+
+    fn get_item(&self) -> ItemStack {
+        self.entity_data.lock().item.get().clone()
+    }
+
     fn analog_output(&self) -> i32 {
         let entity_data = self.entity_data.lock();
         if entity_data.item.get().is_empty() {
@@ -283,6 +305,14 @@ impl Entity for ItemFrameEntity {
         self.hurt_block_attached_entity(world, source, amount)
     }
 
+    /// Vanilla `BlockAttachedEntity.kill` attributes the death to the entity itself.
+    fn kill(&self, _world: &World) {
+        self.kill_attributed(None);
+    }
+
+    /// Vanilla `BlockAttachedEntity.thunderHit` ignores lightning.
+    fn thunder_hit(&self, _world: &Arc<World>, _lightning_bolt: &LightningBoltEntity) {}
+
     fn skip_attack_interaction(&self, source: &SharedEntity) -> bool {
         self.skip_attack_interaction_block_attached_entity(source)
     }
@@ -324,11 +354,15 @@ impl Entity for ItemFrameEntity {
     fn load_additional(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
         self.load_block_attached_entity(nbt);
 
-        if let Some(item_tag) = nbt.compound("Item")
-            && let Some(item) = ItemStack::from_borrowed_compound(&item_tag)
-        {
-            self.set_item_with_update(item, false);
+        let item = nbt
+            .compound("Item")
+            .and_then(|item_tag| ItemStack::from_borrowed_compound(&item_tag))
+            .unwrap_or_else(ItemStack::empty);
+        let current = self.get_item();
+        if !current.is_empty() && !ItemStack::matches(&item, &current) {
+            self.remove_framed_map(&current);
         }
+        self.set_item_with_update(item, false);
 
         if let Some(item_rotation) = nbt.byte_value("ItemRotation") {
             self.entity_data
@@ -359,6 +393,10 @@ impl BlockAttachedEntity for ItemFrameEntity {
     }
 
     fn drop_item(&self, _caused_by: Option<&dyn Entity>) {}
+
+    fn on_killed(&self) {
+        self.remove_framed_map(&self.get_item());
+    }
 
     fn recalculate_bounding_box(&self) -> Result<(), EntityMoveError> {
         self.try_recalculate_position()

@@ -83,13 +83,13 @@ impl WorldGenContext {
         self.sea_level
     }
 
-    /// Gets a strong reference to the world.
+    /// Gets a strong reference to the world, or `None` once it has been dropped.
     ///
-    /// # Panics
-    /// Panics if the world has been dropped.
+    /// Generation, light and save jobs queued on shared pools can outlive their world; they
+    /// give up when it is gone.
     #[must_use]
-    pub fn world(&self) -> Arc<World> {
-        self.world.upgrade().expect("World has been dropped")
+    pub fn world(&self) -> Option<Arc<World>> {
+        self.world.upgrade()
     }
 
     /// Gets a weak reference to the world.

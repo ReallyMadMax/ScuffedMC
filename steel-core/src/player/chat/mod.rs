@@ -31,6 +31,7 @@ use steel_protocol::packets::game::{
     LastSeenMessagesUpdate, MessageSignature, SChat, SChatAck, SChatCommand, SChatCommandSigned,
     SChatSessionUpdate,
 };
+use steel_registry::{REGISTRY, RegistryExt as _};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::text::DisplayResolutor;
 use steel_utils::translations;
@@ -45,11 +46,15 @@ use text_components::TextComponent;
 use text_components::content::Content;
 use text_components::format::{Color, Format};
 use text_components::interactivity::Interactivity;
+use text_components::translation::TranslatedMessage;
 use uuid::Uuid;
 
 const MESSAGE_EXPIRES_AFTER_SERVER: Duration = Duration::from_mins(5);
 const TRACKED_MESSAGE_DISCONNECT_THRESHOLD: usize = 4096;
 const SPAM_INCREMENT: i32 = 20;
+/// Chat type decoration parameter names that are not the message content.
+const CHAT_PARAMETER_SENDER: &str = "sender";
+const CHAT_PARAMETER_TARGET: &str = "target";
 
 /// All chat-related state for a player.
 ///
@@ -211,6 +216,47 @@ impl OutgoingChatMessage {
                 }),
             Self::Disguised { content } => Cow::Owned(content.to_plain(&DisplayResolutor)),
         }
+    }
+
+    /// Returns the message body as a component.
+    fn content(&self) -> TextComponent {
+        match self {
+            Self::Player { packet, .. } => packet
+                .unsigned_content
+                .clone()
+                .unwrap_or_else(|| TextComponent::plain(packet.message.clone())),
+            Self::Disguised { content } => (**content).clone(),
+        }
+    }
+
+    /// Renders the message through the bound chat type's translation for recipients that
+    /// get a system message instead of a chat packet (vanilla `ChatType.Bound.decorate`).
+    ///
+    /// The chat type's style is not applied; the targets are the console and Rcon, which
+    /// render plain text.
+    #[must_use]
+    pub(crate) fn decorate(&self, chat_type: &ChatTypeBound) -> TextComponent {
+        let Some(chat_type_entry) = usize::try_from(chat_type.registry_id)
+            .ok()
+            .and_then(|id| REGISTRY.chat_types.by_id(id))
+        else {
+            return self.content();
+        };
+        let decoration = &chat_type_entry.chat;
+        let arguments = decoration
+            .parameters
+            .iter()
+            .map(|parameter| match *parameter {
+                CHAT_PARAMETER_SENDER => chat_type.sender_name.clone(),
+                CHAT_PARAMETER_TARGET => chat_type.target_name.clone().unwrap_or_default(),
+                _ => self.content(),
+            })
+            .collect::<Vec<_>>();
+        TextComponent::translated(TranslatedMessage {
+            key: Cow::Borrowed(decoration.translation_key),
+            fallback: None,
+            args: Some(arguments.into()),
+        })
     }
 
     /// Dispatches the appropriate packet to the given recipient.

@@ -3,13 +3,14 @@
 mod pathfinder;
 mod spawn_armor;
 
-use crate::entity::leash::{LeashData, Leashable};
+use crate::entity::leash::{LEASH_ELASTIC_DISTANCE, LEASH_SNAP_DISTANCE, LeashData, Leashable};
 pub use pathfinder::PathfinderMob;
 use pathfinder::tick_path_navigation_target;
 #[cfg(test)]
 use pathfinder::{find_ground_path_target_surface, path_end_node_can_reach_target};
 use spawn_armor::VANILLA_SPAWN_ARMOR_TIERS;
 
+use std::f32::consts::PI;
 use std::sync::Arc;
 
 use crate::loot::{LOOT_TABLES, LootTableRef};
@@ -17,7 +18,9 @@ use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::{NbtCompound, NbtTag};
 use steel_math::trig;
-use steel_math::{DEG_TO_RAD, DEGREE_90, DEGREE_360, RAD_TO_DEG, fast_floor, wrap_degrees};
+use steel_math::{
+    DEG_TO_RAD, DEGREE_90, DEGREE_180, DEGREE_360, RAD_TO_DEG, fast_floor, wrap_degrees,
+};
 use steel_protocol::packets::game::CTakeItemEntity;
 use steel_registry::attribute::AttributeRef;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
@@ -31,9 +34,10 @@ use steel_registry::sound_event::SoundEventRef;
 use steel_registry::vanilla_block_tags::BlockTag;
 use steel_registry::{
     REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_attributes, vanilla_damage_types,
-    vanilla_entities, vanilla_entity_type_tags::EntityTypeTag, vanilla_game_events,
-    vanilla_game_rules, vanilla_items,
+    vanilla_enchantment_providers, vanilla_entities, vanilla_entity_type_tags::EntityTypeTag,
+    vanilla_game_events, vanilla_game_rules, vanilla_items,
 };
+use steel_utils::entity_events::EntityStatus;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtNumeric as _;
 use steel_utils::nbt::NbtValueInput as _;
@@ -46,26 +50,29 @@ use crate::behavior::items::SpawnEggItem;
 use crate::behavior::{BLOCK_BEHAVIORS, BlockCollisionContext, ITEM_BEHAVIORS, InteractionResult};
 use crate::enchantment_helper::{self, EnchantmentDamageContext, EnchantmentPostAttackContext};
 use crate::entity::ai::control::{
-    BodyRotationInput, MobControls, MoveControlOperation, rotate_if_necessary, rotate_towards,
+    BodyRotationInput, DEFAULT_LOOK_Y_MAX_ROT_SPEED, MobControls, MoveControlOperation,
+    rotate_if_necessary, rotate_towards,
 };
 use crate::entity::ai::goal::{GoalControl, GoalSelector};
 use crate::entity::ai::navigation::PathNavigation;
 use crate::entity::ai::path::{PathType, PathfindingContext, PathfindingMalus};
 use crate::entity::ai::sensing::Sensing;
 use crate::entity::ai::walk::WalkPathEvaluator;
+use crate::entity::attack_range::{STAB_KNOCKBACK, StabAttack, can_be_dismounted_by_item_usage};
 use crate::entity::attribute::{AttributeModifier, AttributeModifierOperation};
 use crate::entity::conversion::{AfterConversion, convert_to as convert_mob};
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::objects::items::ItemEntity;
+use crate::entity::tamable_animal::runtime_random;
 use crate::entity::{
     ConversionParams, Entity, EntitySpawnReason, LivingEntity, LivingTravelInput, RemovalReason,
     SharedEntity, SpawnGroupData, WeakEntity, aabb_contains_any_liquid,
 };
-use crate::inventory::equipment::EquipmentSlot;
+use crate::inventory::equipment::{EquipmentSlot, EquipmentSlotType};
 use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::world::game_event::GameEventContext;
-use crate::world::{DifficultyInstance, LevelReader, World};
+use crate::world::{DifficultyInstance, LevelReader, ServerLevelAccessor, World};
 
 const MOB_FLAG_NO_AI: i8 = 1;
 const MOB_FLAG_LEFT_HANDED: i8 = 2;
@@ -76,7 +83,7 @@ const LOOK_CONTROL_MIN_DELTA: f64 = 1.0e-5_f32 as f64;
 const DEFAULT_EQUIPMENT_DROP_CHANCE: f32 = 0.085;
 /// Vanilla bias subtracted from the roll before comparing against a slot's drop
 /// chance when a mob swaps out worn gear it picked something better up over.
-const REPLACED_EQUIPMENT_DROP_BIAS: f32 = 0.1;
+pub(crate) const REPLACED_EQUIPMENT_DROP_BIAS: f32 = 0.1;
 const PRESERVE_ITEM_DROP_CHANCE_THRESHOLD: f32 = 1.0;
 const PRESERVE_ITEM_DROP_CHANCE: f32 = 2.0;
 const BODY_ROTATION_MOVING_DISTANCE_SQR: f64 = 2.500_000_3e-7_f32 as f64;
@@ -88,6 +95,10 @@ pub(crate) const RANDOM_SPAWN_BONUS_ID: Identifier =
 const RANDOM_SPAWN_BONUS_SCALE: f64 = 0.114_850_000_000_000_01;
 const LEFT_HANDED_SPAWN_CHANCE: f32 = 0.05;
 const MAX_WEARING_ARMOR_CHANCE: f32 = 0.15;
+/// Spawn weapons are enchanted with this chance times the special multiplier.
+pub(crate) const SPAWNED_WEAPON_ENCHANT_CHANCE: f32 = 0.25;
+/// Spawn armor pieces are enchanted with this chance times the special multiplier.
+const SPAWNED_ARMOR_ENCHANT_CHANCE: f32 = 0.5;
 const WEARING_ARMOR_UPGRADE_MATERIAL_CHANCE: f32 = 0.1087;
 const WEARING_ARMOR_UPGRADE_MATERIAL_ATTEMPTS: i32 = 3;
 const HARD_ARMOR_PARTIAL_CHANCE: f32 = 0.1;
@@ -361,6 +372,9 @@ impl Default for MobBase {
     }
 }
 
+/// Vanilla `Mob.getMaxSpawnClusterSize`'s default.
+const DEFAULT_MAX_SPAWN_CLUSTER_SIZE: i32 = 4;
+
 pub trait Mob: LivingEntity + Leashable {
     fn mob_base(&self) -> &MobBase;
 
@@ -369,14 +383,26 @@ pub trait Mob: LivingEntity + Leashable {
     fn set_mob_flags(&self, flags: i8);
 
     /// Returns whether the entity-specific spawn predicate accepts this spawn.
-    fn check_spawn_rules(&self, _world: &Arc<World>, _reason: EntitySpawnReason) -> bool {
-        true
+    ///
+    /// Pathfinder mobs require a non-negative walk target value at their position in
+    /// `level` (vanilla `PathfinderMob.checkSpawnRules`).
+    fn check_spawn_rules(
+        &self,
+        level: &dyn ServerLevelAccessor,
+        _reason: EntitySpawnReason,
+    ) -> bool {
+        self.as_pathfinder_mob().is_none_or(|pathfinder| {
+            pathfinder.get_walk_target_value_in(self.block_position(), level) >= 0.0
+        })
     }
 
     /// Sets the vanilla baby state. Vanilla `Mob.setBaby` is a no-op; ageable
     /// mobs derive it from their start age, and other mobs override as needed.
     fn set_baby(&self, baby: bool) {
-        let Some(ageable) = self.as_ageable_mob() else {
+        let Some(ageable) = self
+            .as_ageable_mob()
+            .filter(|ageable| ageable.can_be_a_baby())
+        else {
             return;
         };
         let age = if baby {
@@ -396,6 +422,15 @@ pub trait Mob: LivingEntity + Leashable {
         is_saddled
     }
 
+    /// Whether the body slot holds armor this mob may wear (vanilla `isWearingBodyArmor`).
+    fn is_wearing_body_armor(&self) -> bool {
+        let mut is_wearing_body_armor = false;
+        self.with_equipment_slot(EquipmentSlot::Body, &mut |item_stack| {
+            is_wearing_body_armor = self.is_equippable_in_slot(item_stack, EquipmentSlot::Body);
+        });
+        is_wearing_body_armor
+    }
+
     /// Checks line of sight using this mob sensing cache
     fn has_line_of_sight_cached(&self, target: &dyn Entity) -> bool {
         self.mob_base()
@@ -404,7 +439,8 @@ pub trait Mob: LivingEntity + Leashable {
             .has_line_of_sight(target.id(), || self.has_line_of_sight(target))
     }
 
-    fn custom_server_ai_step(&self) {}
+    /// Vanilla `Mob.customServerAiStep`, run after navigation and before the controls.
+    fn custom_server_ai_step(&self, _entity: &SharedEntity) {}
 
     /// Runs vanilla `Mob.ate`, invoked after an eating goal resolves a block.
     fn ate(&self) {}
@@ -423,6 +459,11 @@ pub trait Mob: LivingEntity + Leashable {
     fn target(&self) -> Option<SharedEntity> {
         self.mob_base()
             .target(|target| self.is_valid_target(target))
+    }
+
+    /// Vanilla `Mob.getTargetUnchecked`: the target, even one no longer valid to attack.
+    fn target_unchecked(&self) -> Option<SharedEntity> {
+        self.mob_base().target(|_| true)
     }
 
     /// Sets vanilla `Mob.target`.
@@ -447,6 +488,11 @@ pub trait Mob: LivingEntity + Leashable {
     /// Returns whether this mob may attack the target; excludes ghasts, which
     /// mobs never target directly.
     fn can_attack(&self, target: &dyn LivingEntity) -> bool {
+        self.mob_can_attack(target)
+    }
+
+    /// Vanilla `Mob.canAttack`, for overrides of [`Self::can_attack`].
+    fn mob_can_attack(&self, target: &dyn LivingEntity) -> bool {
         target.entity_type() != &vanilla_entities::GHAST && LivingEntity::can_attack(self, target)
     }
 
@@ -489,6 +535,11 @@ pub trait Mob: LivingEntity + Leashable {
         self.make_sound(self.ambient_sound());
     }
 
+    /// Vanilla `Mob.spawnAnim`: clients show the spawn poof for entity event 20.
+    fn spawn_anim(&self) {
+        self.broadcast_entity_event(EntityStatus::SilverfishMergeAnim);
+    }
+
     fn reset_ambient_sound_time(&self) {
         self.mob_base()
             .set_ambient_sound_time(-self.ambient_sound_interval());
@@ -515,17 +566,17 @@ pub trait Mob: LivingEntity + Leashable {
 
     fn finalize_spawn(
         &self,
-        world: &Arc<World>,
+        level: &dyn ServerLevelAccessor,
         difficulty: DifficultyInstance,
         spawn_reason: EntitySpawnReason,
         group_data: Option<SpawnGroupData>,
     ) -> Option<SpawnGroupData> {
-        self.finalize_spawn_mob_base(world, difficulty, spawn_reason, group_data)
+        self.finalize_spawn_mob_base(level, difficulty, spawn_reason, group_data)
     }
 
     fn finalize_spawn_mob_base(
         &self,
-        _world: &Arc<World>,
+        _level: &dyn ServerLevelAccessor,
         _difficulty: DifficultyInstance,
         _spawn_reason: EntitySpawnReason,
         group_data: Option<SpawnGroupData>,
@@ -556,6 +607,30 @@ pub trait Mob: LivingEntity + Leashable {
     /// Gives this mob vanilla's difficulty-scaled default armor.
     fn populate_default_equipment_slots(&self, difficulty: DifficultyInstance) {
         populate_default_equipment_slots_default(self, difficulty);
+    }
+
+    /// Enchants this mob's spawn gear: the main hand at a quarter, and each armor piece
+    /// at half, of the local difficulty's special multiplier.
+    fn populate_default_equipment_enchantments(&self, difficulty: DifficultyInstance) {
+        self.enchant_spawned_weapon(difficulty);
+        for slot in EquipmentSlot::ALL {
+            if slot.slot_type() == EquipmentSlotType::HumanoidArmor {
+                self.enchant_spawned_armor(slot, difficulty);
+            }
+        }
+    }
+
+    fn enchant_spawned_weapon(&self, difficulty: DifficultyInstance) {
+        enchant_spawned_equipment(
+            self,
+            EquipmentSlot::MainHand,
+            SPAWNED_WEAPON_ENCHANT_CHANCE,
+            difficulty,
+        );
+    }
+
+    fn enchant_spawned_armor(&self, slot: EquipmentSlot, difficulty: DifficultyInstance) {
+        enchant_spawned_equipment(self, slot, SPAWNED_ARMOR_ENCHANT_CHANCE, difficulty);
     }
 
     /// Creates a replacement or split mob and transfers state according to `params`.
@@ -597,19 +672,19 @@ pub trait Mob: LivingEntity + Leashable {
             .is_valid_spawn(state, level, below, entity_type)
     }
 
-    fn check_spawn_obstruction(&self, world: &Arc<World>) -> bool {
-        let aabb = self.bounding_box();
-        if aabb_contains_any_liquid(world, aabb) {
-            return false;
-        }
+    /// Vanilla `getMaxSpawnClusterSize`: the most mobs one natural spawn pass places.
+    fn max_spawn_cluster_size(&self) -> i32 {
+        DEFAULT_MAX_SPAWN_CLUSTER_SIZE
+    }
 
-        !world.has_entity_in_aabb_matching(&aabb, |entity| {
-            entity.id() != self.id()
-                && !entity.is_removed()
-                && !entity.is_spectator()
-                && entity.blocks_building()
-                && !entity.is_passenger_of_same_vehicle(self.as_entity_event_source())
-        })
+    /// Vanilla `isMaxGroupSizeReached`: whether a natural spawn group stops at `group_size`.
+    fn is_max_group_size_reached(&self, _group_size: i32) -> bool {
+        false
+    }
+
+    fn check_spawn_obstruction(&self, level: &dyn ServerLevelAccessor) -> bool {
+        !aabb_contains_any_liquid(level, self.bounding_box())
+            && level.is_unobstructed(self.as_entity_event_source())
     }
 
     /// Dispatches held-item, entity, and mob-specific interactions in order.
@@ -711,6 +786,11 @@ pub trait Mob: LivingEntity + Leashable {
 
     /// Consumes one of the player's held item after this mob uses it in an interaction.
     fn use_player_item(&self, player: &Player, hand: InteractionHand) {
+        self.default_use_player_item(player, hand);
+    }
+
+    /// Vanilla `Animal.usePlayerItem`, for overrides of [`Self::use_player_item`].
+    fn default_use_player_item(&self, player: &Player, hand: InteractionHand) {
         player.inventory.lock().shrink_item_in_hand(hand, 1);
         // TODO: Apply USE_REMAINDER components once item use-remainder support exists.
     }
@@ -737,6 +817,26 @@ pub trait Mob: LivingEntity + Leashable {
         !self.is_enemy()
     }
 
+    /// This mob's [`Leashable::support_quad_leash`].
+    fn mob_support_quad_leash(&self) -> bool {
+        false
+    }
+
+    /// This mob's [`Leashable::leash_elastic_distance`].
+    fn mob_leash_elastic_distance(&self) -> f64 {
+        LEASH_ELASTIC_DISTANCE
+    }
+
+    /// This mob's [`Leashable::leash_snap_distance`].
+    fn mob_leash_snap_distance(&self) -> f64 {
+        LEASH_SNAP_DISTANCE
+    }
+
+    /// This mob's [`Leashable::on_elastic_leash_pull`].
+    fn mob_on_elastic_leash_pull(&self) {
+        self.check_fall_distance_accumulation();
+    }
+
     /// Returns whether this mob is allowed to pick up dropped items.
     fn can_pick_up_loot(&self) -> bool {
         *self.mob_base().can_pick_up_loot().lock()
@@ -759,6 +859,42 @@ pub trait Mob: LivingEntity + Leashable {
 
     fn is_equipment_drop_preserved(&self, slot: EquipmentSlot) -> bool {
         self.mob_base().drop_chances().lock().is_preserved(slot)
+    }
+
+    /// Vanilla `dropPreservedEquipment`: drops and clears every slot whose drop is
+    /// guaranteed.
+    fn drop_preserved_equipment(&self) {
+        let _ = self.drop_preserved_equipment_matching(&|_| true);
+    }
+
+    /// Vanilla `dropPreservedEquipment(level, shouldDrop)`: like
+    /// [`Self::drop_preserved_equipment`], but keeps the items `should_drop` rejects
+    /// and returns their slots.
+    fn drop_preserved_equipment_matching(
+        &self,
+        should_drop: &dyn Fn(&ItemStack) -> bool,
+    ) -> Vec<EquipmentSlot> {
+        let mut prevented = Vec::new();
+        for slot in EquipmentSlot::ALL {
+            let preserved = self.is_equipment_drop_preserved(slot);
+            let item_stack = {
+                let mut equipment = self.living_base().equipment().lock();
+                let item_stack = equipment.get_ref(slot);
+                if item_stack.is_empty() {
+                    continue;
+                }
+                if !should_drop(item_stack) {
+                    prevented.push(slot);
+                    continue;
+                }
+                if !preserved {
+                    continue;
+                }
+                equipment.take(slot)
+            };
+            let _ = self.spawn_at_location(item_stack, 0.0);
+        }
+        prevented
     }
 
     fn set_guaranteed_drop(&self, slot: EquipmentSlot) {
@@ -793,6 +929,11 @@ pub trait Mob: LivingEntity + Leashable {
     /// source stack by however much was equipped, only removing the item entity
     /// once nothing is left.
     fn pick_up_item(&self, world: &Arc<World>, item_entity: &ItemEntity) {
+        self.mob_pick_up_item(world, item_entity);
+    }
+
+    /// Vanilla `Mob.pickUpItem`, for overrides of [`Self::pick_up_item`].
+    fn mob_pick_up_item(&self, world: &Arc<World>, item_entity: &ItemEntity) {
         let equipped = self.equip_item_if_possible(item_entity.get_item());
         if equipped.is_empty() {
             return;
@@ -878,6 +1019,17 @@ pub trait Mob: LivingEntity + Leashable {
     /// Vanilla `Mob.canReplaceCurrentItem`: whether the freshly picked-up item
     /// should displace what is already in `slot`.
     fn can_replace_current_item(
+        &self,
+        new_item_stack: &ItemStack,
+        current_item_stack: &ItemStack,
+        slot: EquipmentSlot,
+    ) -> bool {
+        self.mob_can_replace_current_item(new_item_stack, current_item_stack, slot)
+    }
+
+    /// Vanilla `Mob.canReplaceCurrentItem`, for overrides of
+    /// [`Self::can_replace_current_item`].
+    fn mob_can_replace_current_item(
         &self,
         new_item_stack: &ItemStack,
         current_item_stack: &ItemStack,
@@ -1331,6 +1483,13 @@ pub trait Mob: LivingEntity + Leashable {
             .set(path_type, malus);
     }
 
+    /// Called as a walking node evaluator starts searching a path for this mob,
+    /// before it reads the pathfinding malus.
+    fn on_pathfinding_start(&self) {}
+
+    /// Called once that search has finished.
+    fn on_pathfinding_done(&self) {}
+
     fn is_no_ai(&self) -> bool {
         self.mob_flags() & MOB_FLAG_NO_AI != 0
     }
@@ -1361,12 +1520,36 @@ pub trait Mob: LivingEntity + Leashable {
         75.0
     }
 
+    /// Degrees per tick the look control turns the head by default (vanilla
+    /// `getHeadRotSpeed`).
+    fn head_rot_speed(&self) -> f32 {
+        DEFAULT_LOOK_Y_MAX_ROT_SPEED
+    }
+
     /// Performs this mob's melee attack against `target`: computes weapon
     /// damage and knockback, applies enchantment effects, and returns whether
     /// the target was hurt.
     #[must_use]
     fn do_hurt_target(&self, entity: &SharedEntity, world: &World, target: &SharedEntity) -> bool {
         do_hurt_target_default(self, entity, world, target)
+    }
+
+    /// Vanilla `LivingEntity.stabAttack`: a kinetic-weapon hit on `target` that may
+    /// hurt, knock back and dismount it. Returns whether it affected the target.
+    fn stab_attack(
+        &self,
+        entity: &SharedEntity,
+        world: &World,
+        target: &SharedEntity,
+        stab: StabAttack,
+    ) -> bool {
+        stab_attack_default(self, entity, world, target, stab)
+    }
+
+    /// Scales the speed of a spear charge by a rider on this mob (vanilla
+    /// `Mob.chargeSpeedModifier`).
+    fn charge_speed_modifier(&self) -> f32 {
+        1.0
     }
 
     /// Builds the damage source for this mob's melee attack: the weapon's
@@ -1424,6 +1607,9 @@ pub trait Mob: LivingEntity + Leashable {
         target: &dyn Entity,
         knockback_amount: f64,
         _old_movement: DVec3,
+        source: &DamageSource,
+        damage: f32,
+        comes_from_effect: bool,
     ) {
         if knockback_amount <= 0.0 {
             return;
@@ -1435,7 +1621,14 @@ pub trait Mob: LivingEntity + Leashable {
         let yaw_radians = self.rotation().0.to_radians();
         let yaw_sin = f64::from(trig::sin(yaw_radians));
         let yaw_cos = f64::from(trig::cos(yaw_radians));
-        living_target.knockback(knockback_amount, yaw_sin, -yaw_cos);
+        living_target.knockback_from(
+            knockback_amount,
+            yaw_sin,
+            -yaw_cos,
+            source,
+            damage,
+            comes_from_effect,
+        );
 
         let velocity = self.velocity();
         self.set_velocity(DVec3::new(velocity.x * 0.6, velocity.y, velocity.z * 0.6));
@@ -1443,6 +1636,18 @@ pub trait Mob: LivingEntity + Leashable {
 
     /// Plays this mob's attack sound; does nothing by default.
     fn play_attack_sound(&self) {}
+
+    /// The position this mob's paths may not stray far from; none by default. Vanilla
+    /// creakings install a `HomeNodeEvaluator` for their heart.
+    fn pathfinding_home(&self) -> Option<BlockPos> {
+        None
+    }
+
+    /// Returns whether this mob can attack with `item` as a ranged weapon. Mobs fight
+    /// in melee unless they override this (vanilla `Mob.canUseNonMeleeWeapon`).
+    fn can_use_non_melee_weapon(&self, _item: &ItemStack) -> bool {
+        false
+    }
 
     /// Returns whether `target` is within this mob's melee attack range.
     fn is_within_melee_attack_range(&self, target: &dyn LivingEntity) -> bool {
@@ -1461,6 +1666,11 @@ pub trait Mob: LivingEntity + Leashable {
     /// Returns the bounding box used for melee range checks, expanded
     /// horizontally and extended to cover a ridden vehicle.
     fn attack_bounding_box(&self, horizontal_expansion: f64) -> WorldAabb {
+        self.mob_attack_bounding_box(horizontal_expansion)
+    }
+
+    /// Vanilla `Mob.getAttackBoundingBox`, for overrides of [`Self::attack_bounding_box`].
+    fn mob_attack_bounding_box(&self, horizontal_expansion: f64) -> WorldAabb {
         let own_aabb = self.bounding_box();
         let base = if let Some(vehicle) = self.vehicle() {
             let mount_aabb = vehicle.bounding_box();
@@ -1481,6 +1691,36 @@ pub trait Mob: LivingEntity + Leashable {
 
     fn set_aggressive(&self, aggressive: bool) {
         self.set_mob_flag(MOB_FLAG_AGGRESSIVE, aggressive);
+    }
+
+    /// Turns this mob's body, not just its head, towards `entity`'s eyes by at most
+    /// `y_max` degrees of yaw and `x_max` of pitch (vanilla `Mob.lookAt(Entity, float,
+    /// float)`).
+    #[expect(
+        clippy::manual_midpoint,
+        reason = "vanilla takes the plain average of the target's box"
+    )]
+    fn look_at_turning(&self, entity: &dyn Entity, y_max: f32, x_max: f32) {
+        let position = self.position();
+        let target = entity.position();
+        let xd = target.x - position.x;
+        let zd = target.z - position.z;
+        let yd = if entity.is_living_entity() {
+            entity.get_eye_y() - self.get_eye_y()
+        } else {
+            let bounding_box = entity.bounding_box();
+            (bounding_box.min_y() + bounding_box.max_y()) / 2.0 - self.get_eye_y()
+        };
+        let horizontal_distance = (xd * xd + zd * zd).sqrt();
+        // Vanilla multiplies by 180 before dividing by the float pi.
+        let pi = f64::from(PI);
+        let y_rot = (trig::atan2(zd, xd) * f64::from(DEGREE_180) / pi) as f32 - DEGREE_90;
+        let x_rot = (-(trig::atan2(yd, horizontal_distance) * f64::from(DEGREE_180) / pi)) as f32;
+        let (current_y_rot, current_x_rot) = self.rotation();
+        self.base()
+            .set_x_rot(turn_towards(current_x_rot, x_rot, x_max));
+        self.base()
+            .set_y_rot(turn_towards(current_y_rot, y_rot, y_max));
     }
 
     fn set_mob_flag(&self, flag: i8, enabled: bool) {
@@ -1520,6 +1760,17 @@ pub trait Mob: LivingEntity + Leashable {
         self.mob_base().controls().lock().jump_control.jump();
     }
 
+    /// Halts all movement: navigation, AI input and velocity (vanilla `Mob.stopInPlace`).
+    fn stop_in_place(&self) {
+        self.mob_base().navigation().lock().stop();
+        self.set_travel_input(LivingTravelInput::ZERO);
+        self.set_mob_speed(0.0);
+        self.set_velocity(DVec3::ZERO);
+        if let Some(leash_data) = self.mob_base().leash_data().lock().as_mut() {
+            leash_data.angular_momentum = 0.0;
+        }
+    }
+
     /// Mirrors vanilla `Mob.setSpeed`: update cached speed and forward AI input.
     fn set_mob_speed(&self, speed: f32) {
         self.set_speed(speed);
@@ -1539,7 +1790,7 @@ pub trait Mob: LivingEntity + Leashable {
         }
         self.tick_goal_selectors(entity);
         self.tick_path_navigation();
-        self.custom_server_ai_step();
+        self.custom_server_ai_step(entity);
         self.tick_move_control();
         self.tick_look_control();
         self.tick_jump_control();
@@ -1643,6 +1894,11 @@ pub trait Mob: LivingEntity + Leashable {
     }
 
     fn tick_move_control(&self) {
+        self.mob_tick_move_control();
+    }
+
+    /// Vanilla `MoveControl.tick`, for overrides of [`Self::tick_move_control`].
+    fn mob_tick_move_control(&self) {
         let move_control = {
             let mut controls = self.mob_base().controls().lock();
             let move_control = controls.move_control;
@@ -1767,6 +2023,17 @@ pub trait Mob: LivingEntity + Leashable {
     }
 
     fn tick_look_control(&self) {
+        self.mob_tick_look_control();
+    }
+
+    /// Whether the look control levels the head before each tick (vanilla
+    /// `LookControl.resetXRotOnTick`).
+    fn look_control_resets_x_rot(&self) -> bool {
+        true
+    }
+
+    /// Vanilla `LookControl.tick`, for overrides of [`Self::tick_look_control`].
+    fn mob_tick_look_control(&self) {
         let look_control = {
             let mut controls = self.mob_base().controls().lock();
             let look_control = controls.look_control;
@@ -1774,7 +2041,11 @@ pub trait Mob: LivingEntity + Leashable {
             look_control
         };
 
-        let mut pitch = 0.0;
+        let mut pitch = if self.look_control_resets_x_rot() {
+            0.0
+        } else {
+            self.rotation().1
+        };
         if look_control.is_looking_at_target() {
             let position = self.position();
             let wanted_position = look_control.wanted_position();
@@ -1785,7 +2056,7 @@ pub trait Mob: LivingEntity + Leashable {
 
             if horizontal > LOOK_CONTROL_MIN_DELTA || yd.abs() > LOOK_CONTROL_MIN_DELTA {
                 let target_pitch = control_degrees(-trig::atan2(yd, horizontal));
-                pitch = rotate_towards(0.0, target_pitch, look_control.x_max_rot_angle());
+                pitch = rotate_towards(pitch, target_pitch, look_control.x_max_rot_angle());
             }
 
             if zd.abs() > LOOK_CONTROL_MIN_DELTA || xd.abs() > LOOK_CONTROL_MIN_DELTA {
@@ -1802,6 +2073,16 @@ pub trait Mob: LivingEntity + Leashable {
 
         self.base().set_x_rot(pitch);
         self.clamp_head_rotation_to_body_when_pathing();
+    }
+
+    /// Turns the head back within [`Self::max_head_y_rot`] of the body (vanilla
+    /// `Mob.clampHeadRotationToBody`).
+    fn clamp_head_rotation_to_body(&self) {
+        let limit = self.max_head_y_rot();
+        let head_y_rot = self.y_head_rot();
+        let delta = wrap_degrees(self.y_body_rot() - head_y_rot);
+        let target_delta = delta.clamp(-limit, limit);
+        self.set_y_head_rot(head_y_rot + delta - target_delta);
     }
 
     fn clamp_head_rotation_to_body_when_pathing(&self) {
@@ -1836,6 +2117,12 @@ pub trait Mob: LivingEntity + Leashable {
     }
 
     fn tick_body_rotation_control(&self) {
+        self.mob_tick_body_rotation_control();
+    }
+
+    /// Vanilla `BodyRotationControl.clientTick`, for overrides of
+    /// [`Self::tick_body_rotation_control`].
+    fn mob_tick_body_rotation_control(&self) {
         let moving = {
             let delta = self.position() - self.old_position();
             delta.x.mul_add(delta.x, delta.z * delta.z) > BODY_ROTATION_MOVING_DISTANCE_SQR
@@ -1904,6 +2191,9 @@ pub(crate) fn do_hurt_target_default<M: Mob + ?Sized>(
             target.as_ref(),
             mob.get_attack_knockback(target.as_ref(), &weapon_item, &damage_source),
             old_movement,
+            &damage_source,
+            damage,
+            true,
         );
         mob.with_equipment_slot_mut(EquipmentSlot::MainHand, &mut |stack| {
             if stack.is_empty() {
@@ -1931,6 +2221,111 @@ pub(crate) fn do_hurt_target_default<M: Mob + ?Sized>(
         enchantment_helper::do_post_piercing_attack_effects(world, user);
     }
     was_hurt
+}
+
+/// Shared implementation of vanilla `LivingEntity.stabAttack` for mobs.
+pub(crate) fn stab_attack_default<M: Mob + ?Sized>(
+    mob: &M,
+    entity: &SharedEntity,
+    world: &World,
+    target: &SharedEntity,
+    stab: StabAttack,
+) -> bool {
+    let copy_slot = |slot: EquipmentSlot| {
+        let mut item = ItemStack::empty();
+        mob.with_equipment_slot(slot, &mut |stack| {
+            item = stack.copy_with_count(stack.count());
+        });
+        item
+    };
+    let weapon_item = copy_slot(stab.slot);
+    let damage_source = mob.mob_attack_damage_source(&weapon_item, entity);
+    let enchantment_context = EnchantmentDamageContext::new(
+        target.entity_type(),
+        Some(mob.entity_type()),
+        Some(mob.entity_type()),
+        &damage_source,
+    );
+    let post_enchantment_damage =
+        enchantment_helper::modify_damage(&weapon_item, &enchantment_context, stab.base_damage);
+    let old_movement = target.velocity();
+    let mut affected = stab.deals_knockback;
+    let dealt_damage =
+        stab.deals_damage && target.hurt(world, &damage_source, post_enchantment_damage);
+    affected |= dealt_damage;
+    if stab.deals_knockback {
+        mob.cause_extra_knockback(
+            target.as_ref(),
+            STAB_KNOCKBACK,
+            old_movement,
+            &damage_source,
+            post_enchantment_damage,
+            false,
+        );
+        // Vanilla `getKnockback` reads the main-hand weapon, whichever slot stabbed.
+        let main_hand = copy_slot(EquipmentSlot::MainHand);
+        mob.cause_extra_knockback(
+            target.as_ref(),
+            mob.get_attack_knockback(target.as_ref(), &main_hand, &damage_source),
+            old_movement,
+            &damage_source,
+            post_enchantment_damage,
+            true,
+        );
+    }
+    if stab.dismounts && target.is_passenger() && can_be_dismounted_by_item_usage(target.as_ref()) {
+        affected = true;
+        target.stop_riding();
+    }
+    if let (Some(living_target), Some(attacker)) = (
+        target.as_living_entity(),
+        mob.as_entity_event_source().as_living_entity(),
+    ) {
+        mob.with_equipment_slot_mut(stab.slot, &mut |stack| {
+            if !stack.is_empty() {
+                ITEM_BEHAVIORS.get_behavior(stack.item()).hurt_enemy(
+                    stack,
+                    living_target,
+                    attacker,
+                );
+            }
+        });
+    }
+    if dealt_damage {
+        let post_attack_context = EnchantmentPostAttackContext::new(target, &damage_source);
+        enchantment_helper::do_post_attack_effects_from_item(
+            world,
+            &weapon_item,
+            &post_attack_context,
+        );
+    }
+    if !affected {
+        return false;
+    }
+    mob.set_last_hurt_mob(Some(target));
+    mob.play_attack_sound();
+    true
+}
+
+/// Vanilla `Mob.enchantSpawnedEquipment`: enchants the item in `slot` from
+/// `mob_spawn_equipment` with probability `chance` times the special multiplier.
+pub(crate) fn enchant_spawned_equipment<M: Mob + ?Sized>(
+    mob: &M,
+    slot: EquipmentSlot,
+    chance: f32,
+    difficulty: DifficultyInstance,
+) {
+    let mut item = mob.equipment_in_slot(slot);
+    if item.is_empty() || rand::random::<f32>() >= chance * difficulty.special_multiplier() {
+        return;
+    }
+    enchantment_helper::enchant_item_from_provider(
+        &mut item,
+        &vanilla_enchantment_providers::MOB_SPAWN_EQUIPMENT,
+        difficulty,
+        &mut runtime_random(),
+    );
+    mob.living_base().equipment().lock().set(slot, item);
 }
 
 /// Shared implementation of vanilla `Mob.populateDefaultEquipmentSlots`.
@@ -1988,6 +2383,22 @@ impl<T: Mob> Leashable for T {
     /// Rejects enemies by default; concrete mobs may override the type-level rule.
     fn can_be_leashed(&self) -> bool {
         self.mob_can_be_leashed()
+    }
+
+    fn support_quad_leash(&self) -> bool {
+        self.mob_support_quad_leash()
+    }
+
+    fn leash_elastic_distance(&self) -> f64 {
+        self.mob_leash_elastic_distance()
+    }
+
+    fn leash_snap_distance(&self) -> f64 {
+        self.mob_leash_snap_distance()
+    }
+
+    fn on_elastic_leash_pull(&self) {
+        self.mob_on_elastic_leash_pull();
     }
 
     fn on_leash_removed(&self) {
@@ -2074,11 +2485,26 @@ fn home_radius_sqr(radius: i32) -> f64 {
     radius * radius
 }
 
-const fn control_degrees(radians: f64) -> f32 {
+/// Radians from `Mth.atan2` as the float degrees vanilla controls rotate by.
+pub(crate) const fn control_degrees(radians: f64) -> f32 {
     (radians * RAD_TO_DEG as f64) as f32
 }
 
-fn rotlerp(a: f32, b: f32, max: f32) -> f32 {
+/// Vanilla `Mob.rotlerp`: turns `a` towards `b` by at most `max` degrees, without the
+/// move control's wrap into `0..360`.
+fn turn_towards(a: f32, b: f32, max: f32) -> f32 {
+    let mut diff = wrap_degrees(b - a);
+    if diff > max {
+        diff = max;
+    }
+    if diff < -max {
+        diff = -max;
+    }
+    a + diff
+}
+
+/// Vanilla `MoveControl.rotlerp`: turns `a` towards `b` by at most `max` degrees.
+pub(crate) fn rotlerp(a: f32, b: f32, max: f32) -> f32 {
     let mut diff = wrap_degrees(b - a);
     if diff > max {
         diff = max;

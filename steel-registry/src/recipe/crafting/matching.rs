@@ -17,7 +17,6 @@ const CRAFTING_TABLE_GRID_SIZE: usize = 3;
 const CRAFTING_TABLE_SLOT_COUNT: usize = CRAFTING_TABLE_GRID_SIZE * CRAFTING_TABLE_GRID_SIZE;
 const CRAFTING_TABLE_CENTER: usize = CRAFTING_TABLE_GRID_SIZE / 2;
 const CRAFTING_TABLE_LAST_INDEX: usize = CRAFTING_TABLE_GRID_SIZE - 1;
-const CRAFTING_TABLE_CENTER_SLOT: usize = CRAFTING_TABLE_SLOT_COUNT / 2;
 const DECORATED_POT_INGREDIENT_COUNT: usize = 4;
 const MAX_BANNER_PATTERNS: usize = 6;
 const MIN_FIREWORK_ROCKET_FUEL_COUNT: usize = 1;
@@ -357,10 +356,10 @@ fn firework_star_fade(recipe: &FireworkStarFadeRecipe, input: &CraftingInput) ->
     has_target && has_dye
 }
 
-/// Matches the fixed 3×3 map-scaling layout and its saved-map restrictions.
+/// Matches the fixed 3×3 map-scaling layout below the maximum scale.
 ///
-/// The source map's [`super::MapRecipeData`] must be attached to the center
-/// input slot so exploration maps and maps at the maximum scale are rejected.
+/// The source map's [`super::MapRecipeData`] must be attached to its input slot;
+/// a map without it does not exist in the level.
 fn map_extending(recipe: &MapExtendingRecipe, input: &CraftingInput) -> bool {
     if input.width != CRAFTING_TABLE_GRID_SIZE
         || input.height != CRAFTING_TABLE_GRID_SIZE
@@ -380,11 +379,13 @@ fn map_extending(recipe: &MapExtendingRecipe, input: &CraftingInput) -> bool {
             }
         }
     }
-    // TODO: Populate this from saved map data once maps are implemented.
-    let Some(data) = input.map_data(CRAFTING_TABLE_CENTER_SLOT) else {
+    let Some(data) = input
+        .find_filled_map_slot()
+        .and_then(|slot| input.map_data(slot))
+    else {
         return false;
     };
-    !data.exploration_map && data.scale < MAX_MAP_SCALE
+    data.scale < MAX_MAP_SCALE
 }
 
 fn repair_item(_recipe: &RepairItemRecipe, input: &CraftingInput) -> bool {
@@ -437,11 +438,17 @@ fn shield_decoration(recipe: &ShieldDecorationRecipe, input: &CraftingInput) -> 
 
 #[cfg(test)]
 mod tests {
+    use crate::data_components::components::MapId;
+    use crate::data_components::vanilla_components::{
+        MAP_ID, MAP_POST_PROCESSING, MapPostProcessing,
+    };
     use crate::item_stack_template::ItemStackTemplate;
-    use crate::recipe::RecipeProperties;
+    use crate::recipe::{MapRecipeData, RecipeProperties};
     use crate::{init_vanilla_registry, vanilla_items};
 
     use super::*;
+
+    const CRAFTING_TABLE_CENTER_SLOT: usize = CRAFTING_TABLE_SLOT_COUNT / 2;
 
     fn asymmetric_shaped_recipe(pattern: Vec<Ingredient>) -> ShapedRecipe {
         ShapedRecipe::new(
@@ -510,6 +517,56 @@ mod tests {
 
         assert!(shaped(&recipe, &valid));
         assert!(!shaped(&recipe, &shifted));
+    }
+
+    #[test]
+    fn map_extending_reads_and_zooms_the_first_map_in_the_grid() {
+        init_vanilla_registry();
+        let recipe = CraftingRecipe::MapExtending(MapExtendingRecipe {
+            properties: RecipeProperties::special(),
+            map: Ingredient::Item(&vanilla_items::FILLED_MAP),
+            material: Ingredient::Item(&vanilla_items::PAPER),
+            result: None,
+        });
+        let with_map_id = |item, id| {
+            let mut stack = ItemStack::new(item);
+            stack.set(MAP_ID, MapId::new(id));
+            stack
+        };
+        let mut items = vec![ItemStack::new(&vanilla_items::PAPER); CRAFTING_TABLE_SLOT_COUNT];
+        items[CRAFTING_TABLE_CENTER_SLOT] = with_map_id(&vanilla_items::FILLED_MAP, 0);
+        let grid = CraftingInput::new(CRAFTING_TABLE_GRID_SIZE, CRAFTING_TABLE_GRID_SIZE, items);
+        let scaled = |scale| MapRecipeData { scale };
+        let at_center = |scale| {
+            grid.clone()
+                .with_map_data(CRAFTING_TABLE_CENTER_SLOT, scaled(scale))
+        };
+
+        assert!(!matches(&recipe, &grid), "an unknown map");
+        assert!(matches(&recipe, &at_center(MAX_MAP_SCALE - 1)));
+        assert!(!matches(&recipe, &at_center(MAX_MAP_SCALE)));
+
+        let mut items = grid.items.clone();
+        items[0] = with_map_id(&vanilla_items::PAPER, 1);
+        let paper_map_first =
+            CraftingInput::new(CRAFTING_TABLE_GRID_SIZE, CRAFTING_TABLE_GRID_SIZE, items)
+                .with_map_data(CRAFTING_TABLE_CENTER_SLOT, scaled(0));
+        assert!(
+            !matches(
+                &recipe,
+                &paper_map_first
+                    .clone()
+                    .with_map_data(0, scaled(MAX_MAP_SCALE))
+            ),
+            "vanilla reads the first stack with a map id"
+        );
+        let zoomed = recipe.assemble(&paper_map_first.with_map_data(0, scaled(0)));
+        assert!(zoomed.is(&vanilla_items::PAPER), "and zooms that stack");
+        assert_eq!(zoomed.get(MAP_ID), Some(&MapId::new(1)));
+        assert_eq!(
+            zoomed.get(MAP_POST_PROCESSING),
+            Some(&MapPostProcessing::Scale)
+        );
     }
 
     #[test]

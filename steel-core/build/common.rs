@@ -130,9 +130,7 @@ pub(crate) fn parse_object_behavior(
     let mut fields = Vec::new();
     if let syn::Fields::Named(ref named) = s.fields {
         for field in &named.named {
-            if let Some(json_arg) = parse_json_arg(field) {
-                fields.push(json_arg);
-            }
+            fields.extend(parse_json_args(field));
         }
     }
 
@@ -155,9 +153,21 @@ const KNOWN_REGISTRIES: &[&str] = &[
     "vanilla_configured_features",
 ];
 
-/// Parses a `#[json_arg(...)]` attribute from a `syn::Field`.
-pub(crate) fn parse_json_arg(field: &syn::Field) -> Option<JsonArgField> {
-    let attr = field.attrs.iter().find(|a| a.path().is_ident("json_arg"))?;
+/// Parses every `#[json_arg(...)]` attribute of a `syn::Field`, in order.
+///
+/// A field carries several when its constructor consumes several JSON values, such as
+/// a wrapped `ChestBlock` taking both of its sounds.
+pub(crate) fn parse_json_args(field: &syn::Field) -> Vec<JsonArgField> {
+    field
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("json_arg"))
+        .filter_map(|attr| parse_json_arg(field, attr))
+        .collect()
+}
+
+/// Parses one `#[json_arg(...)]` attribute of a `syn::Field`.
+fn parse_json_arg(field: &syn::Field, attr: &syn::Attribute) -> Option<JsonArgField> {
     let field_name = field.ident.as_ref()?.to_string();
 
     let mut kind = None;

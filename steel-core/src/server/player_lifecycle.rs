@@ -1,5 +1,8 @@
 use std::ptr;
 
+use steel_protocol::packets::game::CUpdateRecipes;
+use steel_registry::REGISTRY;
+
 use crate::player::connection::NetworkConnection;
 
 use super::{
@@ -388,6 +391,14 @@ impl Server {
             return None;
         }
         Some(Arc::clone(world))
+    }
+
+    /// Vanilla `PlayerList.placeNewPlayer`'s `ClientboundUpdateRecipesPacket`.
+    pub(super) fn send_update_recipes(player: &Player) {
+        player.send_packet(CUpdateRecipes {
+            property_sets: REGISTRY.recipes.property_sets(),
+            stonecutter_recipes: REGISTRY.recipes.stonecutter_recipes(),
+        });
     }
 
     pub(super) fn send_login_packet(&self, player: &Player, world: &World) {

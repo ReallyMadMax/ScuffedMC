@@ -31,6 +31,7 @@ fn send_changes_broadcasts_dirty_attributes_once() {
             equipment: |_, _| {},
             passengers: |_, _| {},
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
 
@@ -53,6 +54,7 @@ fn send_changes_broadcasts_dirty_attributes_once() {
             equipment: |_, _| {},
             passengers: |_, _| {},
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
     assert!(updates.is_empty());
@@ -86,6 +88,7 @@ fn send_changes_broadcasts_dirty_equipment_once() {
             equipment: |entity_id, packet| updates.push((entity_id, packet)),
             passengers: |_, _| {},
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
 
@@ -109,6 +112,7 @@ fn send_changes_broadcasts_dirty_equipment_once() {
             equipment: |entity_id, packet| updates.push((entity_id, packet)),
             passengers: |_, _| {},
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
     assert!(updates.is_empty());
@@ -146,6 +150,7 @@ fn send_changes_broadcasts_equipment_before_attributes() {
             equipment: |_, _| updates.borrow_mut().push("equipment"),
             passengers: |_, _| {},
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
 
@@ -178,6 +183,7 @@ fn send_changes_syncs_hurt_marked_player_motion_to_self() {
             equipment: |_, _| {},
             passengers: |_, _| {},
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
 
@@ -224,6 +230,7 @@ fn send_changes_broadcasts_hurt_marked_non_player_motion() {
             equipment: |_, _| {},
             passengers: |_, _| {},
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
 

@@ -25,6 +25,7 @@ use super::player_data::{
 };
 use crate::chunk_saver::PersistentEntity;
 use crate::config::StorageSelection;
+use crate::entity::warden::WardenSpawnTracker;
 use crate::level_data::RespawnData;
 use crate::permission::PermissionSubjectIndex;
 #[cfg(test)]
@@ -38,7 +39,7 @@ use steel_utils::{BlockPos, Identifier};
 
 const PLAYER_MAGIC: [u8; 4] = *b"STLP";
 const GLOBAL_MAGIC: [u8; 4] = *b"STLG";
-const PLAYER_STORAGE_VERSION: u16 = 10;
+const PLAYER_STORAGE_VERSION: u16 = 12;
 const GLOBAL_STORAGE_VERSION: u16 = 1;
 const GLOBAL_PLAYER_DATA_VERSION: i32 = 1;
 
@@ -89,10 +90,38 @@ struct PlayerDataFile {
     enchantment_seed: i32,
     score: i32,
     seen_credits: bool,
+    warden_spawn_tracker: WardenSpawnTrackerFile,
+    shoulder_entity_left: Vec<u8>,
+    shoulder_entity_right: Vec<u8>,
     root_vehicle: Option<RootVehicleFile>,
     respawn_config: Option<RespawnConfigFile>,
     ender_pearls: Vec<EnderPearlFile>,
     ender_items: Vec<SlotFile>,
+}
+
+#[derive(SchemaWrite, SchemaRead)]
+struct WardenSpawnTrackerFile {
+    ticks_since_last_warning: i32,
+    warning_level: i32,
+    cooldown_ticks: i32,
+}
+
+impl WardenSpawnTrackerFile {
+    const fn from_runtime(tracker: &WardenSpawnTracker) -> Self {
+        Self {
+            ticks_since_last_warning: tracker.ticks_since_last_warning(),
+            warning_level: tracker.get_warning_level(),
+            cooldown_ticks: tracker.cooldown_ticks(),
+        }
+    }
+
+    const fn into_runtime(self) -> WardenSpawnTracker {
+        WardenSpawnTracker::new(
+            self.ticks_since_last_warning,
+            self.warning_level,
+            self.cooldown_ticks,
+        )
+    }
 }
 
 #[derive(SchemaWrite, SchemaRead)]
@@ -344,6 +373,9 @@ impl PlayerDataFile {
             enchantment_seed: data.enchantment_seed,
             score: data.score,
             seen_credits: data.seen_credits,
+            warden_spawn_tracker: WardenSpawnTrackerFile::from_runtime(&data.warden_spawn_tracker),
+            shoulder_entity_left: data.shoulder_entity_left.clone(),
+            shoulder_entity_right: data.shoulder_entity_right.clone(),
             root_vehicle: data
                 .root_vehicle
                 .clone()
@@ -430,6 +462,9 @@ impl PlayerDataFile {
             enchantment_seed: self.enchantment_seed,
             score: self.score,
             seen_credits: self.seen_credits,
+            warden_spawn_tracker: self.warden_spawn_tracker.into_runtime(),
+            shoulder_entity_left: self.shoulder_entity_left,
+            shoulder_entity_right: self.shoulder_entity_right,
             root_vehicle: self.root_vehicle.map(|root_vehicle| PersistentRootVehicle {
                 attach: root_vehicle.attach,
                 entity: root_vehicle.entity,

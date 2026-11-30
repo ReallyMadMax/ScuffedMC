@@ -482,8 +482,19 @@ impl Entity for TntMinecartEntity {
     }
 
     fn hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
-        // TODO: Explode immediately when the direct entity is a burning `AbstractArrow`, with
-        // power from the arrow's velocity, once arrows exist.
+        if let Some(arrow) = source.direct_entity()
+            && arrow.is_abstract_arrow()
+            && arrow.is_on_fire()
+            && let Some(this) = world.get_entity_by_id(self.id())
+        {
+            let damage_source =
+                DamageSource::explosion(Some(Arc::clone(&this)), source.causing_entity().cloned());
+            self.explode(
+                &this,
+                Some(damage_source),
+                arrow.velocity().length_squared(),
+            );
+        }
         self.vehicle_hurt(world, source, amount)
     }
 

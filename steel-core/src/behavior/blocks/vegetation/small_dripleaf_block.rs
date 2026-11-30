@@ -15,6 +15,7 @@ use crate::behavior::blocks::vegetation::Vegetation;
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
 use crate::behavior::context::{BlockPlaceContext, PlacementSource};
 use crate::fluid::{FluidStateExt, fluid_state_to_block, get_fluid_state_from_block};
+use crate::player::Player;
 use crate::world::{LevelReader, ScheduledTickAccess, World};
 
 use super::{BlockRef, DoublePlantBlock};
@@ -50,6 +51,20 @@ impl SmallDripleafBlock {
 impl Vegetation for SmallDripleafBlock {}
 
 impl BlockBehavior for SmallDripleafBlock {
+    fn player_will_destroy(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        player: &Player,
+    ) -> BlockStateId {
+        DoublePlantBlock::double_plant_player_will_destroy(state, world, pos, player)
+    }
+
+    fn player_destroy_drop_state(&self, _state: BlockStateId) -> BlockStateId {
+        DoublePlantBlock::double_plant_player_destroy_drop_state()
+    }
+
     fn update_shape(
         &self,
         state: BlockStateId,

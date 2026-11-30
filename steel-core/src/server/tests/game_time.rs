@@ -4,6 +4,7 @@ use steel_utils::Identifier;
 
 use super::*;
 use crate::config::{DomainConfig, StorageSelection, WorldEntryConfig};
+use crate::entity::damage::MAX_DAMAGE_SOURCE_AGE_TICKS;
 
 use crate::level_data::LevelData;
 use crate::server::world_tick_workers::WorldTickWorkers;
@@ -108,7 +109,13 @@ fn game_time_domains_freeze_steps_sprint_and_transfer_damage() {
                 .expect("step");
             assert_eq!(derived.game_time(), expected_damage_age);
             assert_eq!(player.last_damage_source().is_some(), available);
-            assert_eq!(attacker_weak.upgrade().is_some(), available);
+            assert!(
+                player
+                    .last_damage_source_within(MAX_DAMAGE_SOURCE_AGE_TICKS)
+                    .is_some(),
+                "the longest vanilla read still sees the source"
+            );
+            assert!(attacker_weak.upgrade().is_some());
         }
         let sprint_ticks = 3;
         server

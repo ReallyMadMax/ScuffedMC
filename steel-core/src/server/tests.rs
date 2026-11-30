@@ -8,11 +8,8 @@ use std::{
     io::Cursor,
     path::{Path, PathBuf},
     slice,
-    sync::{
-        Arc, Weak,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::{Arc, Weak},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use steel_protocol::packet_traits::{CompressionInfo, EncodedPacket};
 use steel_protocol::packets::common::{
@@ -24,7 +21,7 @@ use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::packets::play::{
     C_ADD_ENTITY, C_CLEAR_TITLES, C_PLAYER_INFO_UPDATE, C_SET_ACTION_BAR_TEXT, C_SET_SUBTITLE_TEXT,
-    C_SET_TITLE_TEXT, C_SET_TITLES_ANIMATION, C_SYSTEM_CHAT, C_UPDATE_ADVANCEMENTS,
+    C_SET_TITLE_TEXT, C_SET_TITLES_ANIMATION, C_UPDATE_ADVANCEMENTS,
 };
 use steel_registry::{
     init_vanilla_registry, stat::vanilla_stat_types, vanilla_blocks, vanilla_custom_stats,
@@ -44,8 +41,8 @@ use uuid::Uuid;
 
 use crate::behavior::init_behaviors;
 use crate::command::execution::{
-    CommandArgumentSource, CommandExecutionContext, CommandPermissionSource, CommandResultCallback,
-    CommandSource, ExecutionCommandSource, ExecutionStop, parse_entity_selector_text,
+    CommandArgumentSource, CommandPermissionSource, CommandResultCallback, CommandSource,
+    ExecutionCommandSource, parse_entity_selector_text,
 };
 use crate::command::sender::{CommandExecutionOwner, CommandSender};
 use crate::config::{ResolvedDomainConfig, RuntimeConfig, WorldsConfig};
@@ -64,6 +61,10 @@ use crate::player::connection::NetworkConnection;
 use crate::player::player_data::PersistentSlot;
 use crate::player::{Player, PlayerConnection, ResetReason};
 use crate::portal::{WorldChangeRequest, WorldSelection};
+use crate::test_support::command::{
+    TestConnectionHandles, decode_system_chat, packet_id, run_command, test_connection,
+    test_player_with_connection, test_server, test_server_with_max_players,
+};
 use crate::test_support::{
     TestPlayerBuilder, fresh_test_derived_world, fresh_test_world, fresh_test_world_in_domain,
     insert_ready_full_chunk,
@@ -88,44 +89,12 @@ use super::{
     validate_player_permission_group_update,
 };
 
-struct TestConnection {
-    sent_packets: Arc<SyncMutex<Vec<EncodedPacket>>>,
-    closed: AtomicBool,
-    disconnect_reason: Arc<SyncMutex<Option<TextComponent>>>,
-}
-
-impl NetworkConnection for TestConnection {
-    fn compression(&self) -> Option<CompressionInfo> {
-        None
-    }
-
-    fn send_encoded(&self, packet: EncodedPacket) {
-        self.sent_packets.lock().push(packet);
-    }
-
-    fn send_encoded_bundle(&self, packets: Vec<EncodedPacket>) {
-        self.sent_packets.lock().extend(packets);
-    }
-
-    fn disconnect_with_reason(&self, reason: TextComponent) {
-        *self.disconnect_reason.lock() = Some(reason);
-        self.close();
-    }
-
-    fn tick(&self) {}
-
-    fn latency(&self) -> i32 {
-        0
-    }
-
-    fn close(&self) {
-        self.closed.store(true, Ordering::Release);
-    }
-
-    fn closed(&self) -> bool {
-        self.closed.load(Ordering::Acquire)
-    }
-}
+/// How long a test polls for server jobs or saves to finish before giving up. Only a guard
+/// against work that never finishes: chunk work runs on the one runtime thread and
+/// generation pool all test worlds share, and saves wait on the disk, so in a busy test
+/// suite the work can take far longer than its usual few milliseconds. A budget of a
+/// thousand one-millisecond polls ran out.
+const JOB_WAIT_TIMEOUT: Duration = Duration::from_mins(2);
 
 struct RecordingConnection {
     packets: Arc<SyncMutex<Vec<EncodedPacket>>>,
@@ -187,33 +156,6 @@ fn test_storage_root(name: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
     temp_dir().join(format!("steel-server-{name}-{unique}"))
-}
-
-async fn test_server(
-    world: Arc<World>,
-    player_permission_states: PermissionSubjectIndex,
-) -> Result<Arc<Server>, String> {
-    test_server_with_max_players(world, player_permission_states, 1).await
-}
-
-async fn test_server_with_max_players(
-    world: Arc<World>,
-    player_permission_states: PermissionSubjectIndex,
-    max_players: u32,
-) -> Result<Arc<Server>, String> {
-    let domain = ResolvedDomainConfig {
-        name: world.domain().to_owned(),
-        default_world: world.key.clone(),
-        worlds: vec![world.key.clone()],
-    };
-    test_server_with_worlds_and_config(
-        domain.name.clone(),
-        slice::from_ref(&domain),
-        slice::from_ref(&world),
-        player_permission_states,
-        test_runtime_config_with_max_players(max_players),
-    )
-    .await
 }
 
 async fn test_server_with_worlds(
@@ -1050,7 +992,8 @@ fn detached_domain_switch_owns_disconnect_snapshot_exclusively() {
             server.player_admissions.lock().get(&player_id),
             Some(&PlayerAdmissionState::Disconnecting)
         );
-        for _ in 0..1_000 {
+        let deadline = Instant::now() + JOB_WAIT_TIMEOUT;
+        while Instant::now() < deadline {
             server.start_player_disconnect_saves(&mut disconnect_saves);
             if disconnect_saves.is_empty()
                 && server.player_admissions.lock().get(&player_id).is_none()
@@ -1190,7 +1133,8 @@ fn failed_target_admission_preserves_only_valid_target_restores() {
         assert!(!server.owns_online_player(&player));
 
         let mut disconnect_saves = JoinSet::new();
-        for _ in 0..1_000 {
+        let deadline = Instant::now() + JOB_WAIT_TIMEOUT;
+        while Instant::now() < deadline {
             server.start_player_disconnect_saves(&mut disconnect_saves);
             if disconnect_saves.is_empty() {
                 break;
@@ -2143,10 +2087,14 @@ fn same_domain_world_selection_waits_for_safe_spawn_and_full_chunk_square() {
             UpdateFlags::UPDATE_ALL,
         ));
 
-        for tick in 1..=1_000 {
+        let deadline = Instant::now() + JOB_WAIT_TIMEOUT;
+        for tick in 1.. {
             target_world.chunk_map.advance_scheduling();
             server.tick_jobs(tick, true);
             if server.jobs.is_empty() {
+                break;
+            }
+            if Instant::now() >= deadline {
                 break;
             }
             sleep(Duration::from_millis(1)).await;
@@ -2254,10 +2202,14 @@ fn same_domain_world_selection_applies_a_world_entry() {
                     .is_ok()
             );
             server.process_world_changes(0, true);
-            for tick in 1..=1_000 {
+            let deadline = Instant::now() + JOB_WAIT_TIMEOUT;
+            for tick in 1.. {
                 target_world.chunk_map.advance_scheduling();
                 server.tick_jobs(tick, true);
                 if server.jobs.is_empty() {
+                    break;
+                }
+                if Instant::now() >= deadline {
                     break;
                 }
                 sleep(Duration::from_millis(1)).await;
@@ -2803,7 +2755,8 @@ fn disconnect_before_the_vehicle_restore_keeps_the_vehicle() {
         server.queue_player_disconnect(Arc::clone(&player));
         server.jobs.cancel_all();
         let mut disconnect_saves = JoinSet::new();
-        for _ in 0..1_000 {
+        let deadline = Instant::now() + JOB_WAIT_TIMEOUT;
+        while Instant::now() < deadline {
             server.start_player_disconnect_saves(&mut disconnect_saves);
             if disconnect_saves.is_empty() {
                 break;
@@ -2914,11 +2867,15 @@ fn prepare_respawn_test_world(world: &Arc<World>) {
 }
 
 async fn finish_test_respawn_job(server: &Arc<Server>, world: &Arc<World>) {
-    for tick in 1..=1_000 {
+    let deadline = Instant::now() + JOB_WAIT_TIMEOUT;
+    for tick in 1.. {
         world.chunk_map.advance_scheduling();
         server.tick_jobs(tick, true);
         if server.jobs.is_empty() {
             return;
+        }
+        if Instant::now() >= deadline {
+            break;
         }
         sleep(Duration::from_millis(1)).await;
     }
@@ -2993,40 +2950,6 @@ fn test_persistent_entity(entity_type: EntityTypeRef, uuid: [u8; 16]) -> Persist
     }
 }
 
-fn test_player_with_connection(
-    server: &Arc<Server>,
-    world: Arc<World>,
-    name: &str,
-    entity_id: i32,
-    connection: Arc<PlayerConnection>,
-) -> Arc<Player> {
-    TestPlayerBuilder::new(world, name, entity_id)
-        .connection(connection)
-        .server(server)
-        .build()
-}
-
-struct TestConnectionHandles {
-    connection: Arc<PlayerConnection>,
-    sent_packets: Arc<SyncMutex<Vec<EncodedPacket>>>,
-    disconnect_reason: Arc<SyncMutex<Option<TextComponent>>>,
-}
-
-fn test_connection() -> TestConnectionHandles {
-    let sent_packets = Arc::new(SyncMutex::new(Vec::new()));
-    let disconnect_reason = Arc::new(SyncMutex::new(None));
-    let connection = Arc::new(PlayerConnection::Other(Box::new(TestConnection {
-        sent_packets: Arc::clone(&sent_packets),
-        closed: AtomicBool::new(false),
-        disconnect_reason: Arc::clone(&disconnect_reason),
-    })));
-    TestConnectionHandles {
-        connection,
-        sent_packets,
-        disconnect_reason,
-    }
-}
-
 fn test_player_with_packets(
     server: &Arc<Server>,
     world: Arc<World>,
@@ -3060,50 +2983,6 @@ fn test_player_with_uuid_and_packets(
         .server(server)
         .build();
     (player, sent_packets)
-}
-
-fn decode_system_chat(packet: &EncodedPacket) -> TextComponent {
-    let mut cursor = Cursor::new(packet.encoded_data.as_slice());
-    let packet_length = VarInt::read(&mut cursor);
-    assert!(packet_length.is_ok(), "packet length should decode");
-    let packet_id = VarInt::read(&mut cursor);
-    let Ok(packet_id) = packet_id else {
-        panic!("packet id should decode");
-    };
-    assert_eq!(packet_id.0, C_SYSTEM_CHAT, "packet should be system chat");
-    let component = TextComponent::read(&mut cursor);
-    let Ok(component) = component else {
-        panic!("system chat component should decode");
-    };
-    component
-}
-
-/// Parses `command` for `source` and runs it to completion on `server`.
-fn run_command(server: &Server, source: CommandSource, command: &str) {
-    let chain = {
-        let dispatcher = server.command_dispatcher.read();
-        let parse = dispatcher.parse(command, source.clone());
-        dispatcher.context_chain(parse)
-    };
-    let chain = match chain {
-        Ok(chain) => chain,
-        Err(error) => panic!("{command} should parse: {error}"),
-    };
-    let mut execution = CommandExecutionContext::for_source(&source);
-    execution.queue_initial_command(chain, source, CommandResultCallback::empty());
-    assert!(matches!(execution.run(), ExecutionStop::Completed));
-}
-
-fn packet_id(packet: &EncodedPacket) -> i32 {
-    let mut cursor = Cursor::new(packet.encoded_data.as_slice());
-    assert!(
-        VarInt::read(&mut cursor).is_ok(),
-        "packet length should decode"
-    );
-    match VarInt::read(&mut cursor) {
-        Ok(packet_id) => packet_id.0,
-        Err(error) => panic!("packet id should decode: {error}"),
-    }
 }
 
 fn packet_payload(packet: &EncodedPacket, expected_id: i32) -> Vec<u8> {

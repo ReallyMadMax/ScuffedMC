@@ -69,8 +69,10 @@ use crate::{
     sound_events, steel_ticket_types,
     structure::StructureRegistry,
     structure_processor::StructureProcessorListRegistry,
+    sulfur_cube_archetype::SulfurCubeArchetypeRegistry,
     template_pool,
     timeline::TimelineRegistry,
+    trial_spawner::TrialSpawnerConfigRegistry,
     trim_material::TrimMaterialRegistry,
     trim_pattern::TrimPatternRegistry,
     vanilla_advancements, vanilla_attributes, vanilla_banner_pattern_tags, vanilla_banner_patterns,
@@ -81,16 +83,18 @@ use crate::{
     vanilla_cow_sound_variants, vanilla_cow_variants, vanilla_custom_stats,
     vanilla_damage_type_tags, vanilla_damage_types, vanilla_decorated_pot_patterns,
     vanilla_dialog_tags, vanilla_dialogs, vanilla_dimension_types, vanilla_enchantment_tags,
-    vanilla_enchantments, vanilla_entities, vanilla_entity_type_tags, vanilla_fluid_tags,
-    vanilla_fluids, vanilla_frog_variants, vanilla_game_events, vanilla_game_rules,
-    vanilla_instrument_tags, vanilla_instruments, vanilla_item_tags, vanilla_items,
-    vanilla_jukebox_songs, vanilla_map_decoration_types, vanilla_menu_types, vanilla_mob_effects,
-    vanilla_painting_variant_tags, vanilla_painting_variants, vanilla_particle_types,
-    vanilla_pig_sound_variants, vanilla_pig_variants, vanilla_placed_features,
-    vanilla_poi_type_tags, vanilla_poi_types, vanilla_position_source_types, vanilla_potion_tags,
-    vanilla_potions, vanilla_recipes, vanilla_structure_processors, vanilla_structure_tags,
-    vanilla_structures, vanilla_template_pools, vanilla_ticket_types, vanilla_timeline_tags,
-    vanilla_timelines, vanilla_trim_materials, vanilla_trim_patterns, vanilla_villager_professions,
+    vanilla_enchantments, vanilla_entities, vanilla_entity_type_tags, vanilla_feature_tags,
+    vanilla_fluid_tags, vanilla_fluids, vanilla_frog_variants, vanilla_game_event_tags,
+    vanilla_game_events, vanilla_game_rules, vanilla_instrument_tags, vanilla_instruments,
+    vanilla_item_tags, vanilla_items, vanilla_jukebox_songs, vanilla_map_decoration_types,
+    vanilla_menu_types, vanilla_mob_effects, vanilla_painting_variant_tags,
+    vanilla_painting_variants, vanilla_particle_types, vanilla_pig_sound_variants,
+    vanilla_pig_variants, vanilla_placed_features, vanilla_poi_type_tags, vanilla_poi_types,
+    vanilla_position_source_types, vanilla_potion_tags, vanilla_potions, vanilla_recipes,
+    vanilla_structure_processors, vanilla_structure_tags, vanilla_structures,
+    vanilla_sulfur_cube_archetypes, vanilla_template_pools, vanilla_ticket_types,
+    vanilla_timeline_tags, vanilla_timelines, vanilla_trial_spawner_configs,
+    vanilla_trim_materials, vanilla_trim_patterns, vanilla_villager_professions,
     vanilla_villager_types, vanilla_wolf_sound_variants, vanilla_wolf_variants,
     vanilla_world_clocks, vanilla_zombie_nautilus_variants,
     villager_profession::VillagerProfessionRegistry,
@@ -176,6 +180,7 @@ pub trait TaggedRegistryExt: RegistryExt {
 }
 
 pub const ADVANCEMENT_REGISTRY: Identifier = Identifier::vanilla_static("advancement");
+pub const ATTRIBUTE_REGISTRY: Identifier = Identifier::vanilla_static("attribute");
 pub const BLOCKS_REGISTRY: Identifier = Identifier::vanilla_static("block");
 pub const ITEMS_REGISTRY: Identifier = Identifier::vanilla_static("item");
 pub const BIOMES_REGISTRY: Identifier = Identifier::vanilla_static("worldgen/biome");
@@ -217,6 +222,8 @@ pub const MAP_DECORATION_TYPE_REGISTRY: Identifier =
     Identifier::vanilla_static("map_decoration_type");
 pub const ZOMBIE_NAUTILUS_VARIANT_REGISTRY: Identifier =
     Identifier::vanilla_static("zombie_nautilus_variant");
+pub const SULFUR_CUBE_ARCHETYPE_REGISTRY: Identifier =
+    Identifier::vanilla_static("sulfur_cube_archetype");
 pub const TIMELINE_REGISTRY: Identifier = Identifier::vanilla_static("timeline");
 pub const BLOCK_ENTITY_TYPE_REGISTRY: Identifier = Identifier::vanilla_static("block_entity_type");
 pub const FLUID_REGISTRY: Identifier = Identifier::vanilla_static("fluid");
@@ -274,6 +281,7 @@ pub struct Registry {
     pub block_transformers: BlockTransformerRegistry,
     pub banner_patterns: BannerPatternRegistry,
     pub jukebox_songs: JukeboxSongRegistry,
+    pub trial_spawner_configs: TrialSpawnerConfigRegistry,
     pub instruments: InstrumentRegistry,
     pub dialogs: DialogRegistry,
     pub menu_types: MenuTypeRegistry,
@@ -281,6 +289,7 @@ pub struct Registry {
     pub map_decoration_types: MapDecorationTypeRegistry,
     pub potions: PotionRegistry,
     pub zombie_nautilus_variants: ZombieNautilusVariantRegistry,
+    pub sulfur_cube_archetypes: SulfurCubeArchetypeRegistry,
     pub timelines: TimelineRegistry,
     pub recipe_types: RecipeTypeRegistry,
     pub recipe_book_categories: RecipeBookCategoryRegistry,
@@ -385,6 +394,9 @@ impl Registry {
             &mut registry.banner_patterns,
         );
         vanilla_jukebox_songs::register_jukebox_songs(&mut registry.jukebox_songs);
+        vanilla_trial_spawner_configs::register_trial_spawner_configs(
+            &mut registry.trial_spawner_configs,
+        );
         vanilla_instruments::register_instruments(&mut registry.instruments);
         vanilla_instrument_tags::InstrumentTag::register_instrument_tags(&mut registry.instruments);
         vanilla_dialogs::register_dialogs(&mut registry.dialogs);
@@ -399,6 +411,9 @@ impl Registry {
         vanilla_zombie_nautilus_variants::register_zombie_nautilus_variants(
             &mut registry.zombie_nautilus_variants,
         );
+        vanilla_sulfur_cube_archetypes::register_sulfur_cube_archetypes(
+            &mut registry.sulfur_cube_archetypes,
+        );
         vanilla_timelines::register_timelines(&mut registry.timelines);
         vanilla_timeline_tags::TimelineTag::register_timeline_tags(&mut registry.timelines);
         vanilla_recipe_types::register(&mut registry.recipe_types);
@@ -411,6 +426,7 @@ impl Registry {
         vanilla_block_entity_types::register_block_entity_types(&mut registry.block_entity_types);
         vanilla_game_rules::register_game_rules(&mut registry.game_rules);
         vanilla_game_events::register_game_events(&mut registry.game_events);
+        vanilla_game_event_tags::GameEventTag::register_game_event_tags(&mut registry.game_events);
         sound_events::register_sound_events(&mut registry.sound_events);
 
         vanilla_fluids::register_fluids(&mut registry.fluids);
@@ -440,6 +456,7 @@ impl Registry {
         vanilla_configured_features::register_configured_features(
             &mut registry.configured_features,
         );
+        vanilla_feature_tags::FeatureTag::register_feature_tags(&mut registry.configured_features);
         vanilla_placed_features::register_placed_features(&mut registry.placed_features);
 
         vanilla_custom_stats::register_custom_stats(&mut registry.custom_stats);
@@ -487,6 +504,7 @@ impl Registry {
         self.block_transformers.freeze();
         self.banner_patterns.freeze();
         self.jukebox_songs.freeze();
+        self.trial_spawner_configs.freeze();
         self.instruments.freeze();
         self.dialogs.freeze();
         self.menu_types.freeze();
@@ -494,6 +512,7 @@ impl Registry {
         self.map_decoration_types.freeze();
         self.potions.freeze();
         self.zombie_nautilus_variants.freeze();
+        self.sulfur_cube_archetypes.freeze();
         self.timelines.freeze();
         self.recipe_types.freeze();
         self.recipe_book_categories.freeze();
@@ -751,6 +770,7 @@ impl Registry {
             block_transformers: BlockTransformerRegistry::new(),
             banner_patterns: BannerPatternRegistry::new(),
             jukebox_songs: JukeboxSongRegistry::new(),
+            trial_spawner_configs: TrialSpawnerConfigRegistry::new(),
             instruments: InstrumentRegistry::new(),
             dialogs: DialogRegistry::new(),
             menu_types: MenuTypeRegistry::new(),
@@ -758,6 +778,7 @@ impl Registry {
             map_decoration_types: MapDecorationTypeRegistry::new(),
             potions: PotionRegistry::new(),
             zombie_nautilus_variants: ZombieNautilusVariantRegistry::new(),
+            sulfur_cube_archetypes: SulfurCubeArchetypeRegistry::new(),
             timelines: TimelineRegistry::new(),
             recipe_types: RecipeTypeRegistry::new(),
             recipe_book_categories: RecipeBookCategoryRegistry::new(),
@@ -789,7 +810,6 @@ impl Registry {
 mod tests {
     use std::sync::OnceLock;
 
-    use rustc_hash::FxHashMap;
     use steel_utils::Identifier;
 
     use crate::biome::{Biome, BiomeEffects, GrassColorModifier, TemperatureModifier};
@@ -818,11 +838,12 @@ mod tests {
                 mood_sound: None,
                 particle: None,
             },
-            creature_spawn_probability: 0.0,
-            spawners: FxHashMap::default(),
-            spawn_costs: FxHashMap::default(),
+            natural_mob_spawns: crate::mob_spawn_settings::MobSpawnSettings::EMPTY,
+            creature_world_gen_spawn_probability: None,
             carvers,
             features,
+            snow_golem_melts: None,
+            can_pillager_patrol_spawn: None,
             id: OnceLock::new(),
         }))
     }

@@ -2,6 +2,7 @@ use super::{
     Identifier, PermissionContext, PermissionExpr, PermissionMetadataSet, PermissionMetadataValue,
     PermissionSet, PermissionState, Player,
 };
+use crate::permission::PermissionKey;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct PlayerPermissionState {
@@ -35,7 +36,26 @@ impl PlayerPermissionState {
     }
 }
 
+/// Steel's permission for vanilla's operator-only game-master blocks (command, structure,
+/// jigsaw, test and light blocks). Operators hold it through their `*` grant.
+const GAME_MASTER_BLOCKS_PERMISSION: &str = "minecraft.gamemaster_blocks";
+
 impl Player {
+    /// Vanilla `canUseGameMasterBlocks`: creative building plus the game-master permission.
+    #[must_use]
+    pub fn can_use_game_master_blocks(&self) -> bool {
+        if !self.abilities.lock().instabuild {
+            return false;
+        }
+        match PermissionKey::parse(GAME_MASTER_BLOCKS_PERMISSION) {
+            Ok(key) => self.has_permission(&PermissionExpr::key(key)),
+            Err(error) => {
+                log::error!("invalid game-master block permission key: {error}");
+                false
+            }
+        }
+    }
+
     /// Replaces assigned groups, direct overrides, metadata, and effective state.
     pub fn set_permission_state(
         &self,

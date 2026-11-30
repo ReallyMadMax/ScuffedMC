@@ -39,6 +39,20 @@ pub fn wrap_degrees(mut degrees: f32) -> f32 {
     degrees
 }
 
+/// Wraps an angle in degrees to vanilla's `[-45, 45)` range (vanilla `Mth.wrapDegrees90`).
+#[must_use]
+pub fn wrap_degrees_90(mut degrees: f32) -> f32 {
+    const DEGREE_45: f32 = 45.0;
+    degrees %= DEGREE_90;
+    if degrees >= DEGREE_45 {
+        degrees -= DEGREE_90;
+    }
+    if degrees < -DEGREE_45 {
+        degrees += DEGREE_90;
+    }
+    degrees
+}
+
 /// Converts an angle in degrees to vanilla's 16-segment rotation value.
 #[must_use]
 pub fn convert_to_rotation_segment(degrees: f32) -> u8 {

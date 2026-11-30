@@ -118,54 +118,7 @@ struct SpawnOverrideJson {
     spawns: Vec<SpawnerJson>,
 }
 
-#[derive(Deserialize, Debug)]
-struct SpawnerJson {
-    #[serde(rename = "type")]
-    entity_type: String,
-    weight: i32,
-    count: SpawnerCountJson,
-}
-
-/// `IntProvider` (`MobSpawnSettings.SpawnerData.count`): either a plain int
-/// (`ConstantInt` shorthand) or a `minecraft:uniform`/`minecraft:constant` object.
-#[derive(Deserialize, Debug)]
-#[serde(untagged)]
-enum SpawnerCountJson {
-    Constant(i32),
-    Object {
-        #[serde(rename = "type")]
-        provider_type: String,
-        #[serde(default)]
-        value: Option<i32>,
-        #[serde(default)]
-        min_inclusive: Option<i32>,
-        #[serde(default)]
-        max_inclusive: Option<i32>,
-    },
-}
-
-/// Resolves a `SpawnerJson.count` `IntProvider` into an inclusive `(min, max)` range.
-fn parse_spawner_count(count: &SpawnerCountJson, context: &str) -> (i32, i32) {
-    match count {
-        SpawnerCountJson::Constant(n) => (*n, *n),
-        SpawnerCountJson::Object {
-            provider_type,
-            value,
-            min_inclusive,
-            max_inclusive,
-        } => match provider_type.as_str() {
-            "minecraft:uniform" => (
-                required(*min_inclusive, context, "count.min_inclusive"),
-                required(*max_inclusive, context, "count.max_inclusive"),
-            ),
-            "minecraft:constant" => {
-                let n = required(*value, context, "count.value");
-                (n, n)
-            }
-            other => panic!("Unsupported spawner count IntProvider {other} in {context}"),
-        },
-    }
-}
+use crate::mob_spawn_settings::{SpawnerJson, generate_mob_category, generate_spawner_list};
 
 #[derive(Deserialize, Debug, Clone)]
 struct RuinedPortalSetupJson {
@@ -762,34 +715,20 @@ fn generate_spawn_bounding_box(bounding_box: &str) -> TokenStream {
 }
 
 fn generate_spawn_overrides(overrides: &[SpawnOverrideData], context: &str) -> Vec<TokenStream> {
+    let mut overrides: Vec<&SpawnOverrideData> = overrides.iter().collect();
+    overrides.sort_by_key(|override_data| override_data.category.as_str());
     overrides
-        .iter()
+        .into_iter()
         .map(|override_data| {
-            let category = override_data.category.as_str();
+            let spawn_context = format!("{context}.spawn_overrides.{}", override_data.category);
+            let category = generate_mob_category(&override_data.category, &spawn_context);
             let bounding_box = generate_spawn_bounding_box(&override_data.bounding_box);
-            let spawns: Vec<TokenStream> = override_data
-                .spawns
-                .iter()
-                .map(|spawn| {
-                    let entity_type = generate_identifier(&spawn.entity_type);
-                    let weight = spawn.weight;
-                    let spawn_context = format!("{context}.spawn_overrides.{category}.spawns");
-                    let (min_count, max_count) = parse_spawner_count(&spawn.count, &spawn_context);
-                    quote! {
-                        StructureSpawnerData {
-                            entity_type: #entity_type,
-                            weight: #weight,
-                            min_count: #min_count,
-                            max_count: #max_count,
-                        }
-                    }
-                })
-                .collect();
+            let spawns = generate_spawner_list(&override_data.spawns, &spawn_context);
             quote! {
                 StructureSpawnOverrideData {
-                    category: #category.to_string(),
+                    category: #category,
                     bounding_box: #bounding_box,
-                    spawns: vec![#(#spawns),*],
+                    spawns: #spawns,
                 }
             }
         })
@@ -1106,9 +1045,10 @@ pub(crate) fn build_structures() -> TokenStream {
             MineshaftTypeData, OceanRuinBiomeTempData, PoolAlias, RuinedPortalPlacementData,
             RuinedPortalSetupData, StartHeight, StructureConfigData, StructureData,
             StructureGenerationStep, StructureRef, StructureRegistry, StructureSpawnBoundingBox,
-            StructureSpawnOverrideData, StructureSpawnerData, TerrainAdjustment, VerticalAnchorData,
+            StructureSpawnOverrideData, TerrainAdjustment, VerticalAnchorData,
         };
         use steel_utils::Identifier;
+        use steel_utils::value_providers::IntProvider;
         use std::sync::{LazyLock, OnceLock};
 
         #(#statics)*

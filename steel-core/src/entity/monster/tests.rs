@@ -9,15 +9,13 @@ use steel_registry::{
     vanilla_entities, vanilla_game_rules,
 };
 use steel_utils::locks::SyncMutex;
-use steel_utils::random::legacy_random::LegacyRandom;
-use steel_utils::random::{Random, RandomSource};
-use steel_utils::types::{Difficulty, GameType, UpdateFlags};
+use steel_utils::types::{GameType, UpdateFlags};
 use steel_utils::{BlockPos, BlockStateId, ChunkPos};
 use steel_worldgen::density_functions::overworld::OverworldNoiseSettings;
 
-use super::{DEFAULT_XP_REWARD, SKY_LIGHT_SPAWN_ROLL_BOUND};
+use super::{DEFAULT_XP_REWARD, SKY_LIGHT_SPAWN_ROLL_BOUND, THUNDERING_SKY_DARKENING};
 use crate::behavior::init_behaviors;
-use crate::chunk::light::MAX_LIGHT_LEVEL;
+use crate::chunk::light::LightLayer;
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::PigEntity;
 use crate::entity::mob::{Mob, MobBase};
@@ -26,14 +24,40 @@ use crate::entity::{
     RemovalReason, SharedEntity, entities::mobs::hostile::EndermiteEntity, next_entity_id,
 };
 use crate::test_support::{
-    TestPlayerBuilder, fresh_test_world, fresh_test_world_with_dimension_type,
-    insert_ready_full_chunk, test_world,
+    TestPlayerBuilder, TestWorld, fresh_test_world, fresh_test_world_with_dimension_type,
+    insert_ready_full_chunk, legacy_random, legacy_random_where, test_world,
 };
-use crate::world::{LevelReader, World};
+use crate::world::{LevelReader, ServerLevelAccessor as _, World};
+use steel_utils::random::{Random as _, RandomSource};
 
 const INITIAL_TEST_HEALTH: f32 = 20.0;
-const LOW_SKY_LIGHT_ROLL_SEED: u64 = 5_120;
-const HIGH_SKY_LIGHT_ROLL_SEED: u64 = 14_880;
+/// Highest roll of the overworld's `monster_spawn_light_level` (uniform 0..=7).
+const OVERWORLD_MAX_SPAWN_LIGHT_TEST: i32 = 7;
+
+/// Exclusive bound of the overworld light test, `uniform(0, 7)`.
+const OVERWORLD_LIGHT_TEST_BOUND: i32 = OVERWORLD_MAX_SPAWN_LIGHT_TEST + 1;
+
+/// A random whose sky-light roll and then overworld light test come out as given.
+fn monster_rolls(sky_light_roll: i32, light_test_roll: i32) -> RandomSource {
+    legacy_random_where(|random| {
+        random.next_i32_bounded(SKY_LIGHT_SPAWN_ROLL_BOUND) == sky_light_roll
+            && random.next_i32_bounded(OVERWORLD_LIGHT_TEST_BOUND) == light_test_roll
+    })
+}
+
+/// The lowest sky-light roll and light test: the roll always loses to full sky light.
+fn min_rolls() -> RandomSource {
+    monster_rolls(0, 0)
+}
+
+/// The highest sky-light roll and light test: the roll beats full sky light and the light
+/// test samples its maximum.
+fn max_rolls() -> RandomSource {
+    monster_rolls(
+        SKY_LIGHT_SPAWN_ROLL_BOUND - 1,
+        OVERWORLD_MAX_SPAWN_LIGHT_TEST,
+    )
+}
 
 struct TestMonster {
     base: EntityBase,
@@ -203,27 +227,102 @@ fn monster_is_dark_enough_to_spawn_rejects_bright_overworld() {
     let pos = BlockPos::new(8, 65, 8);
 
     // Full sky light cannot pass the overworld's 0..7 brightness test.
-    let mut low_roll = RandomSource::Legacy(LegacyRandom::from_seed(LOW_SKY_LIGHT_ROLL_SEED));
-    assert!(
-        low_roll.next_i32_bounded(SKY_LIGHT_SPAWN_ROLL_BOUND) < i32::from(MAX_LIGHT_LEVEL),
-        "test seed must roll under the sky-light value"
-    );
     assert!(!TestMonster::is_dark_enough_to_spawn(
         world,
         pos,
-        &mut low_roll
+        &mut min_rolls()
     ));
 
-    let mut high_roll = RandomSource::Legacy(LegacyRandom::from_seed(HIGH_SKY_LIGHT_ROLL_SEED));
-    assert!(
-        high_roll.next_i32_bounded(SKY_LIGHT_SPAWN_ROLL_BOUND) >= i32::from(MAX_LIGHT_LEVEL),
-        "test seed must roll at or above the sky-light value"
-    );
     assert!(!TestMonster::is_dark_enough_to_spawn(
         world,
         pos,
-        &mut high_roll
+        &mut max_rolls()
     ));
+}
+
+/// An overworld test world under a full thunderstorm.
+fn thundering_world(key: &'static str) -> TestWorld {
+    let world_fixture = fresh_test_world(key);
+    {
+        let mut weather = world_fixture.world.weather.lock();
+        weather.rain_level = 1.0;
+        weather.thunder_level = 1.0;
+    }
+    assert!(world_fixture.world.is_thundering());
+    world_fixture
+}
+
+#[test]
+fn monster_is_dark_enough_to_spawn_darkens_the_sky_during_thunder() {
+    let world_fixture = thundering_world("monster_spawn_thunder");
+    let world = &world_fixture.world;
+    let pos = BlockPos::new(8, 65, 8);
+    assert!(
+        i32::from(world.max_local_raw_brightness(pos, world.sky_darkening()))
+            > OVERWORLD_MAX_SPAWN_LIGHT_TEST,
+        "storm-dimmed daylight alone must still fail the light test"
+    );
+    assert!(
+        i32::from(world.max_local_raw_brightness(pos, THUNDERING_SKY_DARKENING))
+            <= OVERWORLD_MAX_SPAWN_LIGHT_TEST,
+        "thunder darkening must pass the light test"
+    );
+
+    // The high roll beats the sky-light roll and samples the highest light test, so the
+    // thunder darkening alone decides the result.
+    assert!(TestMonster::is_dark_enough_to_spawn(
+        world,
+        pos,
+        &mut max_rolls()
+    ));
+}
+
+#[test]
+fn monster_is_dark_enough_to_spawn_rolls_against_sky_light_before_the_light_test() {
+    let world_fixture = thundering_world("monster_spawn_sky_light_roll");
+    let world = &world_fixture.world;
+    let pos = BlockPos::new(8, 65, 8);
+
+    // Thunder leaves brightness 5, which passes the highest light test (see above).
+    // A low first roll still loses to full sky light before the light test runs.
+    assert!(!TestMonster::is_dark_enough_to_spawn(
+        world,
+        pos,
+        &mut monster_rolls(0, OVERWORLD_MAX_SPAWN_LIGHT_TEST)
+    ));
+    // The light test samples the roll after the sky-light roll.
+    assert!(!TestMonster::is_dark_enough_to_spawn(
+        world,
+        pos,
+        &mut monster_rolls(SKY_LIGHT_SPAWN_ROLL_BOUND - 1, 0)
+    ));
+}
+
+#[test]
+fn monster_light_rolls_are_vanilla_next_int_draws_from_the_spawn_random() {
+    let world_fixture = thundering_world("monster_spawn_vanilla_draws");
+    let world = &world_fixture.world;
+    let pos = BlockPos::new(8, 65, 8);
+    let sky_light = i32::from(world.brightness(LightLayer::Sky, pos));
+    let brightness = i32::from(world.max_local_raw_brightness(pos, THUNDERING_SKY_DARKENING));
+
+    for seed in 0..64 {
+        let mut random = legacy_random(seed);
+        let mut reference = legacy_random(seed);
+        let expected = sky_light <= reference.next_i32_bounded(SKY_LIGHT_SPAWN_ROLL_BOUND)
+            && brightness <= reference.next_i32_bounded(OVERWORLD_LIGHT_TEST_BOUND);
+
+        assert_eq!(
+            TestMonster::is_dark_enough_to_spawn(world, pos, &mut random),
+            expected,
+            "seed {seed}"
+        );
+        assert_eq!(
+            random.next_i64(),
+            reference.next_i64(),
+            "seed {seed}: the rule must draw exactly vanilla's rolls"
+        );
+    }
 }
 
 #[test]
@@ -237,11 +336,10 @@ fn monster_is_dark_enough_to_spawn_accepts_dark_nether() {
     let pos = BlockPos::new(8, 65, 8);
 
     // Fresh nether chunks are dark enough for every light-test roll.
-    let mut random = RandomSource::Legacy(LegacyRandom::from_seed(LOW_SKY_LIGHT_ROLL_SEED));
     assert!(TestMonster::is_dark_enough_to_spawn(
         world,
         pos,
-        &mut random
+        &mut min_rolls()
     ));
 }
 
@@ -344,7 +442,8 @@ fn monster_spawn_rules_combine_light_and_surface_checks() {
             ),
             "{name}: stone spawn surface should place"
         );
-        let mut random = RandomSource::Legacy(LegacyRandom::from_seed(0));
+        // The high roll beats the sky-light roll, leaving the brightness test to decide.
+        let mut random = max_rolls();
 
         assert_eq!(
             TestMonster::check_monster_spawn_rules(
@@ -379,11 +478,8 @@ fn monster_spawn_rules_combine_light_and_surface_checks() {
 fn monster_any_light_spawn_rules_skip_light_but_keep_surface_checks() {
     init_vanilla_registry();
     init_behaviors();
-    let world_fixture = fresh_test_world_with_dimension_type(
-        "monster",
-        "any_light_spawn_rules",
-        &vanilla_dimension_types::THE_NETHER,
-    );
+    // Daylight would fail the darkness test of `check_monster_spawn_rules`.
+    let world_fixture = fresh_test_world("monster_any_light_spawn_rules_daylight");
     let world = &world_fixture.world;
     insert_ready_full_chunk(world, ChunkPos::new(0, 0));
     let pos = BlockPos::new(8, 65, 8);
@@ -398,18 +494,21 @@ fn monster_any_light_spawn_rules_skip_light_but_keep_surface_checks() {
         world,
         EntitySpawnReason::Natural,
         BlockPos::new(12, 65, 8),
+        &mut min_rolls(),
     ));
     assert!(TestMonster::check_any_light_monster_spawn_rules(
         &vanilla_entities::ZOMBIE,
         world,
         EntitySpawnReason::Natural,
         pos,
+        &mut min_rolls(),
     ));
     assert!(TestMonster::check_any_light_monster_spawn_rules(
         &vanilla_entities::ZOMBIE,
         world,
         EntitySpawnReason::Spawner,
         BlockPos::new(12, 65, 8),
+        &mut min_rolls(),
     ));
 }
 
@@ -425,7 +524,7 @@ fn monster_surface_spawn_rules_require_sky_visibility_or_spawner() {
         &vanilla_dimension_types::THE_NETHER,
     );
     let nether = &nether_fixture.world;
-    let mut random = RandomSource::Legacy(LegacyRandom::from_seed(0));
+    let mut random = max_rolls();
 
     // The nether never sees the sky, so even a valid dark surface fails.
     insert_ready_full_chunk(nether, ChunkPos::new(0, 0));
@@ -467,83 +566,6 @@ fn monster_surface_spawn_rules_require_sky_visibility_or_spawner() {
 }
 
 #[test]
-fn monster_spawn_rules_refuse_hostile_types_on_peaceful_difficulty() {
-    init_vanilla_registry();
-    init_behaviors();
-    let world_fixture = fresh_test_world("monster_peaceful_spawn_rules");
-    let world = &world_fixture.world;
-    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
-    let pos = BlockPos::new(8, 65, 8);
-    assert!(world.set_block(
-        pos.below(),
-        vanilla_blocks::STONE.default_state(),
-        UpdateFlags::UPDATE_ALL,
-    ));
-    let mut random = RandomSource::Legacy(LegacyRandom::from_seed(0));
-
-    // Spawners bypass light and surface checks, isolating the difficulty gate.
-    assert!(TestMonster::check_monster_spawn_rules(
-        &vanilla_entities::ZOMBIE,
-        world,
-        EntitySpawnReason::TrialSpawner,
-        pos,
-        &mut random,
-    ));
-
-    world.set_difficulty(Difficulty::Peaceful);
-    assert!(
-        !TestMonster::check_monster_spawn_rules(
-            &vanilla_entities::ZOMBIE,
-            world,
-            EntitySpawnReason::TrialSpawner,
-            pos,
-            &mut random,
-        ),
-        "spawn rules must refuse types that cannot exist on Peaceful"
-    );
-    assert!(
-        !TestMonster::check_any_light_monster_spawn_rules(
-            &vanilla_entities::ZOMBIE,
-            world,
-            EntitySpawnReason::TrialSpawner,
-            pos,
-        ),
-        "any-light spawn rules must also refuse hostile types on Peaceful"
-    );
-    assert!(
-        !TestMonster::check_surface_monsters_spawn_rules(
-            &vanilla_entities::ZOMBIE,
-            world,
-            EntitySpawnReason::Spawner,
-            pos,
-            &mut random,
-        ),
-        "surface spawn rules delegate to the same difficulty clause"
-    );
-    assert!(
-        TestMonster::check_any_light_monster_spawn_rules(
-            &vanilla_entities::COW,
-            world,
-            EntitySpawnReason::TrialSpawner,
-            pos,
-        ),
-        "the clause mirrors vanilla `allowed_in_peaceful`, not a blanket refusal"
-    );
-
-    world.set_difficulty(Difficulty::Normal);
-    assert!(
-        TestMonster::check_monster_spawn_rules(
-            &vanilla_entities::ZOMBIE,
-            world,
-            EntitySpawnReason::TrialSpawner,
-            pos,
-            &mut random,
-        ),
-        "the same spawn passes once difficulty leaves Peaceful"
-    );
-}
-
-#[test]
 fn monster_walk_target_value_prefers_darkness() {
     let overworld_fixture = fresh_test_world("monster_walk_target_overworld");
     let overworld = &overworld_fixture.world;
@@ -557,7 +579,7 @@ fn monster_walk_target_value_prefers_darkness() {
 
     let bright_monster = TestMonster::with_world(Some(overworld));
     assert!(
-        bright_monster.get_walk_target_value_monster(pos) < 0.0,
+        bright_monster.get_walk_target_value_monster(pos, overworld) < 0.0,
         "bright positions should be penalized"
     );
     assert!(
@@ -566,7 +588,7 @@ fn monster_walk_target_value_prefers_darkness() {
     );
     let dark_monster = TestMonster::with_world(Some(nether));
     assert!(
-        dark_monster.get_walk_target_value_monster(pos) > 0.0,
+        dark_monster.get_walk_target_value_monster(pos, nether) > 0.0,
         "dark positions should be preferred"
     );
 }

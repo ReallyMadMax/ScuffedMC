@@ -65,6 +65,17 @@ pub struct LootContext<'a> {
     pub block_entity: Option<&'a dyn BlockEntity>,
     /// The entity interacting with a block/entity (e.g., player opening a chest).
     pub interacting_entity: Option<EntityRef<'a>>,
+    /// Vanilla `LootParams` dynamic drops, consumed by `minecraft:dynamic` entries.
+    pub dynamic_drops: Option<&'a dyn DynamicDrops>,
+    /// Vanilla `ADDITIONAL_COST_COMPONENT_ALLOWED`: villager-trade contexts let
+    /// enchanting modifiers price their result.
+    pub additional_cost_component_allowed: bool,
+}
+
+/// Vanilla `LootParams.DynamicDrop`s registered for one evaluation, keyed by name.
+pub trait DynamicDrops {
+    /// Vanilla `LootParams.addDynamicDrops`: emits the drops registered under `name`, if any.
+    fn add_dynamic_drops(&self, name: &Identifier, output: &mut dyn FnMut(ItemStack));
 }
 
 /// Weather state for `WeatherCheck` condition.
@@ -100,8 +111,12 @@ pub struct EntityRef<'a> {
     pub fishing_hook_open_water: Option<bool>,
     /// Vanilla `minecraft:components.chicken/variant` entity data component key.
     pub chicken_variant: Option<&'a Identifier>,
+    /// Vanilla `minecraft:components.frog/variant` entity data component key.
+    pub frog_variant: Option<&'a Identifier>,
     /// Vanilla `minecraft:mooshroom/variant` entity data component.
     pub mooshroom_variant: Option<MooshroomVariant>,
+    /// Vanilla `minecraft:villager/variant` entity data component key.
+    pub villager_variant: Option<&'a Identifier>,
 }
 
 /// Entity flags for predicate checking.
@@ -191,6 +206,8 @@ impl<'a> LootContext<'a> {
             damage_source: None,
             block_entity: None,
             interacting_entity: None,
+            dynamic_drops: None,
+            additional_cost_component_allowed: false,
         }
     }
 
@@ -308,6 +325,20 @@ impl<'a> LootContext<'a> {
         self
     }
 
+    /// Set the dynamic drops `minecraft:dynamic` entries resolve against.
+    #[must_use]
+    pub const fn with_dynamic_drops(mut self, dynamic_drops: &'a dyn DynamicDrops) -> Self {
+        self.dynamic_drops = Some(dynamic_drops);
+        self
+    }
+
+    /// Allows enchanting modifiers to price their result, as villager-trade contexts do.
+    #[must_use]
+    pub const fn with_additional_cost_component_allowed(mut self) -> Self {
+        self.additional_cost_component_allowed = true;
+        self
+    }
+
     /// Get the level of an enchantment on the tool by identifier.
     #[must_use]
     pub fn get_enchantment_level_by_id(&self, enchantment: &Identifier) -> i32 {
@@ -329,6 +360,13 @@ impl<'a> LootContext<'a> {
 }
 
 impl LootContext<'_> {
+    /// Vanilla `LootContext.addDynamicDrops`.
+    pub fn add_dynamic_drops(&self, name: &Identifier, output: &mut dyn FnMut(ItemStack)) {
+        if let Some(dynamic_drops) = self.dynamic_drops {
+            dynamic_drops.add_dynamic_drops(name, output);
+        }
+    }
+
     /// Fails an unsupported operation with the currently evaluating table.
     pub fn unsupported<T>(&self, operation: &'static str) -> LootResult<T> {
         Err(LootError::Unsupported {

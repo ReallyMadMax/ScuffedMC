@@ -4,18 +4,23 @@
 //! See `src/behavior/generated/items.rs` for the generated registration code.
 
 mod air;
+mod arrow;
+mod banner_item;
 mod block_item;
 pub(crate) mod block_transformer;
 mod bonemeal;
 mod bottle;
+mod bow;
 mod brush;
 mod bucket;
 mod compass;
 mod copper_chest_events;
+mod crossbow;
 mod default;
 mod dye;
 mod dynamic_name;
 mod egg;
+mod empty_map;
 mod end_crystal;
 mod ender_eye;
 mod ender_pearl;
@@ -25,11 +30,14 @@ mod hanging_sign_item;
 mod honeycomb;
 mod ink_sac;
 mod mace;
+mod map;
 mod minecart;
+mod mob_bucket_item;
 mod name_tag;
 mod place_on_water_block_item;
 mod player_head;
 mod potion;
+mod projectile_item;
 mod scaffolding_block_item;
 mod shears;
 mod shield;
@@ -48,15 +56,20 @@ mod flint_and_steel;
 mod lead;
 
 pub use air::AirItem;
+pub use arrow::{ArrowItem, ArrowItemBehavior, SpectralArrowItem};
+pub use banner_item::BannerItem;
 pub use block_item::{BlockItem, DoubleHighBlockItem};
 pub use bonemeal::BoneMealItem;
 pub use bottle::BottleItem;
+pub use bow::BowItem;
 pub use brush::BrushItem;
 pub use bucket::BucketItem;
 pub use compass::CompassItem;
+pub use crossbow::CrossbowItem;
 pub use default::DefaultItemBehavior;
 pub use dye::DyeItem;
 pub use egg::EggItem;
+pub use empty_map::EmptyMapItem;
 pub use end_crystal::EndCrystalItem;
 pub use ender_eye::EnderEyeItem;
 pub use ender_pearl::EnderPearlItem;
@@ -69,11 +82,18 @@ pub use honeycomb::HoneycombItem;
 pub use ink_sac::{GlowInkSacItem, InkSacItem};
 pub use lead::LeadItem;
 pub use mace::MaceItem;
+pub use map::MapItem;
 pub use minecart::MinecartItem;
+pub use mob_bucket_item::MobBucketItem;
 pub use name_tag::NameTagItem;
 pub use place_on_water_block_item::PlaceOnWaterBlockItem;
 pub use player_head::PlayerHeadItem;
 pub use potion::PotionItem;
+pub(crate) use projectile_item::throwable_item_projectile;
+pub use projectile_item::{
+    DEFAULT_DISPENSE_POWER, DEFAULT_DISPENSE_UNCERTAINTY, DispenseConfig, DispensePositionFunction,
+    ProjectileItem, charge_direction, charge_dispense_config,
+};
 pub use scaffolding_block_item::ScaffoldingBlockItem;
 pub use shears::ShearsItem;
 pub use shield::ShieldItem;

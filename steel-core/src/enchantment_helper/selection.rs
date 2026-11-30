@@ -1,17 +1,24 @@
 //! Enchanting table costs and weighted enchantment selection.
 
 use steel_math::round_f32;
+use steel_registry::data_components::components::ItemEnchantments;
 use steel_registry::data_components::vanilla_components::ENCHANTABLE;
 use steel_registry::enchantment::{Enchantment, EnchantmentRef};
+use steel_registry::enchantment_provider::EnchantmentProvider;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_items;
+use steel_registry::{REGISTRY, TaggedRegistryExt as _};
 use steel_utils::random::{Random, weighted_random};
+
+use crate::world::DifficultyInstance;
 
 const MAX_BOOKSHELVES: i32 = 15;
 const BASE_COST_RANDOM_BOUND: i32 = 8;
 const ENCHANTABILITY_RANDOM_DIVISOR: i32 = 4;
 const COST_VARIATION: f32 = 0.15;
 const ADDITIONAL_ENCHANTMENT_RANDOM_BOUND: i32 = 50;
+/// Vanilla `Enchantment.getMinLevel`.
+const MIN_ENCHANTMENT_LEVEL: i32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EnchantmentInstance {
@@ -45,6 +52,70 @@ pub(crate) fn get_enchantment_cost<R: Random>(
         0 => (selected / 3).max(1),
         1 => selected * 2 / 3 + 1,
         _ => selected.max(bookcases * 2),
+    }
+}
+
+/// Vanilla `ItemStack.enchant`: raises `enchantment` to at least `level` on the item's
+/// enchantment component (stored enchantments for enchanted books).
+pub(crate) fn enchant(stack: &mut ItemStack, enchantment: EnchantmentRef, level: u32) {
+    if level == 0 {
+        return;
+    }
+    let mut enchantments = stack
+        .get_enchantments_for_crafting()
+        .cloned()
+        .unwrap_or_else(ItemEnchantments::empty);
+    enchantments.upgrade(enchantment.key.clone(), level);
+    let level = enchantments.get_level(&enchantment.key);
+    stack.set_enchantments(&[(enchantment.key.clone(), level)], false);
+}
+
+/// Vanilla `EnchantmentHelper.enchantItem`: enchants as an enchanting table offer of
+/// `enchantment_cost` would, turning books into enchanted books.
+pub(crate) fn enchant_item<R: Random>(
+    random: &mut R,
+    stack: ItemStack,
+    enchantment_cost: i32,
+    source: impl Iterator<Item = EnchantmentRef>,
+) -> ItemStack {
+    let new_enchantments = select_enchantment(random, &stack, enchantment_cost, source);
+    let mut stack = if stack.is(&vanilla_items::BOOK) {
+        ItemStack::new(&vanilla_items::ENCHANTED_BOOK)
+    } else {
+        stack
+    };
+    for instance in new_enchantments {
+        enchant(&mut stack, instance.enchantment, instance.level);
+    }
+    stack
+}
+
+/// Vanilla `EnchantmentHelper.enchantItemFromProvider`: adds `provider`'s enchantments
+/// to the item, keeping any existing higher levels.
+pub(crate) fn enchant_item_from_provider<R: Random>(
+    stack: &mut ItemStack,
+    provider: &EnchantmentProvider,
+    difficulty: DifficultyInstance,
+    random: &mut R,
+) {
+    match provider {
+        EnchantmentProvider::ByCostWithDifficulty {
+            enchantments,
+            min_cost,
+            max_cost_span,
+        } => {
+            let difficulty_modifier = difficulty.special_multiplier();
+            let max_cost = min_cost + (difficulty_modifier * *max_cost_span as f32) as i32;
+            let cost = random.next_i32_between(*min_cost, max_cost);
+            let source = REGISTRY.enchantments.iter_tag(enchantments);
+            for instance in select_enchantment(random, stack, cost, source) {
+                enchant(stack, instance.enchantment, instance.level);
+            }
+        }
+        EnchantmentProvider::Single { enchantment, level } => {
+            let level = (*level).clamp(MIN_ENCHANTMENT_LEVEL, enchantment.max_level as i32);
+            enchant(stack, enchantment, level as u32);
+        }
     }
 }
 

@@ -1,11 +1,14 @@
 //! Heterogeneous recipe storage with typed per-type views.
 
+use std::sync::OnceLock;
+
 use rustc_hash::FxHashMap;
 use steel_utils::{Downcast as _, DowncastType, Identifier};
 
+use super::property_set::DerivedRecipeData;
 use super::{
-    ErasedRecipe, Recipe, RecipeData, RecipeInput, RecipeMatches, RecipeType, RecipeTypeEntryRef,
-    RecipeTypeRegistry,
+    ErasedRecipe, Recipe, RecipeData, RecipeInput, RecipeMatches, RecipePropertySet, RecipeType,
+    RecipeTypeEntryRef, RecipeTypeRegistry, StonecutterRecipeRef,
 };
 
 /// Type-erased recipe reference returned by all-recipe and key lookup APIs.
@@ -179,6 +182,9 @@ pub struct RecipeRegistry {
     by_key: FxHashMap<Identifier, usize>,
     by_type: FxHashMap<Identifier, Vec<usize>>,
     allows_registering: bool,
+    /// Property sets and the stonecutter list, derived on first use after freezing because
+    /// tag-based ingredients resolve through the completed global registry.
+    derived: OnceLock<DerivedRecipeData>,
 }
 
 impl RecipeRegistry {
@@ -189,6 +195,7 @@ impl RecipeRegistry {
             by_key: FxHashMap::default(),
             by_type: FxHashMap::default(),
             allows_registering: true,
+            derived: OnceLock::new(),
         }
     }
 
@@ -276,6 +283,34 @@ impl RecipeRegistry {
                 .push(index);
         }
         self.allows_registering = false;
+    }
+
+    fn derived(&self) -> &DerivedRecipeData {
+        assert!(
+            !self.allows_registering,
+            "Recipe property sets are derived from the frozen recipe registry"
+        );
+        self.derived.get_or_init(|| DerivedRecipeData::derive(self))
+    }
+
+    /// Vanilla `RecipeManager.propertySet`; unknown keys are empty.
+    #[must_use]
+    pub fn property_set(&self, key: &Identifier) -> &RecipePropertySet {
+        self.derived().property_set(key)
+    }
+
+    /// Vanilla `getSynchronizedItemProperties`.
+    #[must_use]
+    pub fn property_sets(&self) -> &[(&'static Identifier, RecipePropertySet)] {
+        self.derived().property_sets()
+    }
+
+    /// Vanilla `getSynchronizedStonecutterRecipes`, in recipe key order.
+    ///
+    /// Clients select stonecutter results by index into this list filtered by input.
+    #[must_use]
+    pub fn stonecutter_recipes(&self) -> &[StonecutterRecipeRef] {
+        self.derived().stonecutter_recipes()
     }
 
     #[must_use]
@@ -437,8 +472,15 @@ mod tests {
     fn every_extracted_recipe_is_present_in_its_operational_type_bucket() {
         init_vanilla_registry();
 
-        assert_eq!(REGISTRY.recipe_types.len(), 7);
-        assert_eq!(REGISTRY.recipes.len(), 1_763);
+        assert_eq!(REGISTRY.recipe_types.len(), 8);
+        assert_eq!(REGISTRY.recipes.len(), 2_042);
+        assert_eq!(
+            REGISTRY
+                .recipes
+                .by_type(&vanilla_recipe_types::BREWING)
+                .len(),
+            279
+        );
         assert_eq!(
             REGISTRY
                 .recipes

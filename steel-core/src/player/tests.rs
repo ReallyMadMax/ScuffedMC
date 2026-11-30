@@ -1400,6 +1400,39 @@ fn clear_matching_items_uses_inventory_crafting_then_carried_order() {
     assert!(player.inventory_menu.lock().behavior().carried().is_empty());
 }
 
+// Vanilla `/clear` ends with `inventoryMenu.slotsChanged(inventory)`, which sets
+// the 2x2 result up again even when the grid was not touched.
+#[test]
+fn clearing_items_sets_the_inventory_crafting_result_up_again() {
+    init_vanilla_registry();
+    init_behaviors();
+    let player = test_player(Arc::clone(test_world()));
+    let grid = player
+        .inventory_menu
+        .lock()
+        .crafting_container()
+        .expect("inventory menu should have a crafting grid");
+    // Placed without telling the menu, so only `/clear` sets the result up.
+    *grid.lock().get_item_mut(0) = ItemStack::new(&vanilla_items::OAK_LOG);
+    player
+        .inventory
+        .lock()
+        .set_item(0, ItemStack::new(&vanilla_items::STONE));
+    let result = |player: &Player| {
+        let menu = player.inventory_menu.lock();
+        let guard = menu
+            .behavior()
+            .lock_all_containers()
+            .expect("container access should succeed");
+        menu.behavior().slots()[0].get_item(&guard).clone()
+    };
+
+    let stone = |stack: &ItemStack| stack.is(&vanilla_items::STONE);
+    assert_eq!(player.clear_or_count_matching_items(&stone, -1), 1);
+
+    assert!(result(&player).is(&vanilla_items::OAK_PLANKS));
+}
+
 #[test]
 fn point_level_up_sound_uses_first_crossed_five_level_boundary() {
     assert_eq!(first_point_level_up_sound(0, 4, 100), None);

@@ -1,22 +1,36 @@
 use std::collections::BTreeSet;
+use std::ptr;
 
 use super::*;
+use crate::entity::entities::{Llama, Squid};
 use crate::entity::{
-    entities::objects::vehicles::AbstractMinecart, leash::Leashable, pushing::EntityPush,
+    entities::LightningBoltEntity, entities::objects::vehicles::AbstractMinecart, leash::Leashable,
+    pushing::EntityPush,
 };
+use crate::trading::Merchant;
+use crate::world::game_event::DynamicGameEventListener;
 use rand::{RngExt, rng};
-use steel_math::trig;
 use steel_math::{DEGREE_90, RAD_TO_DEG_F64};
+use steel_math::{trig, vector};
+use steel_utils::TICKS_PER_SECOND;
 use steel_utils::nbt::NbtValueInput as _;
 use steel_utils::nbt::{NbtNumeric, nbt_collection_values};
 
 /// Vanilla `Entity.refreshDimensions` small-entity limit: only entities at most
 /// this wide and tall (in blocks) get their position fudged after growing.
 const FUDGE_SMALL_DIMENSION_LIMIT: f32 = 4.0;
+/// Vanilla `isInClouds`: the cloud layer is this many blocks thick.
+const CLOUD_THICKNESS: f32 = 4.0;
 /// Vanilla `Entity.fudgePositionAfterSizeChange` epsilon padding (vanilla `1.0E-6`).
 const FUDGE_POSITION_EPSILON: f64 = 1.0e-6;
 
 const MAX_ENTITY_MOTION_COMPONENT: f64 = 10.0;
+
+/// Vanilla `Entity.thunderHit` `igniteForSeconds(8.0F)`.
+const THUNDER_HIT_IGNITE_SECONDS: f32 = 8.0;
+const THUNDER_HIT_IGNITE_TICKS: i32 = (THUNDER_HIT_IGNITE_SECONDS * TICKS_PER_SECOND as f32) as i32;
+/// Vanilla `Entity.thunderHit` lightning damage.
+const THUNDER_HIT_DAMAGE: f32 = 5.0;
 
 fn landing_particle_count(fall_distance: f64, safe_fall_distance: f64) -> Option<i32> {
     let power = (fall_distance + 1.0e-6 - safe_fall_distance)
@@ -181,6 +195,14 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     fn broadcast_to_player(&self, _player: &Player) -> bool {
         true
     }
+
+    /// Vanilla `Entity.startSeenByPlayer`: the tracker has just sent this entity to
+    /// `player`.
+    fn start_seen_by_player(&self, _player: &Player) {}
+
+    /// Vanilla `Entity.stopSeenByPlayer`: the tracker has just removed this entity
+    /// from `player`'s client.
+    fn stop_seen_by_player(&self, _player: &Player) {}
 
     /// Gets the entity's unique network ID (session-local).
     fn id(&self) -> i32 {
@@ -442,6 +464,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     ///
     /// Base entities are not pushable unless a concrete entity type opts in.
     fn is_pushable(&self) -> bool {
+        self.default_is_pushable()
+    }
+
+    /// Vanilla `LivingEntity.isPushable`, for overrides of [`Self::is_pushable`].
+    fn default_is_pushable(&self) -> bool {
         let Some(living) = self.as_living_entity() else {
             return false;
         };
@@ -512,6 +539,27 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         };
         self.set_velocity(DVec3::new(velocity.x, y, velocity.z));
         self.reset_fall_distance();
+    }
+
+    /// Reacts to `lightning_bolt` striking this entity, once for every tick the bolt is lit.
+    // TODO: Hook in the vanilla overrides whose entities Steel lacks: `ArmorStand.thunderHit`
+    // (ignores lightning) and `Cushion.thunderHit` (kills itself and drops its item).
+    fn thunder_hit(&self, world: &Arc<World>, lightning_bolt: &LightningBoltEntity) {
+        self.default_thunder_hit(world, lightning_bolt);
+    }
+
+    /// Vanilla `Entity.thunderHit`: one more tick of fire, a full ignition when that brings
+    /// the fire timer back to zero, and lightning damage.
+    fn default_thunder_hit(&self, world: &Arc<World>, _lightning_bolt: &LightningBoltEntity) {
+        self.set_remaining_fire_ticks(self.remaining_fire_ticks() + 1);
+        if self.remaining_fire_ticks() == 0 {
+            self.ignite_for_ticks(THUNDER_HIT_IGNITE_TICKS);
+        }
+        self.hurt(
+            world,
+            &DamageSource::environment(&vanilla_damage_types::LIGHTNING_BOLT),
+            THUNDER_HIT_DAMAGE,
+        );
     }
 
     /// Returns whether this entity is invisible to normal entity selectors.
@@ -609,9 +657,21 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
             .is_some_and(EntitySyncedData::is_shift_key_down)
     }
 
-    /// Returns whether this entity is allied to `other`.
-    fn is_allied_to(&self, _other: &dyn Entity) -> bool {
-        false
+    /// Returns whether this entity is allied to `other` (vanilla's final `isAlliedTo`):
+    /// it is `other`, or either one considers the other an ally.
+    fn is_allied_to(&self, other: &dyn Entity) -> bool {
+        let this = self.as_entity_event_source();
+        ptr::addr_eq(this, other)
+            || self.considers_entity_as_ally(other)
+            || other.considers_entity_as_ally(this)
+    }
+
+    /// Returns whether this entity counts `other` as an ally (vanilla
+    /// `considersEntityAsAlly`).
+    // TODO(teams): vanilla allies entities on allied scoreboard teams here.
+    fn considers_entity_as_ally(&self, other: &dyn Entity) -> bool {
+        self.as_tamable_animal()
+            .is_some_and(|tamable| tamable.tamable_considers_entity_as_ally(other))
     }
 
     /// Returns whether this entity is a marker armor stand.
@@ -620,8 +680,9 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     }
 
     /// Returns whether this entity is a tameable animal owned by `owner`.
-    fn is_tame_owned_by(&self, _owner: &dyn LivingEntity) -> bool {
-        false
+    fn is_tame_owned_by(&self, owner: &dyn LivingEntity) -> bool {
+        self.as_tamable_animal()
+            .is_some_and(|tamable| tamable.is_tame() && tamable.is_owned_by(owner))
     }
 
     /// Returns the vanilla `Projectile` owner UUID when this entity exposes one.
@@ -660,6 +721,12 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         !self.is_removed() && self.is_pickable()
     }
 
+    /// Vanilla `Entity.projectileReceivesSideEffectsOnHit`: whether an arrow that failed
+    /// to hurt this entity still bounces off it.
+    fn projectile_receives_side_effects_on_hit(&self, _was_hurt: bool) -> bool {
+        true
+    }
+
     /// Returns this entity's Vanilla projectile deflection behavior.
     fn deflection(&self, _projectile: &dyn Projectile) -> ProjectileDeflection {
         if REGISTRY
@@ -691,6 +758,16 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         self.vehicle().is_some()
     }
 
+    /// The entity this one actually climbs onto when told to ride `vehicle` (vanilla
+    /// subclasses that redirect `startRiding`, like a baby piglin onto a hoglin's riders).
+    fn ride_target_for(&self, vehicle: &SharedEntity) -> SharedEntity {
+        SharedEntity::clone(vehicle)
+    }
+
+    /// Runs as this entity is told to ride something, before any boarding check (vanilla
+    /// subclasses whose `startRiding` changes state first, like a shulker facing down).
+    fn before_start_riding(&self) {}
+
     /// Returns whether vanilla allows this entity to start riding `vehicle`.
     fn can_ride(&self, _vehicle: &dyn Entity) -> bool {
         !self.is_discrete() && self.base().boarding_cooldown() <= 0
@@ -710,13 +787,19 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
     /// Starts riding `entity_to_ride` if vanilla boarding rules allow it.
     fn start_riding(&self, entity_to_ride: &SharedEntity) -> bool {
+        self.start_riding_with_force(entity_to_ride, false)
+    }
+
+    /// Starts riding `entity_to_ride`; `force` skips the `can_ride` and `can_add_passenger`
+    /// boarding rules.
+    fn start_riding_with_force(&self, entity_to_ride: &SharedEntity, force: bool) -> bool {
         let Some(world) = self.level() else {
             return false;
         };
         let Some(passenger) = world.get_entity_by_id(self.id()) else {
             return false;
         };
-        start_riding_entities(&passenger, entity_to_ride)
+        start_riding_entities_with_force(&passenger, entity_to_ride, force)
     }
 
     /// Gets this entity's direct passengers.
@@ -800,6 +883,14 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     fn can_add_passenger(&self, _passenger: &dyn Entity) -> bool {
         self.passengers().is_empty()
     }
+
+    /// Runs once `passenger` has become a direct passenger, as vanilla
+    /// `Entity.addPassenger` overrides do around linking it.
+    fn on_passenger_added(&self, _passenger: &dyn Entity) {}
+
+    /// Runs once `passenger` has stopped riding this entity, as vanilla
+    /// `Entity.removePassenger` overrides do after unlinking it.
+    fn on_passenger_removed(&self, _passenger: &dyn Entity) {}
 
     /// Returns whether this entity can accept any passenger.
     fn could_accept_passenger(&self) -> bool {
@@ -917,6 +1008,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
     /// Adds an impulse to this entity's velocity and marks velocity for sync.
     fn push_impulse(&self, impulse: DVec3) {
+        self.default_push_impulse(impulse);
+    }
+
+    /// Vanilla `Entity.push`, for overrides of [`Self::push_impulse`].
+    fn default_push_impulse(&self, impulse: DVec3) {
         if self.as_default_entity_push().is_some() {
             self.base().push_impulse(impulse);
             return;
@@ -932,6 +1028,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
     /// Applies vanilla entity-to-entity push separation.
     fn push_entity(&self, entity: &dyn Entity) {
+        self.default_push_entity(entity);
+    }
+
+    /// The default implementation of [`Self::push_entity`] when not overridden.
+    fn default_push_entity(&self, entity: &dyn Entity) {
         if self
             .as_living_entity()
             .is_some_and(LivingEntity::is_sleeping)
@@ -1226,6 +1327,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Mirrors vanilla `Entity.canUsePortal`, including `LivingEntity` sleeping
     /// suppression.
     fn can_use_portal(&self, ignore_passenger: bool) -> bool {
+        self.default_can_use_portal(ignore_passenger)
+    }
+
+    /// Vanilla `Entity.canUsePortal`, for overrides of [`Self::can_use_portal`].
+    fn default_can_use_portal(&self, ignore_passenger: bool) -> bool {
         let entity_type = self.entity_type();
         if entity_type == &vanilla_entities::FISHING_BOBBER
             || entity_type == &vanilla_entities::ENDER_DRAGON
@@ -1267,9 +1373,29 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         self.base().removal_reason()
     }
 
-    /// Marks the entity as removed with the given reason.
+    /// Marks the entity as removed with the given reason. Living entities also forget
+    /// their brain memories, as vanilla `LivingEntity.remove` does.
     fn set_removed(&self, reason: RemovalReason) {
+        self.default_set_removed(reason);
+    }
+
+    /// The default implementation of [`Self::set_removed`] when not overridden.
+    ///
+    /// A living entity killed or discarded first runs its effects' removal hooks (vanilla
+    /// `LivingEntity.triggerOnDeathMobEffects`). Vanilla only reaches that through
+    /// `remove`, which unloading and dimension changes bypass with `setRemoved`.
+    fn default_set_removed(&self, reason: RemovalReason) {
+        let living = self.as_living_entity();
+        if let Some(living) = living
+            && reason.should_destroy()
+            && !self.is_removed()
+        {
+            living.trigger_on_death_mob_effects(reason);
+        }
         self.base().set_removed(reason);
+        if let Some(living) = living {
+            living.living_base().brain().clear_memories();
+        }
     }
 
     /// Emits a vanilla game event from this entity's exact position with an explicit source entity.
@@ -1327,6 +1453,12 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
     /// Called by leashables while this entity is their live leash holder.
     fn notify_leash_holder(&self, _leashable: &dyn Entity) {}
+
+    /// Whether this entity holds quad-leashable entities by four ropes (vanilla
+    /// `supportQuadLeashAsHolder`).
+    fn support_quad_leash_as_holder(&self) -> bool {
+        false
+    }
 
     /// Called when a leashable stops using this entity as its live leash holder.
     fn notify_leashee_removed(&self, _leashable: &dyn Entity) {}
@@ -1608,6 +1740,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         try_as_dyn::<Self, dyn Projectile>(self)
     }
 
+    /// Returns this entity as an arrow (vanilla `instanceof AbstractArrow`).
+    fn as_abstract_arrow(&self) -> Option<&dyn AbstractArrow> {
+        try_as_dyn::<Self, dyn AbstractArrow>(self)
+    }
+
     /// Returns this entity's container-user capability.
     fn as_container_user(&self) -> Option<&dyn super::ContainerUser> {
         try_as_dyn::<Self, dyn super::ContainerUser>(self)
@@ -1708,6 +1845,17 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         try_as_dyn::<Self, dyn Animal>(self)
     }
 
+    /// Returns this entity as a nautilus (vanilla `instanceof AbstractNautilus`).
+    fn as_abstract_nautilus(&self) -> Option<&dyn entities::AbstractNautilus> {
+        try_as_dyn::<Self, dyn entities::AbstractNautilus>(self)
+    }
+
+    /// Returns this entity as a mount its rider makes jump (vanilla
+    /// `instanceof PlayerRideableJumping`).
+    fn as_player_rideable_jumping(&self) -> Option<&dyn super::PlayerRideableJumping> {
+        try_as_dyn::<Self, dyn super::PlayerRideableJumping>(self)
+    }
+
     /// Returns true for entities that implement vanilla hostile-mob behavior.
     fn is_monster(&self) -> bool {
         self.as_monster().is_some()
@@ -1728,6 +1876,40 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         try_as_dyn::<Self, dyn Enemy>(self)
     }
 
+    /// Returns the `TamableAnimal` capability, equivalent to vanilla's
+    /// `instanceof TamableAnimal`.
+    fn as_tamable_animal(&self) -> Option<&dyn TamableAnimal> {
+        try_as_dyn::<Self, dyn TamableAnimal>(self)
+    }
+
+    /// Returns the `ShoulderRidingEntity` capability, equivalent to vanilla's
+    /// `instanceof ShoulderRidingEntity`.
+    fn as_shoulder_riding_entity(&self) -> Option<&dyn ShoulderRidingEntity> {
+        try_as_dyn::<Self, dyn ShoulderRidingEntity>(self)
+    }
+
+    /// Returns the `OwnableEntity` capability, equivalent to vanilla's
+    /// `instanceof OwnableEntity`.
+    fn as_ownable_entity(&self) -> Option<&dyn OwnableEntity> {
+        try_as_dyn::<Self, dyn OwnableEntity>(self)
+    }
+
+    /// Returns the `NeutralMob` capability, equivalent to vanilla's `instanceof NeutralMob`.
+    fn as_neutral_mob(&self) -> Option<&dyn NeutralMob> {
+        try_as_dyn::<Self, dyn NeutralMob>(self)
+    }
+
+    /// Returns the `RangedAttackMob` capability, equivalent to vanilla's
+    /// `instanceof RangedAttackMob`.
+    fn as_ranged_attack_mob(&self) -> Option<&dyn RangedAttackMob> {
+        try_as_dyn::<Self, dyn RangedAttackMob>(self)
+    }
+
+    /// Returns this entity as a crossbow user (vanilla `instanceof CrossbowAttackMob`).
+    fn as_crossbow_attack_mob(&self) -> Option<&dyn CrossbowAttackMob> {
+        try_as_dyn::<Self, dyn CrossbowAttackMob>(self)
+    }
+
     /// Returns true for entities that implement vanilla ageable-mob behavior.
     fn is_ageable_mob(&self) -> bool {
         self.as_ageable_mob().is_some()
@@ -1736,6 +1918,77 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Returns this entity as an ageable mob when it has ageable behavior.
     fn as_ageable_mob(&self) -> Option<&dyn AgeableMob> {
         try_as_dyn::<Self, dyn AgeableMob>(self)
+    }
+
+    /// Returns this entity as a bucketable mob (vanilla `instanceof Bucketable`).
+    fn as_bucketable(&self) -> Option<&dyn Bucketable> {
+        try_as_dyn::<Self, dyn Bucketable>(self)
+    }
+
+    /// Returns this entity as a fish (vanilla `instanceof AbstractFish`).
+    fn as_abstract_fish(&self) -> Option<&dyn AbstractFish> {
+        try_as_dyn::<Self, dyn AbstractFish>(self)
+    }
+
+    /// Returns this entity as a horse-like mount (vanilla `instanceof AbstractHorse`).
+    fn as_abstract_horse(&self) -> Option<&dyn AbstractHorse> {
+        try_as_dyn::<Self, dyn AbstractHorse>(self)
+    }
+
+    /// Returns this entity as a vehicle with its own screen (vanilla
+    /// `instanceof HasCustomInventoryScreen`).
+    fn as_has_custom_inventory_screen(&self) -> Option<&dyn HasCustomInventoryScreen> {
+        try_as_dyn::<Self, dyn HasCustomInventoryScreen>(self)
+    }
+
+    /// Returns this entity as a llama (vanilla `instanceof Llama`), trader llamas included.
+    fn as_llama(&self) -> Option<&dyn Llama> {
+        try_as_dyn::<Self, dyn Llama>(self)
+    }
+
+    /// Returns this entity as a chested mount (vanilla `instanceof AbstractChestedHorse`).
+    fn as_abstract_chested_horse(&self) -> Option<&dyn AbstractChestedHorse> {
+        try_as_dyn::<Self, dyn AbstractChestedHorse>(self)
+    }
+
+    /// Returns this entity as a schooling fish (vanilla `instanceof AbstractSchoolingFish`).
+    fn as_schooling_fish(&self) -> Option<&dyn AbstractSchoolingFish> {
+        try_as_dyn::<Self, dyn AbstractSchoolingFish>(self)
+    }
+
+    /// Returns this entity as a squid (vanilla `instanceof Squid`), glow squids included.
+    fn as_squid(&self) -> Option<&dyn Squid> {
+        try_as_dyn::<Self, dyn Squid>(self)
+    }
+
+    /// Returns this entity as a cube mob (vanilla `instanceof AbstractCubeMob`).
+    fn as_cube_mob(&self) -> Option<&dyn AbstractCubeMob> {
+        try_as_dyn::<Self, dyn AbstractCubeMob>(self)
+    }
+
+    /// Returns this entity as a zombie (vanilla `instanceof Zombie`).
+    fn as_zombie(&self) -> Option<&dyn Zombie> {
+        try_as_dyn::<Self, dyn Zombie>(self)
+    }
+
+    /// Returns this entity as a skeleton (vanilla `instanceof AbstractSkeleton`).
+    fn as_abstract_skeleton(&self) -> Option<&dyn AbstractSkeleton> {
+        try_as_dyn::<Self, dyn AbstractSkeleton>(self)
+    }
+
+    /// Returns this entity as a raider (vanilla `instanceof Raider`).
+    fn as_raider(&self) -> Option<&dyn Raider> {
+        try_as_dyn::<Self, dyn Raider>(self)
+    }
+
+    /// Returns this entity as a piglin or piglin brute (vanilla `instanceof AbstractPiglin`).
+    fn as_abstract_piglin(&self) -> Option<&dyn AbstractPiglin> {
+        try_as_dyn::<Self, dyn AbstractPiglin>(self)
+    }
+
+    /// Returns this entity as a merchant (vanilla `instanceof Merchant`).
+    fn as_merchant(&self) -> Option<&dyn Merchant> {
+        try_as_dyn::<Self, dyn Merchant>(self)
     }
 
     /// Returns true for entities that implement vanilla item-steered boosts.
@@ -1795,6 +2048,20 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Returns true when vanilla block step-on hooks should treat this entity as careful.
     fn is_stepping_carefully(&self) -> bool {
         self.is_suppressing_bounce()
+    }
+
+    /// Returns whether vibrations this entity causes are muffled, as for wool items.
+    fn dampens_vibrations(&self) -> bool {
+        false
+    }
+
+    /// Runs `action` on each game event listener that moves with this entity (vanilla
+    /// `updateDynamicGameEventListener`).
+    fn update_dynamic_game_event_listener(
+        &self,
+        _world: &World,
+        _action: fn(&DynamicGameEventListener, &World),
+    ) {
     }
 
     /// Returns true when vanilla collision context should treat the entity as descending.
@@ -1861,6 +2128,23 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Returns whether vanilla excludes this vehicle from floating kicks.
     fn is_flying_vehicle(&self) -> bool {
         false
+    }
+
+    /// Whether this entity overlaps the cloud layer (vanilla `isInClouds`).
+    fn is_in_clouds(&self) -> bool {
+        let Some(world) = self.level() else {
+            return false;
+        };
+        if world.cloud_alpha() == 0.0 {
+            return false;
+        }
+
+        let cloud_bottom = world.cloud_height();
+        let y = self.position().y;
+        if y + f64::from(self.base().dimensions().height) < f64::from(cloud_bottom) {
+            return false;
+        }
+        y <= f64::from(cloud_bottom + CLOUD_THICKNESS)
     }
 
     /// Returns true if vanilla rules consider this entity to be on a climbable block.
@@ -2039,6 +2323,13 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     fn look_angle(&self) -> DVec3 {
         let (yaw, pitch) = self.rotation();
         self.calculate_view_vector(pitch, yaw)
+    }
+
+    /// The unit vector this entity faces (vanilla `getForward`), which rounds
+    /// differently from [`Self::look_angle`].
+    fn forward(&self) -> DVec3 {
+        let (yaw, pitch) = self.rotation();
+        vector::direction_from_rotation(pitch, yaw)
     }
 
     /// Returns the vanilla offset for the hand holding `item`.
@@ -2381,6 +2672,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Returns true if this entity is currently touching lava.
     fn is_in_lava(&self) -> bool {
         self.base().is_in_lava()
+    }
+
+    /// Returns true if this entity is touching water or lava.
+    fn is_in_liquid(&self) -> bool {
+        self.is_in_water() || self.is_in_lava()
     }
 
     /// Returns true if this entity's eyes are currently inside water.
@@ -3898,6 +4194,18 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
     /// Accumulates fall distance, applies landing damage from the block fallen on, and resets it.
     fn check_fall_damage(
+        self: Arc<Self>,
+        vertical_movement: f64,
+        on_ground: bool,
+        on_state: BlockStateId,
+        pos: BlockPos,
+        world: &Arc<World>,
+    ) {
+        self.default_check_fall_damage(vertical_movement, on_ground, on_state, pos, world);
+    }
+
+    /// The default implementation of [`Self::check_fall_damage`] when not overridden.
+    fn default_check_fall_damage(
         self: Arc<Self>,
         vertical_movement: f64,
         on_ground: bool,

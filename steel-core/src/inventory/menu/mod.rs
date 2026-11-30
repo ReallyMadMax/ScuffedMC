@@ -10,7 +10,9 @@ mod layout;
 use crate::player::player_inventory::Prediction;
 use std::sync::Arc;
 
-use crate::inventory::container::Container as _;
+use smallvec::SmallVec;
+
+use crate::inventory::container::Container;
 pub use behavior::MenuBehavior;
 pub use builder::{
     ContainerSlots, DataSlot, FakeResultRemainderPolicy, FillDirection, IntoSections, MenuBuilder,
@@ -36,10 +38,10 @@ use crate::inventory::container::CraftingContainer;
 use crate::inventory::menu::kinds::InventoryKind;
 use crate::loot::LootResult;
 use crate::{
-    entity::LivingEntity,
+    entity::{LivingEntity, SharedEntity},
     inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef},
     inventory::slots::{ArmorSlot, Slot},
-    player::{Player, PlayerConnection},
+    player::Player,
 };
 
 use crate::inventory::click::{Click, ClickOutcome, SwapTarget, can_item_quick_replace};
@@ -49,11 +51,19 @@ use crate::inventory::click::{Click, ClickOutcome, SwapTarget, can_item_quick_re
 ///
 /// The single concrete menu type. It owns the [`MenuBehavior`], the
 /// `MenuLayout`, and a boxed [`MenuKind`]. Click handlers are inherent methods.
+///
+/// Vanilla containers call `slotsChanged` while they change. Steel's listened
+/// containers count their changes instead (see [`Container::menu_change_count`]),
+/// and the menu hands them to [`MenuKind::slots_changed`] after each operation and
+/// between the repeated takes of one shift-click, Ctrl+Q or double-click, the only
+/// places where vanilla reads a result again within one operation.
 pub struct Menu {
     behavior: MenuBehavior,
     layout: MenuLayout,
     kind: Box<dyn MenuKind>,
     overrides_player_slots: bool,
+    /// Each container the kind listens to, with the change count it last handled.
+    listened: SmallVec<[(ContainerId, u32); 2]>,
 }
 
 impl fmt::Debug for Menu {
@@ -73,11 +83,26 @@ impl Menu {
         kind: Box<dyn MenuKind>,
         overrides_player_slots: bool,
     ) -> Self {
+        let listened = {
+            let guard = behavior.lock_storage();
+            kind.listened_containers()
+                .into_iter()
+                .map(|container| {
+                    let Some(locked) = guard.get(container) else {
+                        panic!(
+                            "listened container {container:?} is not one of the menu's containers"
+                        );
+                    };
+                    (container, locked.menu_change_count())
+                })
+                .collect()
+        };
         Self {
             behavior,
             layout,
             kind,
             overrides_player_slots,
+            listened,
         }
     }
 
@@ -134,21 +159,80 @@ impl Menu {
         self.kind.can_take_item_for_pick_all(carried, slot_index)
     }
 
+    /// Vanilla `broadcastChanges`: runs the kind's slot listener, then syncs changed
+    /// slots, the carried item and data slots to `player`.
+    pub fn broadcast_changes(&mut self, player: &Player) {
+        let Ok(mut guard) = self.behavior.lock_all_containers() else {
+            return;
+        };
+        let Self { behavior, kind, .. } = self;
+        kind.on_broadcast(behavior, &mut guard, player);
+        behavior.broadcast_locked_changes(guard, &player.connection);
+    }
+
+    /// Vanilla `broadcastFullState`: runs the kind's slot listener, then resends
+    /// every slot, the carried item and all data slots to `player`.
+    pub(crate) fn broadcast_full_state(&mut self, player: &Player) {
+        {
+            let Ok(mut guard) = self.behavior.lock_all_containers() else {
+                return;
+            };
+            let Self { behavior, kind, .. } = self;
+            kind.on_broadcast(behavior, &mut guard, player);
+        }
+        self.behavior.send_all_data_to_remote(&player.connection);
+    }
+
+    /// Vanilla `slotsChanged(container)` called directly, as `/clear` does with the
+    /// player inventory. Changes the listened containers reported are handled first.
+    pub(crate) fn slots_changed(&mut self, container: ContainerId, player: &Player) {
+        let Ok(mut guard) = self.behavior.lock_all_containers() else {
+            return;
+        };
+        self.handle_container_changes(&mut guard, player);
+        let Self { behavior, kind, .. } = self;
+        kind.slots_changed(behavior, &mut guard, container, player);
+    }
+
+    /// Hands each listened container that reported a change since it was last
+    /// handled to [`MenuKind::slots_changed`], in the kind's listening order.
+    fn handle_container_changes(&mut self, guard: &mut ContainerLockGuard, player: &Player) {
+        let Self {
+            behavior,
+            kind,
+            listened,
+            ..
+        } = self;
+        for (container, handled) in listened.iter_mut() {
+            let Some(reported) = guard.get(*container).map(Container::menu_change_count) else {
+                continue;
+            };
+            if reported == *handled {
+                continue;
+            }
+            *handled = reported;
+            kind.slots_changed(behavior, guard, *container, player);
+        }
+    }
+
     /// Forwards a beacon effect selection from the set-beacon packet.
     pub fn update_effects(
         &mut self,
         primary: Option<MobEffectRef>,
         secondary: Option<MobEffectRef>,
-        connection: &Arc<PlayerConnection>,
+        player: &Player,
     ) -> bool {
         let accepted = {
             let Ok(mut guard) = self.behavior.lock_all_containers() else {
                 return false;
             };
-            self.kind
-                .on_update_effects(&mut self.behavior, &mut guard, primary, secondary)
+            let accepted =
+                self.kind
+                    .on_update_effects(&mut self.behavior, &mut guard, primary, secondary);
+            self.handle_container_changes(&mut guard, player);
+            accepted
         };
-        self.behavior.broadcast_changes(connection);
+        self.broadcast_changes(player);
         accepted
     }
 
@@ -179,13 +263,35 @@ impl Menu {
     pub fn set_item_name(&mut self, name: impl Into<String>, player: &Player) {
         let Self { behavior, kind, .. } = self;
         kind.on_rename(behavior, name.into(), player);
+        if let Ok(mut guard) = self.behavior.lock_all_containers() {
+            self.handle_container_changes(&mut guard, player);
+        }
+    }
+
+    /// Runs `f` on the kind with every container locked, then hands the kind the
+    /// container changes `f` made. `None` when the containers cannot be locked.
+    pub(crate) fn with_locked_kind<R>(
+        &mut self,
+        player: &Player,
+        f: impl FnOnce(&mut dyn MenuKind, &mut MenuBehavior, &mut ContainerLockGuard) -> R,
+    ) -> Option<R> {
+        let Ok(mut guard) = self.behavior.lock_all_containers() else {
+            return None;
+        };
+        let result = f(self.kind.as_mut(), &mut self.behavior, &mut guard);
+        self.handle_container_changes(&mut guard, player);
+        Some(result)
     }
 
     /// Forwards a client button press to the menu's kind and reports whether
     /// the kind handled it. Always false for kinds without buttons.
     pub fn click_menu_button(&mut self, button_id: i32, player: &Player) -> bool {
         let Self { behavior, kind, .. } = self;
-        kind.click_menu_button(behavior, button_id, player)
+        let handled = kind.click_menu_button(behavior, button_id, player);
+        if let Ok(mut guard) = self.behavior.lock_all_containers() {
+            self.handle_container_changes(&mut guard, player);
+        }
+        handled
     }
 
     /// Clears or counts crafting-grid items in the base inventory menu,
@@ -218,24 +324,6 @@ impl Menu {
         Some(kind.crafting_container())
     }
 
-    /// Recomputes the base inventory menu's crafting result. A no-op for any
-    /// other menu.
-    pub(crate) fn update_crafting_result(&mut self) {
-        let Some(kind) = self.kind.downcast_mut::<InventoryKind>() else {
-            return;
-        };
-        let Ok(mut guard) = self.behavior.lock_all_containers() else {
-            return;
-        };
-        kind.update_result(&mut guard);
-    }
-
-    /// Recomputes recipe-driven slots after a change (delegates to the kind).
-    fn slots_changed(&mut self, guard: &mut ContainerLockGuard, player: &Player) {
-        let Self { behavior, kind, .. } = self;
-        kind.slots_changed(behavior, guard, player);
-    }
-
     /// Runs the kind's `on_open` hook, after contents are built but before they
     /// are sent to the client.
     pub fn on_open(&mut self, player: &Player) {
@@ -246,11 +334,14 @@ impl Menu {
         kind.on_open(behavior, &mut guard, player);
     }
 
-    /// Runs the kind's `on_tick` hook. Called once per server tick while open.
+    /// Handles the changes other menus or automation reported to the listened
+    /// containers, then runs the kind's `on_tick` hook. Called once per server tick
+    /// while open.
     pub fn on_tick(&mut self, player: &Player) {
         let Ok(mut guard) = self.behavior().lock_all_containers() else {
             return;
         };
+        self.handle_container_changes(&mut guard, player);
         let Self { behavior, kind, .. } = self;
         kind.on_tick(behavior, &mut guard, player);
     }
@@ -341,10 +432,11 @@ impl Menu {
                         self.do_swap(slot, with, player);
                     }
                     Click::Clone { slot } => {
-                        self.behavior_mut().do_clone(slot, has_infinite_materials);
+                        self.behavior_mut()
+                            .do_clone(slot, has_infinite_materials, player);
                     }
                     Click::Throw { slot, whole_stack } => {
-                        self.behavior_mut().do_throw(slot, whole_stack, player);
+                        self.do_throw(slot, whole_stack, player);
                     }
                     Click::PickupAll { slot, direction } => {
                         self.do_pickup_all(slot, direction, player);
@@ -353,18 +445,13 @@ impl Menu {
                 }
             }
         }
-        // Recompute recipe-driven slots after the click. A QuickCraft drag has
-        // no slot on its end phase, so recompute on any non-empty menu.
-        let should_recompute = match click {
-            Click::DropCarried { .. } => false,
-            Click::QuickCraft(_) => !self.behavior().slots().is_empty(),
-            _ => true,
-        };
-        if should_recompute {
+        {
             let Ok(mut guard) = self.behavior().lock_all_containers() else {
                 return;
             };
-            self.slots_changed(&mut guard, player);
+            self.handle_container_changes(&mut guard, player);
+            let Self { behavior, kind, .. } = self;
+            kind.after_click(behavior, &mut guard, player);
         }
         self.notify_armor_equipment_changes(player, armor_before);
     }
@@ -389,11 +476,12 @@ impl Menu {
             };
             let previous = slot.get_item(&guard).clone();
             slot.set_by_player(&mut guard, stack, &previous);
+            self.handle_container_changes(&mut guard, player);
         }
         self.notify_armor_equipment_changes(player, armor_before);
     }
 
-    fn armor_items(&self) -> LootResult<Vec<(EquipmentSlot, ItemStack)>> {
+    fn armor_items(&self) -> LootResult<Vec<(EquipmentSlot, ItemStack, Option<SharedEntity>)>> {
         let guard = self.behavior().lock_all_containers()?;
         Ok(self
             .behavior()
@@ -404,6 +492,7 @@ impl Menu {
                 Some((
                     armor_slot.equipment_slot(),
                     armor_slot.get_item(&guard).clone(),
+                    armor_slot.owner(),
                 ))
             })
             .collect())
@@ -412,13 +501,18 @@ impl Menu {
     fn notify_armor_equipment_changes(
         &self,
         player: &Player,
-        armor_before: Vec<(EquipmentSlot, ItemStack)>,
+        armor_before: Vec<(EquipmentSlot, ItemStack, Option<SharedEntity>)>,
     ) {
         let Ok(armor_after) = self.armor_items() else {
             return;
         };
-        for ((slot, previous), (_, current)) in armor_before.into_iter().zip(armor_after) {
-            player.on_equip_item(slot, &previous, &current);
+        for ((slot, previous, owner), (_, current, _)) in armor_before.into_iter().zip(armor_after)
+        {
+            let Some(owner) = owner else {
+                player.on_equip_item(slot, &previous, &current);
+                continue;
+            };
+            notify_owner_equipment_change(&owner, slot, &previous, &current);
         }
     }
 
@@ -437,8 +531,10 @@ impl Menu {
             return;
         }
 
-        // Loop while the slot still holds the same item type.
+        // Loop while the slot still holds the same item type, which a result slot
+        // does when the change of its inputs sets the next result up.
         let mut result = self.quick_move_stack(&mut guard, slot_index, player);
+        self.handle_container_changes(&mut guard, player);
 
         while !result.is_empty() {
             let current_item = self.behavior().slots()[slot_index].get_item(&guard).clone();
@@ -446,6 +542,64 @@ impl Menu {
                 break;
             }
             result = self.quick_move_stack(&mut guard, slot_index, player);
+            self.handle_container_changes(&mut guard, player);
+        }
+    }
+
+    /// Handles throw (drop key). Q drops one item, Ctrl+Q (`whole_stack`) drops the
+    /// whole stack, repeating while the slot refills with the same item, as a result
+    /// slot does when its inputs' change sets the next result up.
+    fn do_throw(&mut self, slot_index: usize, whole_stack: bool, player: &Player) {
+        if !self.behavior.carried().is_empty() {
+            return;
+        }
+
+        let Ok(mut guard) = self.behavior.lock_all_containers() else {
+            return;
+        };
+        let slot = &self.behavior.slots()[slot_index];
+
+        if !slot.may_pickup(&guard, player) {
+            return;
+        }
+
+        if !player.can_drop_items() {
+            return;
+        }
+
+        // Like vanilla, every repeat takes the first stack's count.
+        let amount = if whole_stack {
+            slot.get_item(&guard).count
+        } else {
+            1
+        };
+
+        let dropped = slot.safe_take(&mut guard, amount, i32::MAX, player);
+        self.handle_container_changes(&mut guard, player);
+        if !dropped.is_empty() {
+            let _ = guard
+                .run_unlocked(|| player.drop_item(dropped.clone(), true, Prediction::Predicted));
+        }
+
+        if !whole_stack {
+            return;
+        }
+        loop {
+            let slot = &self.behavior.slots()[slot_index];
+            if !slot.may_pickup(&guard, player) || !player.can_drop_items() {
+                break;
+            }
+            let current_item = slot.get_item(&guard);
+            if current_item.is_empty() || !ItemStack::is_same_item(current_item, &dropped) {
+                break;
+            }
+            let more_dropped = slot.safe_take(&mut guard, amount, i32::MAX, player);
+            self.handle_container_changes(&mut guard, player);
+            if more_dropped.is_empty() {
+                break;
+            }
+            let _ =
+                guard.run_unlocked(|| player.drop_item(more_dropped, true, Prediction::Predicted));
         }
     }
 
@@ -481,7 +635,10 @@ impl Menu {
                 inventory.set_item(inventory_slot, target_item.clone());
                 target_slot.on_swap_craft(target_item.count);
                 target_slot.set_by_player(&mut guard, ItemStack::empty(), &target_item);
-                if let Some(remainder) = target_slot.on_take(&mut guard, &target_item, player) {
+                let mut taken = target_item;
+                let remainder = target_slot.on_take(&mut guard, &mut taken, player);
+                store_swapped_stack(&mut guard, player_inv_id, inventory_slot, taken);
+                if let Some(remainder) = remainder {
                     player.add_item_or_drop_with_guard(
                         &mut guard,
                         remainder,
@@ -518,14 +675,15 @@ impl Menu {
                     };
                     let to_place = inv.get_item_mut(inventory_slot).split(max_size);
                     target_slot.set_by_player(&mut guard, to_place, &target_item);
-                    if let Some(remainder) = target_slot.on_take(&mut guard, &target_item, player) {
+                    let mut displaced = target_item;
+                    if let Some(remainder) = target_slot.on_take(&mut guard, &mut displaced, player)
+                    {
                         player.add_item_or_drop_with_guard(
                             &mut guard,
                             remainder,
                             Prediction::Predicted,
                         );
                     }
-                    let mut displaced = target_item;
                     let Some(inventory) = guard.get_mut(player_inv_id) else {
                         unreachable!("the explicitly locked player inventory must be present");
                     };
@@ -542,7 +700,10 @@ impl Menu {
                     };
                     inventory.set_item(inventory_slot, target_item.clone());
                     target_slot.set_by_player(&mut guard, source_item, &target_item);
-                    if let Some(remainder) = target_slot.on_take(&mut guard, &target_item, player) {
+                    let mut taken = target_item;
+                    let remainder = target_slot.on_take(&mut guard, &mut taken, player);
+                    store_swapped_stack(&mut guard, player_inv_id, inventory_slot, taken);
+                    if let Some(remainder) = remainder {
                         player.add_item_or_drop_with_guard(
                             &mut guard,
                             remainder,
@@ -599,12 +760,58 @@ impl Menu {
                         self.behavior_mut()
                             .carried_mut()
                             .grow(removed.count.min(can_take));
+                        // Vanilla's input changes update results before later slots are checked.
+                        self.handle_container_changes(&mut guard, player);
                     }
                 }
 
                 i += step;
             }
         }
+    }
+}
+
+/// Carries `on_take`'s changes to a stack a swap already stored in the player inventory.
+///
+/// Vanilla stores the very stack `onTake` then changes, so the stored copy takes
+/// on the change while keeping any count a same-item remainder added to it.
+fn store_swapped_stack(
+    guard: &mut ContainerLockGuard,
+    inventory_id: ContainerId,
+    inventory_slot: usize,
+    mut taken: ItemStack,
+) {
+    let Some(inventory) = guard.get_mut(inventory_id) else {
+        unreachable!("the explicitly locked player inventory must be present");
+    };
+    let stored = inventory.get_item(inventory_slot);
+    if ItemStack::is_same_item_same_components(stored, &taken) {
+        return;
+    }
+    taken.set_count(stored.count());
+    inventory.set_item(inventory_slot, taken);
+}
+
+/// Vanilla `ArmorSlot.setByPlayer` and `Mob.createEquipmentSlotContainer.setTheItem`
+/// for equipment a menu edits on another entity: the owner hears the change, and a
+/// mob keeps what it was given (a guaranteed drop, and it no longer despawns).
+fn notify_owner_equipment_change(
+    owner: &SharedEntity,
+    slot: EquipmentSlot,
+    previous: &ItemStack,
+    current: &ItemStack,
+) {
+    if ItemStack::matches(previous, current) {
+        return;
+    }
+    if let Some(living) = owner.as_living_entity() {
+        living.on_equip_item(slot, previous, current);
+    }
+    if !current.is_empty()
+        && let Some(mob) = owner.as_mob()
+    {
+        mob.set_guaranteed_drop(slot);
+        mob.set_persistence_required();
     }
 }
 

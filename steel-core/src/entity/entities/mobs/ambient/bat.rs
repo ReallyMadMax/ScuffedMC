@@ -3,7 +3,6 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
-use rand::{Rng, RngExt as _};
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use steel_macros::entity_behavior;
@@ -17,6 +16,7 @@ use steel_registry::vanilla_entity_data::BatEntityData;
 use steel_registry::{level_events, sound_events, vanilla_attributes};
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
+use steel_utils::random::{Random as _, RandomSource};
 use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey};
 
 use crate::chunk::heightmap::HeightmapType;
@@ -28,7 +28,7 @@ use crate::entity::{
     MobBase, SharedEntity, SpawnRule, sync_dirty_mob_effects,
 };
 use crate::physics::MoveResult;
-use crate::world::{LevelReader, World, is_redstone_conductor};
+use crate::world::{ServerLevelAccessor, World, is_redstone_conductor};
 
 const FLAG_RESTING: i8 = 1;
 const BAT_RESTING_TARGETING_RANGE: f64 = 4.0;
@@ -71,21 +71,25 @@ unsafe impl DowncastType for BatEntity {
     const TYPE_KEY: DowncastTypeKey = DowncastTypeKey::new("steel:entity/bat");
 }
 
+/// Vanilla `checkBatSpawnRules`: a bat spawns only where the light is at most
+/// `nextInt(SPAWN_LIGHT_ROLL_BOUND)`.
+const SPAWN_LIGHT_ROLL_BOUND: i32 = 4;
+
 impl BatEntity {
     pub(crate) const SPAWN_RULE: SpawnRule = Self::check_bat_spawn_rules;
 
     /// Bats spawn below the world surface in dark places on `bats_spawnable_on` blocks.
     pub(crate) fn check_bat_spawn_rules(
         entity_type: EntityTypeRef,
-        level: &dyn LevelReader,
+        level: &dyn ServerLevelAccessor,
         spawn_reason: EntitySpawnReason,
         pos: BlockPos,
-        random: &mut dyn Rng,
+        random: &mut RandomSource,
     ) -> bool {
         if pos.y() >= level.height_at(HeightmapType::WorldSurface, pos.x(), pos.z())
-            || random.random::<bool>()
+            || random.next_bool()
             || i32::from(level.max_local_raw_brightness(pos, level.sky_darkening()))
-                > random.random_range(0..4)
+                > random.next_i32_bounded(SPAWN_LIGHT_ROLL_BOUND)
         {
             return false;
         }
@@ -433,7 +437,7 @@ impl Mob for BatEntity {
         false
     }
 
-    fn custom_server_ai_step(&self) {
+    fn custom_server_ai_step(&self, _entity: &SharedEntity) {
         let Some(world) = self.level() else {
             return;
         };
@@ -510,5 +514,75 @@ mod tests {
 
         bat.advance_tick_count();
         assert!(!bat.is_flapping());
+    }
+
+    /// Vanilla `checkBatSpawnRules` rolls `nextBoolean`, then `nextInt(4)` against the light.
+    #[test]
+    fn bat_spawn_rule_rolls_vanilla_draws_from_the_spawn_random() {
+        use std::sync::Arc;
+
+        use steel_registry::vanilla_blocks;
+        use steel_utils::random::Random as _;
+        use steel_utils::types::UpdateFlags;
+        use steel_utils::{BlockPos, ChunkPos};
+
+        use crate::behavior::init_behaviors;
+        use crate::chunk::light::{LightSection, LightSectionData};
+        use crate::chunk::status::ChunkStatus;
+        use crate::entity::{EntitySpawnReason, init_entities};
+        use crate::test_support::{fresh_test_world, insert_ready_full_chunk, legacy_random};
+
+        /// A cave: stone floor and roof around a pocket of air in one light section.
+        const FLOOR_Y: i32 = 16;
+        const ROOF_Y: i32 = 20;
+        init_vanilla_registry();
+        init_behaviors();
+        init_entities();
+        let fixture = fresh_test_world("bat_spawn_rule_draws");
+        let world = &fixture.world;
+        let holder = insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in [FLOOR_Y, ROOF_Y] {
+                    assert!(world.set_block(
+                        BlockPos::new(x, y, z),
+                        vanilla_blocks::STONE.default_state(),
+                        UpdateFlags::UPDATE_ALL,
+                    ));
+                }
+            }
+        }
+        let pos = BlockPos::new(8, FLOOR_Y + 1, 8);
+        let Some(chunk) = holder.try_chunk(ChunkStatus::Empty) else {
+            panic!("test chunk should be available");
+        };
+        if let Some(section) = chunk.light_mut().sky.section_mut(pos.y() >> 4) {
+            *section = LightSection::visible(LightSectionData::homogeneous(0));
+        }
+        let world: &Arc<_> = world;
+
+        for seed in 0..64 {
+            let mut random = legacy_random(seed);
+            let mut reference = legacy_random(seed);
+            // The dark cave passes the light roll whenever it is reached.
+            let expected = if reference.next_bool() {
+                false
+            } else {
+                let _light_roll = reference.next_i32_bounded(4);
+                true
+            };
+            assert_eq!(
+                BatEntity::check_bat_spawn_rules(
+                    &vanilla_entities::BAT,
+                    world,
+                    EntitySpawnReason::Natural,
+                    pos,
+                    &mut random,
+                ),
+                expected,
+                "seed {seed}"
+            );
+            assert_eq!(random.next_i64(), reference.next_i64(), "seed {seed}");
+        }
     }
 }

@@ -3,7 +3,7 @@
 use std::{slice, sync::Arc};
 
 use glam::DVec3;
-use steel_protocol::packets::game::{CSetCamera, RelativeMovement};
+use steel_protocol::packets::game::RelativeMovement;
 use steel_utils::{Identifier, translations};
 use text_components::TextComponent;
 
@@ -271,15 +271,7 @@ fn perform_teleport(
     transition: TeleportTransition,
     facing: Option<&TeleportFacing>,
 ) {
-    if let Some(player) = target.as_player() {
-        if player.is_sleeping() {
-            player.stop_sleeping();
-        }
-        player.send_packet(CSetCamera {
-            camera_id: player.id(),
-        });
-    }
-    if change_entity_world(Arc::clone(target), &transition).is_none() {
+    if !teleport_entity(target, &transition) {
         return;
     }
 
@@ -300,7 +292,21 @@ fn perform_teleport(
     }
 }
 
-fn ensure_same_domain_targets(
+/// Moves `target` through `transition` like vanilla `Entity.teleportTo(level, ...,
+/// resetCamera = true)`: players wake up and leave their camera first.
+///
+/// Returns whether the entity was moved.
+pub(super) fn teleport_entity(target: &SharedEntity, transition: &TeleportTransition) -> bool {
+    if let Some(player) = target.as_player() {
+        if player.is_sleeping() {
+            player.stop_sleeping();
+        }
+        player.set_camera(None);
+    }
+    change_entity_world(Arc::clone(target), transition).is_some()
+}
+
+pub(super) fn ensure_same_domain_targets(
     targets: &[SharedEntity],
     target_world: &World,
 ) -> Result<(), CommandSyntaxError> {

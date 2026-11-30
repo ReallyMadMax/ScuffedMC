@@ -39,7 +39,8 @@ impl TntBlock {
         Self { block }
     }
 
-    fn primed_entity(
+    /// A primed TNT entity at `pos`'s bottom center, with vanilla's launch motion.
+    pub(crate) fn primed_entity(
         world: &Arc<World>,
         pos: BlockPos,
         owner: Option<&dyn Entity>,

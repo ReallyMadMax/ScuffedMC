@@ -3,6 +3,8 @@ use std::io::{Cursor, Error, Result, Write};
 
 use glam::DVec3;
 use rustc_hash::FxHashMap;
+use simdnbt::borrow::{NbtCompound as BorrowedNbtCompound, read_compound};
+use simdnbt::owned::NbtCompound;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::{ReadFrom, WriteTo};
 use steel_utils::{
@@ -14,12 +16,29 @@ use crate::item_stack_template::ItemStackTemplate;
 use crate::position_source::PositionSource;
 use crate::{REGISTRY, RegistryExt};
 
-/// Concrete network payload behavior for a registered particle type.
+mod nbt;
+
+use nbt::DecodeResult;
+pub use nbt::ParticleOptionsNbtError;
+
+/// Smallest dust particle scale, vanilla `ScalableParticleOptionsBase.MIN_SCALE`.
+pub const MIN_SCALE: f32 = 0.01;
+/// Largest dust particle scale, vanilla `ScalableParticleOptionsBase.MAX_SCALE`.
+pub const MAX_SCALE: f32 = 4.0;
+
+/// Concrete payload codecs for a registered particle type.
 pub trait ParticleOptions:
     DowncastType + Clone + Debug + PartialEq + Send + Sync + 'static
 {
     fn read_network(data: &mut Cursor<&[u8]>) -> Result<Self>;
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()>;
+
+    /// Decodes the options from the particle type's vanilla NBT map codec
+    /// (`ParticleType.codec()`). Fields the codec does not read are ignored.
+    ///
+    /// # Errors
+    /// Returns an error when a field the codec requires is absent or invalid.
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self>;
 }
 
 trait ErasedParticleOptions: ErasedType + Debug + Send + Sync {
@@ -39,6 +58,7 @@ impl<T: ParticleOptions> ErasedParticleOptions for T {
 
 type NetworkReader = fn(&mut Cursor<&[u8]>) -> Result<Box<dyn ErasedParticleOptions>>;
 type NetworkWriter = fn(&dyn ErasedParticleOptions, &mut Vec<u8>) -> Result<()>;
+type NbtReader = fn(BorrowedNbtCompound<'_, '_>) -> DecodeResult<Box<dyn ErasedParticleOptions>>;
 
 /// A registered particle discriminator, limiter behavior, and payload codec.
 pub struct ParticleType {
@@ -47,6 +67,7 @@ pub struct ParticleType {
     expected_type_key: DowncastTypeKey,
     network_reader: NetworkReader,
     network_writer: NetworkWriter,
+    nbt_reader: NbtReader,
 }
 
 impl ParticleType {
@@ -58,7 +79,24 @@ impl ParticleType {
             expected_type_key: T::TYPE_KEY,
             network_reader: read_network::<T>,
             network_writer: write_network::<T>,
+            nbt_reader: read_nbt::<T>,
         }
+    }
+
+    /// Decodes options for this type from NBT, as vanilla `ParticleArgument`
+    /// does with `ParticleType.codec()`.
+    ///
+    /// # Errors
+    /// Returns an error when the options do not satisfy the type's codec.
+    pub fn read_nbt(&'static self, options: &NbtCompound) -> DecodeResult<ParticleData> {
+        let mut bytes = Vec::new();
+        options.write(&mut bytes);
+        let options = read_compound(&mut Cursor::new(bytes.as_slice()))
+            .map_err(|_| ParticleOptionsNbtError::UnreadableNbt)?;
+        Ok(ParticleData {
+            particle_type: self,
+            options: (self.nbt_reader)(BorrowedNbtCompound::from(&options))?,
+        })
     }
 }
 
@@ -231,6 +269,10 @@ impl ParticleOptions for SimpleParticleOptions {
     fn write_network(&self, _writer: &mut Vec<u8>) -> Result<()> {
         Ok(())
     }
+
+    fn read_nbt(_options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,6 +318,10 @@ impl ParticleOptions for BlockParticleOption {
         }
         self.state.write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(nbt::block_state(options, "block_state")?))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +354,10 @@ impl ParticleOptions for ColorParticleOption {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.color.write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(nbt::argb_color(options, "color")?))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -321,7 +371,7 @@ impl DustParticleOptions {
     pub const fn new(color: RgbColor, scale: f32) -> Self {
         Self {
             color,
-            scale: scale.clamp(0.01, 4.0),
+            scale: scale.clamp(MIN_SCALE, MAX_SCALE),
         }
     }
 
@@ -350,6 +400,13 @@ impl ParticleOptions for DustParticleOptions {
         self.color.write(writer)?;
         self.scale.write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(
+            nbt::rgb_color(options, "color")?,
+            nbt::scale(options)?,
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -365,7 +422,7 @@ impl DustColorTransitionOptions {
         Self {
             from_color,
             to_color,
-            scale: scale.clamp(0.01, 4.0),
+            scale: scale.clamp(MIN_SCALE, MAX_SCALE),
         }
     }
 
@@ -405,6 +462,14 @@ impl ParticleOptions for DustColorTransitionOptions {
         self.to_color.write(writer)?;
         self.scale.write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(
+            nbt::rgb_color(options, "from_color")?,
+            nbt::rgb_color(options, "to_color")?,
+            nbt::scale(options)?,
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -436,6 +501,10 @@ impl ParticleOptions for GeyserParticleOptions {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.water_blocks.write(writer)
+    }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(nbt::positive_int(options, "water_blocks")?))
     }
 }
 
@@ -479,6 +548,13 @@ impl ParticleOptions for GeyserBaseParticleOptions {
         self.water_blocks.write(writer)?;
         self.burst_impulse_base.write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(
+            nbt::positive_int(options, "water_blocks")?,
+            nbt::float(options, "burst_impulse_base")?,
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -487,6 +563,9 @@ pub struct PowerParticleOption {
 }
 
 impl PowerParticleOption {
+    /// Power used when the NBT options omit `power`.
+    pub const DEFAULT_POWER: f32 = 1.0;
+
     #[must_use]
     pub const fn new(power: f32) -> Self {
         Self { power }
@@ -511,6 +590,14 @@ impl ParticleOptions for PowerParticleOption {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.power.write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(nbt::optional_float(
+            options,
+            "power",
+            Self::DEFAULT_POWER,
+        )?))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -520,6 +607,11 @@ pub struct SpellParticleOption {
 }
 
 impl SpellParticleOption {
+    /// Opaque white, used when the NBT options omit `color`.
+    pub const DEFAULT_COLOR: RgbColor = RgbColor::new(-1);
+    /// Power used when the NBT options omit `power`.
+    pub const DEFAULT_POWER: f32 = 1.0;
+
     #[must_use]
     pub const fn new(color: RgbColor, power: f32) -> Self {
         Self { color, power }
@@ -549,6 +641,13 @@ impl ParticleOptions for SpellParticleOption {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.color.write(writer)?;
         self.power.write(writer)
+    }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(
+            nbt::optional_rgb_color(options, "color", Self::DEFAULT_COLOR)?,
+            nbt::optional_float(options, "power", Self::DEFAULT_POWER)?,
+        ))
     }
 }
 
@@ -582,6 +681,10 @@ impl ParticleOptions for ItemParticleOption {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.item.write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(nbt::item(options, "item")?))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -614,6 +717,10 @@ impl ParticleOptions for SculkChargeParticleOptions {
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         self.roll.write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(nbt::float(options, "roll")?))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -645,6 +752,10 @@ impl ParticleOptions for ShriekParticleOption {
 
     fn write_network(&self, writer: &mut Vec<u8>) -> Result<()> {
         VarInt(self.delay).write(writer)
+    }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(nbt::int(options, "delay")?))
     }
 }
 
@@ -700,6 +811,14 @@ impl ParticleOptions for TrailParticleOption {
         self.color.write(writer)?;
         VarInt(self.duration).write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(
+            nbt::vec3(options, "target")?,
+            nbt::rgb_color(options, "color")?,
+            nbt::positive_int(options, "duration")?,
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -745,12 +864,25 @@ impl ParticleOptions for VibrationParticleOption {
         self.destination.write(writer)?;
         VarInt(self.arrival_in_ticks).write(writer)
     }
+
+    fn read_nbt(options: BorrowedNbtCompound<'_, '_>) -> DecodeResult<Self> {
+        Ok(Self::new(
+            nbt::block_position_source(options, "destination")?,
+            nbt::int(options, "arrival_in_ticks")?,
+        ))
+    }
 }
 
 fn read_network<T: ParticleOptions>(
     data: &mut Cursor<&[u8]>,
 ) -> Result<Box<dyn ErasedParticleOptions>> {
     Ok(Box::new(T::read_network(data)?))
+}
+
+fn read_nbt<T: ParticleOptions>(
+    options: BorrowedNbtCompound<'_, '_>,
+) -> DecodeResult<Box<dyn ErasedParticleOptions>> {
+    Ok(Box::new(T::read_nbt(options)?))
 }
 
 fn write_network<T: ParticleOptions>(

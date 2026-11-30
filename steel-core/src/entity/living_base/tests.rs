@@ -661,3 +661,26 @@ fn poison_and_regeneration_tick_schedules_match_vanilla_interval_formulas() {
     let speed = MobEffectInstance::with_duration(vanilla_mob_effects::SPEED, 100, 0);
     assert!(!speed.should_apply_effect_tick_this_tick(0));
 }
+
+/// Vanilla `LivingEntity.tick`: each stinger works its way out after `20 * (30 - count)`
+/// ticks, counted again for the next one.
+#[test]
+fn stingers_work_their_way_out_one_at_a_time() {
+    const STINGER_REMOVAL_BASE: i32 = 30;
+    init_vanilla_registry();
+    let base = LivingEntityBase::new(&vanilla_entities::PIG);
+    base.set_stinger_count(2);
+
+    let removal_ticks = |count: i32| (20 * (STINGER_REMOVAL_BASE - count)) as usize;
+    for _ in 1..removal_ticks(2) {
+        assert_eq!(base.tick_stingers(), None);
+    }
+    assert_eq!(base.tick_stingers(), Some(1));
+    assert_eq!(base.stinger_count(), 1);
+    for _ in 1..removal_ticks(1) {
+        assert_eq!(base.tick_stingers(), None);
+    }
+    assert_eq!(base.tick_stingers(), Some(0));
+    assert_eq!(base.stinger_count(), 0);
+    assert_eq!(base.tick_stingers(), None);
+}

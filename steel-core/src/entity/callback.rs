@@ -7,6 +7,7 @@ use steel_utils::{ChunkPos, WorldAabb};
 
 use super::EntityMoveError;
 use crate::world::World;
+use crate::world::game_event::DynamicGameEventListener;
 
 /// Reasons an entity can be removed from the world.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub enum RemovalReason {
     ChangedWorld,
     /// Entity is persisted inside a player `RootVehicle` payload.
     StoredWithPlayer,
+    /// Player left the server (vanilla `UNLOADED_WITH_PLAYER`).
+    UnloadedWithPlayer,
 }
 
 impl RemovalReason {
@@ -245,11 +248,23 @@ impl EntityLevelCallback for EntityChunkCallback {
         if update.section_changed() {
             if update.became_inaccessible() {
                 world.remove_entity_from_tracker(self.entity_id);
+                if let Some(entity) = world.entity_manager().get_by_id(self.entity_id) {
+                    entity.update_dynamic_game_event_listener(
+                        &world,
+                        DynamicGameEventListener::remove,
+                    );
+                }
             } else if update.became_accessible() {
                 if let Some(entity) = world.entity_manager().get_by_id(self.entity_id) {
                     world.add_entity_to_tracker(&entity);
                 }
             } else if update.new_accessible {
+                if let Some(entity) = world.entity_manager().get_by_id(self.entity_id) {
+                    entity.update_dynamic_game_event_listener(
+                        &world,
+                        DynamicGameEventListener::move_listener,
+                    );
+                }
                 world.entity_tracker().on_entity_section_change(
                     self.entity_id,
                     update.old_chunk,
@@ -285,6 +300,7 @@ impl EntityLevelCallback for EntityChunkCallback {
                 living.clear_combat_history();
             }
             world.mark_chunk_dirty(ChunkPos::from_entity_pos(entity.position()));
+            entity.update_dynamic_game_event_listener(&world, DynamicGameEventListener::remove);
         }
 
         world.remove_entity_from_tracker(self.entity_id);

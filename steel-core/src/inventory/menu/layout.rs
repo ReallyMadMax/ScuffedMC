@@ -81,7 +81,7 @@ impl MenuLayout {
             return ItemStack::empty();
         }
 
-        // Reject stale pickups like a result slot whose recipe no longer matches.
+        // Reject pickups the slot refuses, like an anvil result the player cannot afford.
         if !behavior.slots()[slot_index].may_pickup(guard, player) {
             return ItemStack::empty();
         }
@@ -111,10 +111,10 @@ impl MenuLayout {
         let slot = &behavior.slots()[slot_index];
         let taken = clicked.copy_with_count(clicked.count - remaining.count);
         slot.on_quick_craft(&taken, player);
-        if let Some(leftover) = slot.on_take(guard, &remaining, player) {
+        if let Some(leftover) = slot.on_take(guard, &mut remaining, player) {
             player.add_item_or_drop_with_guard(guard, leftover, Prediction::Predicted);
         }
-        // Result handlers may replace the fake source in `on_take`; apply the
+        // The inputs' change sets a new result up once this returns; apply the
         // route's policy to any unresolved output from the old result.
         if slot.is_fake()
             && !remaining.is_empty()

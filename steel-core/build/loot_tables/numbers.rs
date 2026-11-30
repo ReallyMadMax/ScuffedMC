@@ -72,6 +72,24 @@ impl CompileNumberProvider for IntBinomial {
         }}
     }
 }
+/// Vanilla `Sum` (`minecraft:add`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntSum {
+    pub inputs: Vec<ContextIntProvider>,
+}
+
+impl CompileNumberProvider for IntSum {
+    fn compile(&self, compiler: &mut Compiler) -> TokenStream {
+        let inputs = self
+            .inputs
+            .iter()
+            .map(|input| compiler.int_provider(input))
+            .collect::<Vec<_>>();
+        // Vanilla `longToIntSafe` throws on overflow, which `getInt` turns into zero.
+        quote! {{ let sum: i64 = [#(i64::from(#inputs)),*].into_iter().sum(); i32::try_from(sum).unwrap_or(0) }}
+    }
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FloatConstant {
@@ -166,7 +184,7 @@ impl<'de, N: Deserialize<'de>, F: Deserialize<'de>> Deserialize<'de> for NumberP
 pub type ContextIntProvider = NumberProvider<i32, IntProvider>;
 pub type ContextFloatProvider = NumberProvider<f32, FloatProvider>;
 
-// TODO: Add vanilla integer providers: abs, add, avg, conditional, div,
+// TODO: Add vanilla integer providers: abs, avg, conditional, div,
 // environment_attribute, floor_div, floor_mod, from_float, max, min, mod, mul,
 // negate, number_dispatcher, pow, score, storage, sub, and weighted_list.
 #[enum_dispatch(CompileNumberProvider)]
@@ -179,6 +197,8 @@ pub enum IntProvider {
     Uniform(IntUniform),
     #[serde(rename = "minecraft:binomial")]
     Binomial(IntBinomial),
+    #[serde(rename = "minecraft:add")]
+    Sum(IntSum),
 }
 
 // TODO: Add vanilla float providers: abs, add, avg, ceil, conditional, cos, div,

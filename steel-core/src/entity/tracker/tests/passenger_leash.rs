@@ -123,6 +123,7 @@ fn send_changes_broadcasts_leash_link_changes_once() {
             equipment: |_, _| {},
             passengers: |_, _| {},
             entity_link: |entity_id, packet| updates.push((entity_id, packet)),
+            framed_map: |_| {},
         },
     );
     assert_eq!(updates.len(), 0);
@@ -140,6 +141,7 @@ fn send_changes_broadcasts_leash_link_changes_once() {
             equipment: |_, _| {},
             passengers: |_, _| {},
             entity_link: |entity_id, packet| updates.push((entity_id, packet)),
+            framed_map: |_| {},
         },
     );
     assert_eq!(updates, vec![(1, CSetEntityLink::new(1, 2))]);
@@ -157,6 +159,7 @@ fn send_changes_broadcasts_leash_link_changes_once() {
             equipment: |_, _| {},
             passengers: |_, _| {},
             entity_link: |entity_id, packet| updates.push((entity_id, packet)),
+            framed_map: |_| {},
         },
     );
     assert_eq!(updates.len(), 0);
@@ -174,6 +177,7 @@ fn send_changes_broadcasts_leash_link_changes_once() {
             equipment: |_, _| {},
             passengers: |_, _| {},
             entity_link: |entity_id, packet| updates.push((entity_id, packet)),
+            framed_map: |_| {},
         },
     );
     assert_eq!(updates, vec![(1, CSetEntityLink::new(1, 0))]);
@@ -206,6 +210,7 @@ fn send_changes_broadcasts_passenger_changes_once() {
                 updates.push((player_id, packet));
             },
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
     assert!(updates.is_empty());
@@ -225,6 +230,7 @@ fn send_changes_broadcasts_passenger_changes_once() {
                 updates.push((player_id, packet));
             },
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
     assert_eq!(updates.len(), 1);
@@ -247,6 +253,7 @@ fn send_changes_broadcasts_passenger_changes_once() {
                 updates.push((player_id, packet));
             },
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
     assert!(updates.is_empty());
@@ -267,6 +274,7 @@ fn send_changes_broadcasts_passenger_changes_once() {
                 updates.push((player_id, packet));
             },
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
     assert_eq!(updates.len(), 1);
@@ -305,6 +313,7 @@ fn send_changes_removes_untracked_passenger_from_vehicle_packet() {
                 updates.push((player_id, packet));
             },
             entity_link: |_, _| {},
+            framed_map: |_| {},
         },
     );
 

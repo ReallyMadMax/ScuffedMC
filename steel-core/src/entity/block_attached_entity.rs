@@ -91,6 +91,9 @@ pub trait BlockAttachedEntity: Entity {
 
     fn recalculate_bounding_box(&self) -> Result<(), EntityMoveError>;
 
+    /// Called right before this entity is removed as killed.
+    fn on_killed(&self) {}
+
     fn tick_block_attached_entity(self: Arc<Self>) {
         self.check_below_world();
         if self.block_attached_entity_base().should_check_survival() {
@@ -124,6 +127,7 @@ pub trait BlockAttachedEntity: Entity {
     /// Removes this entity as killed, attributing the death game event to `attributed_to`
     /// (or to this entity when `None`).
     fn kill_attributed(&self, attributed_to: Option<&dyn Entity>) {
+        self.on_killed();
         self.set_removed(RemovalReason::Killed);
         self.game_event_with_source_entity(
             &vanilla_game_events::ENTITY_DIE,

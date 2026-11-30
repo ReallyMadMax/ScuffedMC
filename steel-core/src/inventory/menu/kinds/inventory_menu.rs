@@ -11,6 +11,7 @@
 use crate::player::player_inventory::Prediction;
 use std::sync::Arc;
 
+use smallvec::{SmallVec, smallvec};
 use steel_registry::item_stack::ItemStack;
 use steel_utils::locks::{IntoShared, Shared};
 
@@ -121,11 +122,6 @@ impl InventoryKind {
     /// Shared recipe handler for the 2x2 crafting grid and its result.
     pub(crate) fn crafting_handler(&self) -> CraftingHandler {
         self.handler.clone()
-    }
-
-    /// Recomputes the result from the current grid contents.
-    pub(crate) fn update_result(&self, guard: &mut ContainerLockGuard) {
-        self.handler.update_result(guard);
     }
 
     /// Moves items between the main inventory and hotbar.
@@ -298,7 +294,7 @@ impl MenuKind for InventoryKind {
         let taken = clicked.copy_with_count(clicked.count - stack_mut.count);
         let slot = &behavior.slots()[slot_index];
         slot.on_quick_craft(&taken, player);
-        if let Some(remainder) = slot.on_take(guard, &stack_mut, player) {
+        if let Some(remainder) = slot.on_take(guard, &mut stack_mut, player) {
             // Crafting remainders like empty buckets go back to the inventory.
             player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
         }
@@ -324,13 +320,19 @@ impl MenuKind for InventoryKind {
         self.result_container.lock().set_item(0, ItemStack::empty());
     }
 
+    fn listened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+        smallvec![self.handler.crafting_id()]
+    }
+
+    /// Vanilla `InventoryMenu.slotsChanged` sets the result up whichever container changed.
     fn slots_changed(
         &mut self,
         _behavior: &mut MenuBehavior,
         guard: &mut ContainerLockGuard,
-        _player: &Player,
+        _container: ContainerId,
+        player: &Player,
     ) {
-        self.handler.update_result(guard);
+        self.handler.update_result(guard, player);
     }
 }
 

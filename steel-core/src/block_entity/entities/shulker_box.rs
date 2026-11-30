@@ -28,7 +28,7 @@ use steel_utils::{
 };
 
 use crate::{
-    behavior::blocks::ShulkerBoxBlock,
+    behavior::{ITEM_BEHAVIORS, blocks::ShulkerBoxBlock},
     block_entity::{BlockEntity, BlockEntityBase, ImplicitComponentGetter},
     inventory::{
         container::{Container, load_all_items},
@@ -417,4 +417,35 @@ impl Container for ShulkerBoxContainer {
     }
 
     fn set_changed(&mut self) {}
+
+    /// Vanilla `ShulkerBoxBlockEntity.getSlotsForFace`: every slot from every face.
+    fn slots_for_face(&self, _direction: Direction) -> Option<&'static [usize]> {
+        Some(&SHULKER_BOX_FACE_SLOTS)
+    }
+
+    /// Vanilla `canPlaceItemThroughFace`: automation never inserts shulker boxes.
+    ///
+    /// Vanilla tests `Block.byItem(item) instanceof ShulkerBoxBlock`; the item's
+    /// container-fit rule is that same test (vanilla `BlockItem.canFitInsideContainerItems`).
+    fn can_place_item_through_face(
+        &self,
+        _slot: usize,
+        stack: &ItemStack,
+        _direction: Direction,
+    ) -> bool {
+        ITEM_BEHAVIORS
+            .get_behavior(stack.item())
+            .can_fit_inside_container_items()
+    }
 }
+
+/// Vanilla `ShulkerBoxBlockEntity.SLOTS`: slot indices `0..27`.
+const SHULKER_BOX_FACE_SLOTS: [usize; SHULKER_BOX_SLOTS] = {
+    let mut slots = [0; SHULKER_BOX_SLOTS];
+    let mut slot = 0;
+    while slot < SHULKER_BOX_SLOTS {
+        slots[slot] = slot;
+        slot += 1;
+    }
+    slots
+};

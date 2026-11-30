@@ -2,6 +2,7 @@ use rustc_hash::FxHashMap;
 use simdnbt::ToNbtTag;
 use simdnbt::owned::NbtTag;
 use steel_utils::Identifier;
+use steel_utils::random::Random;
 
 /// Represents a full cat variant definition from a data pack JSON file.
 #[derive(Debug)]
@@ -90,6 +91,40 @@ impl CatVariantRegistry {
             allows_registering: true,
         }
     }
+
+    /// The variant a cat spawning in some context takes (vanilla
+    /// `VariantUtils.selectVariantToSpawn`): one of the variants with a selector of the
+    /// highest priority whose condition `test` accepts in that context.
+    #[must_use]
+    pub fn select_spawn_variant(
+        &self,
+        test: impl Fn(&SpawnCondition) -> bool,
+        random: &mut impl Random,
+    ) -> Option<CatVariantRef> {
+        let mut selected = Vec::new();
+        let mut highest_priority = i32::MIN;
+        for (_, variant) in self.iter() {
+            for selector in variant.spawn_conditions {
+                if selector.priority < highest_priority
+                    || !selector.condition.as_ref().is_none_or(&test)
+                {
+                    continue;
+                }
+                if selector.priority > highest_priority {
+                    selected.clear();
+                    highest_priority = selector.priority;
+                }
+                selected.push(variant);
+            }
+        }
+        let bound = i32::try_from(selected.len()).ok()?;
+        if bound == 0 {
+            return None;
+        }
+        selected
+            .get(random.next_i32_bounded(bound) as usize)
+            .copied()
+    }
 }
 
 crate::impl_registry!(
@@ -107,3 +142,42 @@ crate::impl_standard_methods!(
     cat_variants_by_key,
     allows_registering
 );
+
+#[cfg(test)]
+mod tests {
+    use steel_utils::random::legacy_random::LegacyRandom;
+
+    use super::SpawnCondition;
+    use crate::{REGISTRY, init_vanilla_registry, vanilla_cat_variants};
+
+    const SEEDS: u64 = 200;
+
+    fn picks(test: impl Fn(&SpawnCondition) -> bool + Copy) -> Vec<&'static str> {
+        (0..SEEDS)
+            .filter_map(|seed| {
+                REGISTRY
+                    .cat_variants
+                    .select_spawn_variant(test, &mut LegacyRandom::from_seed(seed))
+            })
+            .map(|variant| variant.key.path.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn swamp_huts_have_black_cats_and_elsewhere_only_a_full_moon_brings_them() {
+        init_vanilla_registry();
+        let all_black = vanilla_cat_variants::ALL_BLACK.key.path.as_ref();
+
+        let in_hut = picks(|condition| matches!(condition, SpawnCondition::Structure { .. }));
+        assert!(in_hut.iter().all(|variant| *variant == all_black));
+
+        let dark_night = picks(|_| false);
+        assert!(dark_night.iter().all(|variant| *variant != all_black));
+        assert_eq!(dark_night.len(), SEEDS as usize);
+
+        let full_moon =
+            picks(|condition| matches!(condition, SpawnCondition::MoonBrightness { .. }));
+        assert!(full_moon.contains(&all_black));
+        assert!(full_moon.iter().any(|variant| *variant != all_black));
+    }
+}

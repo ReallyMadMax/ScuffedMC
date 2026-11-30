@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use steel_macros::block_behavior;
 use steel_registry::blocks::block_state_ext::BlockStateExt;
 use steel_registry::blocks::properties::{
@@ -15,9 +17,10 @@ use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
 use crate::block_entity::SharedBlockEntity;
 use crate::fluid::get_fluid_state_from_block;
-use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess};
+use crate::player::Player;
+use crate::world::{LevelAccessor, LevelReader, ScheduledTickAccess, World};
 
-use super::{BlockRef, water_source_fluid_state};
+use super::{BlockRef, DoublePlantBlock, water_source_fluid_state};
 
 /// Behavior for tall seagrass blocks.
 #[block_behavior]
@@ -36,6 +39,20 @@ impl TallSeagrassBlock {
 }
 
 impl BlockBehavior for TallSeagrassBlock {
+    fn player_will_destroy(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        player: &Player,
+    ) -> BlockStateId {
+        DoublePlantBlock::double_plant_player_will_destroy(state, world, pos, player)
+    }
+
+    fn player_destroy_drop_state(&self, _state: BlockStateId) -> BlockStateId {
+        DoublePlantBlock::double_plant_player_destroy_drop_state()
+    }
+
     fn update_shape(
         &self,
         state: BlockStateId,

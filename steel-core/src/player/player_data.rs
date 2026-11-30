@@ -3,6 +3,7 @@
 //! This module defines the data format for saving and loading player state.
 
 use rustc_hash::FxHashSet;
+use simdnbt::owned::NbtCompound;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::stat::Stat;
 use steel_utils::Identifier;
@@ -14,6 +15,8 @@ use super::{
     Player, PlayerRespawnConfig, abilities::Abilities, experience::Experience, food_data::FoodData,
     player_inventory::PlayerInventory,
 };
+use crate::entity::warden::WardenSpawnTracker;
+use crate::player::shoulder_entities::{shoulder_entity_from_bytes, shoulder_entity_to_bytes};
 use crate::player::stats_counter::StatState;
 use crate::{
     chunk_saver::{ChunkStorage, PersistentEntity},
@@ -26,7 +29,7 @@ use crate::{
 
 /// Current data version for player saves.
 /// Increment when making breaking changes to the format.
-pub const PLAYER_DATA_VERSION: i32 = 7;
+pub const PLAYER_DATA_VERSION: i32 = 8;
 
 /// Persistent player data saved by Steel's storage backend.
 ///
@@ -117,6 +120,16 @@ pub struct PersistentPlayerData {
 
     /// Whether this player has already seen the End credits screen.
     pub seen_credits: bool,
+
+    /// Vanilla `warden_spawn_tracker`: the sculk shrieker warning level.
+    pub warden_spawn_tracker: WardenSpawnTracker,
+
+    /// Vanilla `ShoulderEntityLeft`: the saved entity riding the left shoulder, as NBT
+    /// bytes, empty for none.
+    pub shoulder_entity_left: Vec<u8>,
+
+    /// Vanilla `ShoulderEntityRight`, like [`Self::shoulder_entity_left`].
+    pub shoulder_entity_right: Vec<u8>,
 
     /// Vanilla one-player root vehicle tree stored with the player instead of chunk data.
     pub root_vehicle: Option<PersistentRootVehicle>,
@@ -289,6 +302,9 @@ impl PersistentPlayerData {
             enchantment_seed,
             score,
             seen_credits: player.has_seen_credits(),
+            warden_spawn_tracker: *player.warden_spawn_tracker().lock(),
+            shoulder_entity_left: shoulder_entity_to_bytes(&player.shoulder_entity_left()),
+            shoulder_entity_right: shoulder_entity_to_bytes(&player.shoulder_entity_right()),
             root_vehicle,
             respawn_config: player.respawn_config(),
 
@@ -370,6 +386,9 @@ impl Player {
 
         self.set_score(0);
         self.set_seen_credits(false);
+        self.set_shoulder_entity_left(NbtCompound::new());
+        self.set_shoulder_entity_right(NbtCompound::new());
+        *self.warden_spawn_tracker().lock() = WardenSpawnTracker::default();
     }
 }
 
@@ -527,6 +546,9 @@ impl PersistentPlayerData {
         }
         player.set_score(self.score);
         player.set_seen_credits(self.seen_credits);
+        player.set_shoulder_entity_left(shoulder_entity_from_bytes(&self.shoulder_entity_left));
+        player.set_shoulder_entity_right(shoulder_entity_from_bytes(&self.shoulder_entity_right));
+        *player.warden_spawn_tracker().lock() = self.warden_spawn_tracker;
 
         // Statistics
         {

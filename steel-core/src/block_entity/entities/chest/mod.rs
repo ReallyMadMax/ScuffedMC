@@ -4,6 +4,7 @@ use glam::DVec3;
 use simdnbt::{borrow::BaseNbtCompound, owned::NbtCompound};
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{
+    block_entity_type::BlockEntityTypeRef,
     blocks::{
         block_state_ext::BlockStateExt as _,
         properties::{BlockStateProperties, ChestType},
@@ -11,7 +12,9 @@ use steel_registry::{
     data_components::vanilla_components::SeededContainerLoot,
     vanilla_block_entity_types, vanilla_game_events,
 };
-use steel_utils::{BlockPos, BlockStateId, DowncastType, DowncastTypeKey, translations};
+use steel_utils::{
+    BlockPos, BlockStateId, Downcast as _, DowncastType, DowncastTypeKey, translations,
+};
 use text_components::TextComponent;
 
 use crate::{
@@ -23,12 +26,12 @@ use crate::{
         container_properties::ContainerProperties,
         randomizable_container::RandomizableContainerStorage,
     },
-    entity::{ContainerUser, Entity},
+    entity::{ContainerUser, Entity, SharedEntity},
     inventory::lock::ContainerRef,
     loot::LootResult,
     nameable::Nameable,
     player::Player,
-    world::{World, game_event::GameEventContext},
+    world::{LevelReader, World, game_event::GameEventContext},
 };
 
 /// Slots stored independently by each half of a chest.
@@ -36,11 +39,24 @@ pub const CHEST_SLOTS: usize = 27;
 
 const EVENT_SET_OPEN_COUNT: i32 = 1;
 
-/// Normal chest inventory, loot, name/lock, and open-count state.
+/// Vanilla chest block entity class this entity behaves as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChestVariant {
+    /// `ChestBlockEntity`.
+    Normal,
+    /// `TrappedChestBlockEntity`: open-count changes also update redstone neighbors.
+    Trapped,
+}
+
+/// Chest inventory, loot, name/lock, and open-count state.
+///
+/// Also implements vanilla `TrappedChestBlockEntity`, which only differs in its
+/// block entity type and open-count neighbor updates.
 pub struct ChestBlockEntity {
     storage: RandomizableContainerStorage,
     properties: ContainerProperties,
     openers: ContainerOpenersCounter,
+    variant: ChestVariant,
 }
 
 // SAFETY: This Steel-owned key uniquely identifies `ChestBlockEntity`.
@@ -52,9 +68,37 @@ impl ChestBlockEntity {
     /// Creates one independently persisted chest half.
     #[must_use]
     pub fn new(level: Weak<World>, pos: BlockPos, state: BlockStateId) -> Self {
+        Self::with_variant(
+            &vanilla_block_entity_types::CHEST,
+            ChestVariant::Normal,
+            level,
+            pos,
+            state,
+        )
+    }
+
+    /// Creates one trapped chest half (vanilla `TrappedChestBlockEntity`).
+    #[must_use]
+    pub fn new_trapped(level: Weak<World>, pos: BlockPos, state: BlockStateId) -> Self {
+        Self::with_variant(
+            &vanilla_block_entity_types::TRAPPED_CHEST,
+            ChestVariant::Trapped,
+            level,
+            pos,
+            state,
+        )
+    }
+
+    fn with_variant(
+        block_entity_type: BlockEntityTypeRef,
+        variant: ChestVariant,
+        level: Weak<World>,
+        pos: BlockPos,
+        state: BlockStateId,
+    ) -> Self {
         Self {
             storage: RandomizableContainerStorage::new(
-                &vanilla_block_entity_types::CHEST,
+                block_entity_type,
                 CHEST_SLOTS,
                 level,
                 pos,
@@ -62,7 +106,41 @@ impl ChestBlockEntity {
             ),
             properties: ContainerProperties::default(),
             openers: ContainerOpenersCounter::default(),
+            variant,
         }
+    }
+
+    /// Vanilla `ChestBlockEntity.getOpenCount`: live users of the chest half at `pos`.
+    #[must_use]
+    pub fn get_open_count(world: &dyn LevelReader, pos: BlockPos) -> i32 {
+        world
+            .get_block_entity(pos)
+            .and_then(|entity| {
+                entity
+                    .downcast_ref::<Self>()
+                    .map(|chest| chest.openers.opener_count())
+            })
+            .unwrap_or(0)
+    }
+
+    /// The container users that have this half open (vanilla
+    /// `getEntitiesWithContainerOpen`).
+    #[must_use]
+    pub fn get_entities_with_container_open(&self) -> Vec<SharedEntity> {
+        let Some(world) = self.get_level() else {
+            return Vec::new();
+        };
+        self.openers.entities_with_container_open(
+            &world,
+            self.get_block_pos(),
+            self.storage.container_ref.container_id(),
+        )
+    }
+
+    /// Whether a lock keeps others out (vanilla `isLocked`).
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        self.properties.is_locked()
     }
 
     /// Checks the lock and the spectator restriction on unopened loot.
@@ -121,6 +199,12 @@ impl ChestBlockEntity {
             );
         }
         world.block_event(pos, state.get_block(), EVENT_SET_OPEN_COUNT, change.current);
+        if self.variant == ChestVariant::Trapped && change.previous != change.current {
+            // Vanilla also passes an experimental-redstone orientation, which Steel does not model.
+            let block = state.get_block();
+            world.update_neighbors_at(pos, block);
+            world.update_neighbors_at(pos.below(), block);
+        }
     }
 
     fn play_sound(&self, world: &World, state: BlockStateId, opening: bool) {
@@ -128,9 +212,9 @@ impl ChestBlockEntity {
         if chest_type == ChestType::Left {
             return;
         }
-        let Some((open_sound, close_sound)) = BLOCK_BEHAVIORS
+        let Some(chest) = BLOCK_BEHAVIORS
             .get_behavior(state.get_block())
-            .chest_sounds()
+            .as_chest_block()
         else {
             return;
         };
@@ -139,7 +223,11 @@ impl ChestBlockEntity {
             center += DVec3::from(ChestBlock::connected_direction(state).offset_vec()) * 0.5;
         }
         world.play_sound_at(
-            if opening { open_sound } else { close_sound },
+            if opening {
+                chest.open_sound
+            } else {
+                chest.close_sound
+            },
             SoundSource::Blocks,
             center,
             0.5,

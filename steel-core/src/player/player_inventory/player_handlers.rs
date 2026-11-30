@@ -8,7 +8,7 @@ use crate::{
         lock::{ContainerId, ContainerLockGuard},
         menu::{
             Menu,
-            kinds::{INVENTORY_MENU_CONTAINER_ID, InventoryKind},
+            kinds::{CrafterKind, INVENTORY_MENU_CONTAINER_ID, InventoryKind, MerchantKind},
         },
         slots::CraftingHandler,
     },
@@ -18,9 +18,10 @@ use glam::DVec3;
 use steel_math::trig;
 use steel_protocol::packets::game::SSeenAdvancement::Opened;
 use steel_protocol::packets::game::{
-    CContainerClose, COpenScreen, CSetPlayerInventory, ClickType, SContainerButtonClick,
-    SContainerClick, SContainerClose, SContainerSlotStateChanged, SRenameItem, SSeenAdvancement,
-    SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SoundSource,
+    CContainerClose, CMountScreenOpen, COpenScreen, CSetPlayerInventory, ClickType,
+    SContainerButtonClick, SContainerClick, SContainerClose, SContainerSlotStateChanged,
+    SRenameItem, SSeenAdvancement, SSelectTrade, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot,
+    SoundSource,
 };
 use steel_registry::data_components::vanilla_components::SwingAnimation;
 use steel_registry::item_stack::ItemStack;
@@ -30,7 +31,7 @@ use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_custom_stats;
 use steel_registry::{REGISTRY, RegistryExt};
 use steel_utils::{
-    Downcast as _,
+    BlockPos, Downcast as _,
     locks::Shared,
     translations,
     types::{GameType, InteractionHand},
@@ -38,9 +39,9 @@ use steel_utils::{
 use text_components::TextComponent;
 
 use super::{
-    DeferredMenuAction, MenuItemDisposition, MenuOpenContext, MenuRemovalStatus, OpenMenuDispatch,
-    OpenMenuUnavailable, PendingMenuOpen, PlayerInventory, Prediction, PreparedMenu,
-    TerminalMenuRemoval,
+    DeferredMenuAction, MenuItemDisposition, MenuOpenContext, MenuRemovalStatus, MenuScreen,
+    OpenMenuDispatch, OpenMenuUnavailable, PendingMenuOpen, PlayerInventory, Prediction,
+    PreparedMenu, TerminalMenuRemoval,
 };
 
 impl Player {
@@ -129,8 +130,8 @@ impl Player {
                     self.execute_menu_open(*prepared);
                 }
                 DeferredMenuAction::Install(prepared) => {
-                    let PreparedMenu { title, menu } = *prepared;
-                    self.open_prepared_menu(title, menu);
+                    let PreparedMenu { screen, menu } = *prepared;
+                    self.open_prepared_menu(screen, menu);
                 }
             }
         }
@@ -229,7 +230,7 @@ impl Player {
             self.finish_open_menu_callback(menu);
             return;
         }
-        if !menu.update_effects(primary, secondary, &self.connection) {
+        if !menu.update_effects(primary, secondary, self) {
             log::warn!(
                 "Player {} tried to set invalid beacon effects",
                 self.gameprofile.name()
@@ -255,7 +256,7 @@ impl Player {
                         packet.container_id
                     );
                 } else if menu.click_menu_button(packet.button_id, self) {
-                    menu.behavior_mut().broadcast_changes(&self.connection);
+                    menu.broadcast_changes(self);
                 }
                 self.finish_open_menu_callback(menu);
             }
@@ -380,10 +381,9 @@ impl Player {
         menu.behavior_mut().resume_remote_updates();
 
         if full_resync_needed {
-            menu.behavior_mut()
-                .send_all_data_to_remote(&self.connection);
+            menu.broadcast_full_state(self);
         } else {
-            menu.behavior_mut().broadcast_changes(&self.connection);
+            menu.broadcast_changes(self);
         }
     }
 
@@ -435,17 +435,55 @@ impl Player {
         }
     }
 
-    /// Handles a container slot state changed packet (e.g., crafter slot toggle).
+    /// Runs `f` on the open external menu, if one is open and no menu transition is
+    /// in progress.
+    pub(crate) fn with_open_menu<R>(&self, f: impl FnOnce(&mut Menu) -> R) -> Option<R> {
+        let mut menu = self.take_open_menu_for_callback(None).ok()?;
+        let result = f(&mut menu);
+        self.finish_open_menu_callback(menu);
+        Some(result)
+    }
+
+    /// Vanilla `handleSelectTrade`: selects the clicked offer of an open, valid
+    /// merchant menu and fills its payment slots.
+    pub fn handle_select_trade(&self, packet: SSelectTrade) {
+        self.with_open_menu(|menu| {
+            if menu.kind().downcast_ref::<MerchantKind>().is_none() {
+                return;
+            }
+            if !menu.still_valid(self) {
+                log::debug!(
+                    "Player {} interacted with invalid menu {}",
+                    self.gameprofile.name(),
+                    menu.container_id()
+                );
+                return;
+            }
+            menu.with_locked_kind(self, |kind, behavior, guard| {
+                if let Some(merchant) = kind.downcast_mut::<MerchantKind>() {
+                    merchant.select_trade(behavior, guard, packet.item);
+                }
+            });
+        });
+    }
+
+    /// Handles a container slot state changed packet: toggling a crafter slot.
     pub fn handle_container_slot_state_changed(&self, packet: SContainerSlotStateChanged) {
-        log::debug!(
-            "Player {} changed slot {} state to {} in container {}",
-            self.gameprofile.name(),
-            packet.slot_id,
-            packet.new_state,
-            packet.container_id
-        );
-        // TODO: Implement slot state change handling
-        // This is used for the crafter block to enable/disable slots
+        if self.is_spectator() {
+            return;
+        }
+        let Ok(menu) = self.take_open_menu_for_callback(Some(packet.container_id)) else {
+            return;
+        };
+        if let Some(crafter) = menu
+            .kind()
+            .downcast_ref::<CrafterKind>()
+            .and_then(CrafterKind::crafter)
+            && let Ok(slot) = usize::try_from(packet.slot_id)
+        {
+            crafter.set_slot_state(slot, packet.new_state);
+        }
+        self.finish_open_menu_callback(menu);
     }
 
     /// Handles a creative mode slot set packet.
@@ -465,12 +503,9 @@ impl Player {
             let slot_index = packet.slot_num as usize;
 
             menu.set_slot_by_player(slot_index, item_stack.clone(), self);
-            if (1..=4).contains(&slot_index) {
-                menu.update_crafting_result();
-            }
             menu.behavior_mut()
                 .set_remote_slot_known(slot_index, &item_stack);
-            menu.behavior_mut().broadcast_changes(&self.connection);
+            menu.broadcast_changes(self);
         } else if drop && valid_data {
             {
                 let mut throttler = self.session.drop_spam_throttler.lock();
@@ -553,7 +588,29 @@ impl Player {
             return;
         }
         self.open_menu_inner(PendingMenuOpen {
-            title: title.into(),
+            screen: MenuScreen::Titled(title.into()),
+            create: Box::new(create),
+        });
+        self.finish_menu_open_operation();
+    }
+
+    /// Opens a mount's inventory menu, vanilla `ServerPlayer.openHorseInventory`: like
+    /// [`Self::open_menu`], but the client builds the screen from the mount
+    /// `entity_id` and its chest's `inventory_columns`, so the menu has no menu type.
+    pub fn open_mount_menu(
+        &self,
+        inventory_columns: i32,
+        entity_id: i32,
+        create: impl for<'a> FnOnce(MenuOpenContext<'a>) -> Menu + Send + 'static,
+    ) {
+        if !self.begin_menu_open_operation() {
+            return;
+        }
+        self.open_menu_inner(PendingMenuOpen {
+            screen: MenuScreen::Mount {
+                inventory_columns,
+                entity_id,
+            },
             create: Box::new(create),
         });
         self.finish_menu_open_operation();
@@ -591,7 +648,7 @@ impl Player {
             }
         }
 
-        let PendingMenuOpen { title, create } = pending;
+        let PendingMenuOpen { screen, create } = pending;
         let container_id = self.next_container_counter();
         let world = self.get_world();
         let menu = create(MenuOpenContext {
@@ -606,10 +663,10 @@ impl Player {
             menu.container_id(),
             container_id,
         );
-        self.open_prepared_menu(title, menu);
+        self.open_prepared_menu(screen, menu);
     }
 
-    fn open_prepared_menu(&self, title: TextComponent, mut menu: Menu) {
+    fn open_prepared_menu(&self, screen: MenuScreen, mut menu: Menu) {
         loop {
             {
                 let mut open_menu = self.open_menu.lock();
@@ -632,7 +689,7 @@ impl Player {
                 dispatch
                     .actions
                     .push(DeferredMenuAction::Install(Box::new(PreparedMenu {
-                        title,
+                        screen,
                         menu,
                     })));
                 return;
@@ -649,13 +706,23 @@ impl Player {
             break;
         }
 
-        self.send_packet(COpenScreen {
-            container_id: i32::from(menu.container_id()),
-            menu_type: menu
-                .menu_type()
-                .expect("a menu opened via open_menu must declare a menu type"),
-            title,
-        });
+        match screen {
+            MenuScreen::Titled(title) => self.send_packet(COpenScreen {
+                container_id: i32::from(menu.container_id()),
+                menu_type: menu
+                    .menu_type()
+                    .expect("a menu opened via open_menu must declare a menu type"),
+                title,
+            }),
+            MenuScreen::Mount {
+                inventory_columns,
+                entity_id,
+            } => self.send_packet(CMountScreenOpen {
+                container_id: i32::from(menu.container_id()),
+                inventory_columns,
+                entity_id,
+            }),
+        }
 
         // Fire on_open before the full sync so anything the menu populates here
         // is included in the first render sent below.
@@ -879,15 +946,12 @@ impl Player {
     pub fn broadcast_inventory_changes(&self) {
         let mut open_menu = self.open_menu.lock();
         if let Some(menu) = open_menu.menu.as_mut() {
-            menu.behavior_mut().broadcast_changes(&self.connection);
+            menu.broadcast_changes(self);
             return;
         }
         if open_menu.dispatch.is_none() {
             drop(open_menu);
-            self.inventory_menu
-                .lock()
-                .behavior_mut()
-                .broadcast_changes(&self.connection);
+            self.inventory_menu.lock().broadcast_changes(self);
         }
     }
 
@@ -983,7 +1047,9 @@ impl Player {
             }
         }
 
-        self.inventory_menu.lock().update_crafting_result();
+        self.inventory_menu
+            .lock()
+            .slots_changed(ContainerId::from_arc(&self.inventory), self);
         self.broadcast_inventory_changes();
         count
     }
@@ -1210,7 +1276,7 @@ impl Player {
 }
 
 impl ContainerUser for Player {
-    fn has_container_open_for(&self, container: ContainerId) -> bool {
+    fn has_container_open_for(&self, container: ContainerId, _pos: BlockPos) -> bool {
         let state = self.open_menu.lock();
         if let Some(menu) = &state.menu {
             return menu.kind().opened_containers().contains(&container);

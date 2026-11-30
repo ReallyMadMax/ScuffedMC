@@ -47,6 +47,7 @@ use crate::loot::random_sequences::DomainRandomSequences;
 
 use crate::chunk_saver::{ChunkStorage, PersistentEntity, registry::WorldStorageRegistry};
 use crate::level_data::{GameTimeSource, LevelDataManager, RespawnData, WorldGenerationSettings};
+use crate::map::DomainMaps;
 use crate::permission::{
     OP_GROUP, PermissionGroupManager, PermissionGroupManagerError, PermissionGroupUpdateError,
     PermissionGroupsConfig, PermissionMetadataExpression, PermissionRuleExpression, PermissionSet,
@@ -160,6 +161,8 @@ pub struct CommandDataSaveResults {
     pub storage: io::Result<usize>,
     /// Number of dirty domain random-sequence collections written, or the save error.
     pub random_sequences: io::Result<usize>,
+    /// Number of changed map and map-index files written, or the save error.
+    pub maps: io::Result<usize>,
 }
 
 mod known_players;
@@ -216,6 +219,9 @@ pub async fn test_server_with_worlds_and_config(
     let random_sequences = DomainRandomSequences::load(&worlds)
         .await
         .map_err(|error| format!("test random sequences should load: {error}"))?;
+    let maps = DomainMaps::load(&worlds)
+        .await
+        .map_err(|error| format!("test maps should load: {error}"))?;
     let player_data_storage = PlayerDataStorage::in_memory();
     let registered_commands = create_registered_dispatcher(CommandRegistry::new())
         .map_err(|error| format!("test commands should register: {error}"))?;
@@ -264,6 +270,7 @@ pub async fn test_server_with_worlds_and_config(
         scoreboards,
         command_storage,
         random_sequences,
+        maps,
         command_dispatcher: SyncRwLock::new(registered_commands.dispatcher),
         command_permission_keys,
         command_requests: CommandRequestQueue::new(),
@@ -509,6 +516,8 @@ pub struct Server {
     /// Command NBT storage isolated by Steel domain.
     pub(crate) command_storage: DomainCommandStorage,
     random_sequences: DomainRandomSequences,
+    /// Filled maps isolated by Steel domain.
+    maps: DomainMaps,
     /// Saves and dispatches commands to appropriate handlers.
     command_dispatcher: SyncRwLock<CommandDispatcher>,
     /// Steel-owned permission keys exposed for command autocomplete.
@@ -563,6 +572,19 @@ impl Drop for GameTickTaskGuard {
     fn drop(&mut self) {
         self.server.packet_processor.stop();
         self.cancel_token.cancel();
+    }
+}
+
+#[cfg(test)]
+impl Server {
+    /// The online player registry, for the shared command test harness.
+    pub(crate) const fn online_players_for_tests(&self) -> &PlayerMap {
+        &self.online_players
+    }
+
+    /// The command dispatcher, for the shared command test harness.
+    pub(crate) const fn command_dispatcher_for_tests(&self) -> &SyncRwLock<CommandDispatcher> {
+        &self.command_dispatcher
     }
 }
 
@@ -823,6 +845,9 @@ impl Server {
         let random_sequences = DomainRandomSequences::load(&worlds)
             .await
             .map_err(|error| format!("failed to load domain random sequences: {error}"))?;
+        let maps = DomainMaps::load(&worlds)
+            .await
+            .map_err(|error| format!("failed to load domain maps: {error}"))?;
         // Spawn chunk postprocessing can evaluate loot. Bind domain services first,
         // then initialize spawns in primary-first construction order.
         for world in spawn_worlds {
@@ -862,6 +887,7 @@ impl Server {
             scoreboards,
             command_storage,
             random_sequences,
+            maps,
             command_dispatcher: SyncRwLock::new(registered_commands.dispatcher),
             command_permission_keys,
             command_requests: CommandRequestQueue::new(),
@@ -906,6 +932,7 @@ impl Server {
             scoreboards: self.scoreboards.save(&self.worlds).await,
             storage: self.save_command_storage().await,
             random_sequences: self.random_sequences.save(&self.worlds).await,
+            maps: self.maps.save().await,
         }
     }
 

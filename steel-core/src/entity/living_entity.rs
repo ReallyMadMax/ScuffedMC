@@ -2,12 +2,13 @@ use std::f32::consts::PI;
 
 use crate::loot::{LOOT_TABLES, LootResult};
 use steel_math::vector::NORMALIZE_EPSILON as VEC3_NORMALIZE_EPSILON;
-use steel_math::{DEGREE_90, RAD_TO_DEG_F64, round_f32, trig};
+use steel_math::{DEGREE_90, RAD_TO_DEG_F64, round_f32, trig, vector};
 use steel_registry::data_components::vanilla_components::{
     BLOCKS_ATTACKS, DEATH_PROTECTION, USE_EFFECTS,
 };
 use steel_registry::entity_variant::MooshroomVariant;
 use steel_registry::stat::vanilla_stat_types;
+use steel_registry::vanilla_game_rules::MOB_GRIEFING;
 use steel_registry::{DyeColor, vanilla_custom_stats};
 use steel_utils::TICKS_PER_SECOND;
 use steel_utils::nbt::NbtValueInput as _;
@@ -27,6 +28,13 @@ const BED_SLEEP_POSITION_OFFSET: f64 = 0.125;
 /// Vanilla `LivingEntity.aiStep` water damage for water-sensitive entities.
 const WATER_SENSITIVE_DAMAGE: f32 = 1.0;
 
+/// Vanilla `LivingEntity.TAG_BRAIN`: the saved [`Brain`](crate::entity::ai::brain::Brain).
+const BRAIN_TAG: &str = "Brain";
+/// Velocity kept per tick by [`LivingEntity::travel_flying`] in water, lava and air.
+const FLYING_WATER_DRAG: f32 = 0.8;
+const FLYING_LAVA_DRAG: f64 = 0.5;
+const FLYING_AIR_DRAG: f32 = 0.91;
+
 /// A trait for living entities that can take damage, heal, and die.
 ///
 /// This trait provides the core functionality for entities that have health,
@@ -43,6 +51,12 @@ pub trait LivingEntity: Entity {
     /// Returns vanilla living body/head rotation state.
     fn living_rotation_state(&self) -> LivingRotationState {
         self.living_base().rotation_state()
+    }
+
+    /// Vanilla `getViewVector(0.0F)`: where the entity looked at the end of last tick.
+    fn old_view_vector(&self) -> DVec3 {
+        let (_, x_rot_o) = self.base().old_rotation();
+        self.calculate_view_vector(x_rot_o, self.living_rotation_state().y_head_rot_o())
     }
 
     /// Returns the entity's body yaw, used for turning smoothing separate from head yaw.
@@ -255,6 +269,10 @@ pub trait LivingEntity: Entity {
                 NbtTag::IntArray(vec![pos.x(), pos.y(), pos.z()]),
             );
         }
+        nbt.insert(
+            BRAIN_TAG,
+            NbtTag::Compound(self.living_base().brain().pack()),
+        );
 
         if self.as_mob().is_none() {
             self.save_equipment(nbt);
@@ -292,6 +310,9 @@ pub trait LivingEntity: Entity {
                 self.set_pose(EntityPose::Sleeping);
             }
             None => self.clear_sleeping_pos(),
+        }
+        if let Some(brain) = nbt.compound(BRAIN_TAG) {
+            self.living_base().brain().load(brain);
         }
         if self.as_mob().is_none() {
             self.load_equipment(nbt);
@@ -367,8 +388,26 @@ pub trait LivingEntity: Entity {
         None
     }
 
+    /// Returns this entity's `minecraft:components.frog/variant` key for the entity loot
+    /// context, when it is a frog.
+    fn frog_loot_variant(&self) -> Option<&Identifier> {
+        None
+    }
+
     /// Returns the mooshroom variant component for entity loot predicates.
     fn mooshroom_loot_variant(&self) -> Option<MooshroomVariant> {
+        None
+    }
+
+    /// Vanilla `Consumable.OverrideConsumeSound`: the sound this entity makes consuming
+    /// `stack` instead of the item's own.
+    fn consume_sound_override(&self, _stack: &ItemStack) -> Option<SoundEventRef> {
+        None
+    }
+
+    /// Returns this entity's `minecraft:villager/variant` key for entity loot predicates,
+    /// when it is a villager.
+    fn villager_loot_variant(&self) -> Option<&Identifier> {
         None
     }
 
@@ -428,10 +467,17 @@ pub trait LivingEntity: Entity {
 
     /// Returns this entity's overall render scale, from the scale attribute.
     fn get_scale(&self) -> f32 {
-        self.attributes()
+        let scale = self
+            .attributes()
             .lock()
             .get_value(vanilla_attributes::SCALE)
-            .unwrap_or(1.0) as f32
+            .unwrap_or(1.0) as f32;
+        self.sanitize_scale(scale)
+    }
+
+    /// Limits the scale attribute to what this entity supports.
+    fn sanitize_scale(&self, scale: f32) -> f32 {
+        scale
     }
 
     /// Returns true if the entity is alive (health > 0).
@@ -527,6 +573,14 @@ pub trait LivingEntity: Entity {
     /// [`RecentDamageSource`] retention semantics.
     fn last_damage_source(&self) -> Option<RecentDamageSource> {
         self.base().damage_history().last_damage_source()
+    }
+
+    /// Vanilla `getLastDamageSource(int)`: the last damage source, unless it is older than
+    /// `timeout_ticks`.
+    fn last_damage_source_within(&self, timeout_ticks: i64) -> Option<RecentDamageSource> {
+        self.base()
+            .damage_history()
+            .last_damage_source_within(timeout_ticks)
     }
 
     /// Records a successful hit using the victim's own level clock.
@@ -648,6 +702,49 @@ pub trait LivingEntity: Entity {
             ClipFluid::None,
             target.get_eye_y(),
         )
+    }
+
+    /// Returns whether `target` is looking at this entity: its view direction lies
+    /// within `cone_size` of the direction to one of `gaze_heights` on this entity, with
+    /// line of sight to that height (vanilla `isLookingAtMe`).
+    fn is_looking_at_me(
+        &self,
+        target: &dyn LivingEntity,
+        cone_size: f64,
+        adjust_for_distance: bool,
+        see_through_transparent_blocks: bool,
+        gaze_heights: &[f64],
+    ) -> bool {
+        let look = vector::normalize(
+            target.calculate_view_vector(target.rotation().1, target.y_head_rot()),
+        );
+        let block_shape = if see_through_transparent_blocks {
+            ClipBlockShape::Visual
+        } else {
+            ClipBlockShape::Collider
+        };
+        let position = self.position();
+        let target_position = target.position();
+        gaze_heights.iter().any(|&gaze_height| {
+            let direction = DVec3::new(
+                position.x - target_position.x,
+                gaze_height - target.get_eye_y(),
+                position.z - target_position.z,
+            );
+            let distance = direction.length();
+            let cone = if adjust_for_distance {
+                cone_size / distance
+            } else {
+                cone_size
+            };
+            look.dot(vector::normalize(direction)) > 1.0 - cone
+                && target.has_line_of_sight_with(
+                    self.as_entity_event_source(),
+                    block_shape,
+                    ClipFluid::None,
+                    gaze_height,
+                )
+        })
     }
 
     /// Returns vanilla line-of-sight with explicit clip options.
@@ -783,7 +880,7 @@ pub trait LivingEntity: Entity {
             }
             let fully_blocked = blocked && damage <= 0.0;
             if !fully_blocked {
-                self.apply_damage_knockback(source, blocked);
+                self.apply_damage_knockback(source, damage, blocked);
             }
         }
 
@@ -893,8 +990,8 @@ pub trait LivingEntity: Entity {
     fn blocked_by_item(
         &self,
         defender: &dyn LivingEntity,
-        _source: &DamageSource,
-        _damage: f32,
+        source: &DamageSource,
+        damage: f32,
         fully_blocked: bool,
     ) {
         if fully_blocked {
@@ -902,10 +999,13 @@ pub trait LivingEntity: Entity {
         }
         let position = self.position();
         let defender_position = defender.position();
-        defender.knockback(
+        defender.knockback_from(
             0.5,
             defender_position.x - position.x,
             defender_position.z - position.z,
+            source,
+            damage,
+            false,
         );
     }
 
@@ -994,8 +1094,14 @@ pub trait LivingEntity: Entity {
         damage
     }
 
+    /// Vanilla `getDamageAfterMagicAbsorb`, which witches override. Overrides call
+    /// [`Self::default_get_damage_after_magic_absorb`] for `super`.
+    fn get_damage_after_magic_absorb(&self, source: &DamageSource, damage: f32) -> f32 {
+        self.default_get_damage_after_magic_absorb(source, damage)
+    }
+
     /// Reduces damage based on the resistance effect, unless the source bypasses it or effects entirely.
-    fn get_damage_after_magic_absorb(&self, source: &DamageSource, mut damage: f32) -> f32 {
+    fn default_get_damage_after_magic_absorb(&self, source: &DamageSource, mut damage: f32) -> f32 {
         if source.is(&vanilla_damage_type_tags::DamageTypeTag::BYPASSES_EFFECTS) {
             return damage;
         }
@@ -1042,6 +1148,12 @@ pub trait LivingEntity: Entity {
 
     /// Applies damage after vanilla reductions.
     fn actually_hurt(&self, world: &World, source: &DamageSource, amount: f32) {
+        self.default_actually_hurt(world, source, amount);
+    }
+
+    /// Vanilla `LivingEntity.actuallyHurt`; overrides of [`Self::actually_hurt`] call
+    /// this where vanilla calls `super.actuallyHurt`.
+    fn default_actually_hurt(&self, world: &World, source: &DamageSource, amount: f32) {
         if self.is_invulnerable_to(world, source) {
             return;
         }
@@ -1142,13 +1254,13 @@ pub trait LivingEntity: Entity {
     /// Applies vanilla hurt knockback for a damage source.
     ///
     /// Partially blocked hits still knock back but skip the hurt indicator.
-    fn apply_damage_knockback(&self, source: &DamageSource, blocked: bool) {
+    fn apply_damage_knockback(&self, source: &DamageSource, damage: f32, blocked: bool) {
         if source.is(&vanilla_damage_type_tags::DamageTypeTag::NO_KNOCKBACK) {
             return;
         }
 
         let (xd, zd) = self.damage_knockback_direction(source);
-        self.knockback(DAMAGE_KNOCKBACK_POWER, xd, zd);
+        self.knockback_from(DAMAGE_KNOCKBACK_POWER, xd, zd, source, damage, false);
         if !blocked {
             self.indicate_damage(xd, zd);
         }
@@ -1178,7 +1290,28 @@ pub trait LivingEntity: Entity {
 
     /// Applies knockback velocity in the direction (`xd`, `zd`), scaled by
     /// `power` and reduced by knockback resistance.
-    fn knockback(&self, mut power: f64, mut xd: f64, mut zd: f64) {
+    fn knockback(&self, power: f64, xd: f64, zd: f64) {
+        self.default_knockback(power, xd, zd);
+    }
+
+    /// Vanilla `knockback(power, xd, zd, source, damage, comesFromEffect)`: knockback
+    /// from a hit of `damage` by `source`, `comes_from_effect` when an enchantment or
+    /// attribute adds it. Only the few entities that read the hit override this; the rest
+    /// take the plain [`Self::knockback`].
+    fn knockback_from(
+        &self,
+        power: f64,
+        xd: f64,
+        zd: f64,
+        _source: &DamageSource,
+        _damage: f32,
+        _comes_from_effect: bool,
+    ) {
+        self.knockback(power, xd, zd);
+    }
+
+    /// Vanilla `LivingEntity.knockback`, for overrides of [`Self::knockback`].
+    fn default_knockback(&self, mut power: f64, mut xd: f64, mut zd: f64) {
         power *= 1.0 - self.knockback_resistance();
         if power <= 0.0 {
             return;
@@ -1282,6 +1415,11 @@ pub trait LivingEntity: Entity {
 
     /// Processes vanilla living death side effects.
     fn die(&self, source: &DamageSource) {
+        self.default_die(source);
+    }
+
+    /// Vanilla baseline for [`Self::die`], for overrides that add to it.
+    fn default_die(&self, source: &DamageSource) {
         if self.is_removed() {
             return;
         }
@@ -1301,12 +1439,39 @@ pub trait LivingEntity: Entity {
             {
                 self.game_event(&vanilla_game_events::ENTITY_DIE);
                 self.drop_all_death_loot(source);
-                // TODO: Create wither rose for killer
+                self.create_wither_rose(get_kill_credit(self, &world).as_ref());
             }
         }
 
         self.broadcast_entity_event(EntityStatus::Death);
         self.set_pose(EntityPose::Dying);
+    }
+
+    /// Vanilla `createWitherRose`: what a wither kills leaves a wither rose, planted
+    /// where it died if mob griefing allows and the rose can grow there, else dropped.
+    fn create_wither_rose(&self, killer: Option<&SharedEntity>) {
+        let Some(world) = self.level() else {
+            return;
+        };
+        if !killer.is_some_and(|killer| killer.entity_type() == &vanilla_entities::WITHER) {
+            return;
+        }
+        let mut planted = false;
+        if world.get_game_rule(&MOB_GRIEFING) {
+            let pos = self.block_position();
+            let rose = vanilla_blocks::WITHER_ROSE.default_state();
+            if world.get_block_state(pos).is_air()
+                && BLOCK_BEHAVIORS
+                    .get_behavior(&vanilla_blocks::WITHER_ROSE)
+                    .can_survive(rose, world.as_ref(), pos)
+            {
+                world.set_block(pos, rose, UpdateFlags::UPDATE_ALL);
+                planted = true;
+            }
+        }
+        if !planted {
+            let _ = world.spawn_item(self.position(), ItemStack::new(&vanilla_items::WITHER_ROSE));
+        }
     }
 
     /// Runs vanilla `LivingEntity.handleKillingBlow`.
@@ -1376,9 +1541,13 @@ pub trait LivingEntity: Entity {
                 mob.drop_custom_death_loot_mob(source, killed_by_player);
             }
         }
+        self.drop_equipment();
         self.drop_experience(&world, source.causing_entity().map(AsRef::as_ref));
-        // TODO: Drop non-mob equipment overrides once those foundations exist.
     }
+
+    /// Vanilla `dropEquipment`: drops equipment on death whatever the loot rules;
+    /// nothing by default.
+    fn drop_equipment(&self) {}
 
     /// Awards experience for this entity's death when eligible, spawning an experience orb.
     fn drop_experience(&self, world: &Arc<World>, killer_entity: Option<&dyn Entity>) {
@@ -1417,6 +1586,36 @@ pub trait LivingEntity: Entity {
     /// Returns the loot-table seed for this entity's death loot, if it's a mob.
     fn death_loot_table_seed(&self) -> i64 {
         self.as_mob().map_or(0, Mob::death_loot_table_seed)
+    }
+
+    /// Vanilla `dropFromLootTable(level, source, playerKilled, lootTable, consumer)` for a
+    /// table other than this entity's own, as a charged creeper's victim rolls
+    /// `charged_creeper/root`: the drops, for the caller to place.
+    fn death_loot_from_table(
+        &self,
+        loot_table: LootTableRef,
+        source: &DamageSource,
+        killed_by_player: bool,
+    ) -> Vec<ItemStack> {
+        let Some(world) = self.level() else {
+            return Vec::new();
+        };
+        let seed = self.death_loot_table_seed();
+        world
+            .with_loot_random(Some(loot_table), seed, |rng| {
+                death_loot_items_with_rng(
+                    self,
+                    loot_table,
+                    world.as_ref(),
+                    source,
+                    killed_by_player,
+                    rng,
+                )
+            })
+            .unwrap_or_else(|error| {
+                log::error!("Failed to generate death loot {}: {error}", loot_table.key);
+                Vec::new()
+            })
     }
 
     /// Rolls and spawns this entity's death-loot drops from its loot table,
@@ -1459,11 +1658,96 @@ pub trait LivingEntity: Entity {
         }
     }
 
+    /// Rolls `loot_table` with vanilla's gift parameters and hands each drop to
+    /// `consumer`, returning whether anything dropped (vanilla `dropFromGiftLootTable`).
+    fn drop_from_gift_loot_table(
+        &self,
+        loot_table: LootTableRef,
+        consumer: &mut dyn FnMut(&Arc<World>, ItemStack),
+    ) -> bool {
+        let Some(world) = self.level() else {
+            return false;
+        };
+        let position = self.position();
+        let equipment = living_loot_equipment(self);
+        let drops = world.with_loot_random(Some(loot_table), 0, |rng| {
+            // Vanilla `LootContextParamSets.GIFT` carries only ORIGIN and THIS_ENTITY.
+            let mut context = LootContext::new(rng)
+                .with_world(&world)
+                .with_origin(position)
+                .with_this_entity(entity_loot_ref(
+                    self.as_entity_event_source(),
+                    Some(&equipment),
+                ));
+            loot_table.get_random_items(&mut context)
+        });
+        let drops = match drops {
+            Ok(drops) => drops,
+            Err(error) => {
+                log::error!("Failed to generate gift loot {}: {error}", loot_table.key);
+                return false;
+            }
+        };
+        let dropped_any = !drops.is_empty();
+        for item_stack in drops {
+            consumer(&world, item_stack);
+        }
+        dropped_any
+    }
+
+    /// Rolls `loot_table` with vanilla's entity-interact parameters, the `tool` used by
+    /// `interacting_entity` on this entity, and hands each drop to `consumer`, returning
+    /// whether anything dropped (vanilla `dropFromEntityInteractLootTable`).
+    // TODO: Pass this entity as `TARGET_ENTITY` once loot contexts carry that parameter;
+    // no vanilla entity-interact table reads it yet.
+    fn drop_from_entity_interact_loot_table(
+        &self,
+        loot_table: LootTableRef,
+        interacting_entity: Option<&dyn Entity>,
+        tool: &ItemStack,
+        consumer: &mut dyn FnMut(&Arc<World>, ItemStack),
+    ) -> bool {
+        let Some(world) = self.level() else {
+            return false;
+        };
+        let interacting_equipment = interacting_entity.and_then(loot_equipment);
+        let drops = world.with_loot_random(Some(loot_table), 0, |rng| {
+            let mut context = LootContext::new(rng).with_world(&world).with_tool(tool);
+            if let Some(interacting_entity) = interacting_entity {
+                context = context.with_interacting_entity(entity_loot_ref(
+                    interacting_entity,
+                    interacting_equipment.as_ref(),
+                ));
+            }
+            loot_table.get_random_items(&mut context)
+        });
+        let drops = match drops {
+            Ok(drops) => drops,
+            Err(error) => {
+                log::error!(
+                    "Failed to generate entity interact loot {}: {error}",
+                    loot_table.key
+                );
+                return false;
+            }
+        };
+        let dropped_any = !drops.is_empty();
+        for item_stack in drops {
+            consumer(&world, item_stack);
+        }
+        dropped_any
+    }
+
     /// Hook for non-mob custom death loot.
     fn drop_custom_death_loot(&self, _source: &DamageSource, _killed_by_player: bool) {}
 
     /// Ticks the vanilla living death animation and removes the entity at completion.
     fn tick_death(&self) {
+        self.default_tick_death();
+    }
+
+    /// Vanilla `LivingEntity.tickDeath`, for overrides of [`Self::tick_death`].
+    fn default_tick_death(&self) {
         let death_time = self.living_base().increment_death_time();
         if death_time >= DEATH_DURATION && !self.is_removed() {
             self.broadcast_entity_event(EntityStatus::Poof);
@@ -1511,6 +1795,31 @@ pub trait LivingEntity: Entity {
         );
     }
 
+    /// Whole fall damage for falling `fall_distance` blocks (vanilla `calculateFallDamage`).
+    fn calculate_fall_damage(&self, fall_distance: f64, damage_modifier: f32) -> i32 {
+        self.default_calculate_fall_damage(fall_distance, damage_modifier)
+    }
+
+    /// The default implementation of [`Self::calculate_fall_damage`]: the fall beyond the
+    /// safe distance, scaled by the fall damage multiplier.
+    fn default_calculate_fall_damage(&self, fall_distance: f64, damage_modifier: f32) -> i32 {
+        let attributes = self.attributes().lock();
+        let safe_fall_distance = attributes
+            .get_value(vanilla_attributes::SAFE_FALL_DISTANCE)
+            .unwrap_or(vanilla_attributes::SAFE_FALL_DISTANCE.default_value);
+        let fall_damage_multiplier = attributes
+            .get_value(vanilla_attributes::FALL_DAMAGE_MULTIPLIER)
+            .unwrap_or(vanilla_attributes::FALL_DAMAGE_MULTIPLIER.default_value);
+        drop(attributes);
+
+        LivingEntityBase::calculate_fall_damage(
+            fall_distance,
+            damage_modifier,
+            safe_fall_distance,
+            fall_damage_multiplier,
+        )
+    }
+
     /// Applies fall damage to a living entity, factoring in effects that reduce or negate it.
     fn cause_living_fall_damage(
         &self,
@@ -1537,21 +1846,7 @@ pub trait LivingEntity: Entity {
 
         self.propagate_fall_to_passengers(effective_fall_distance, damage_modifier, source);
 
-        let attributes = self.attributes().lock();
-        let safe_fall_distance = attributes
-            .get_value(vanilla_attributes::SAFE_FALL_DISTANCE)
-            .unwrap_or(vanilla_attributes::SAFE_FALL_DISTANCE.default_value);
-        let fall_damage_multiplier = attributes
-            .get_value(vanilla_attributes::FALL_DAMAGE_MULTIPLIER)
-            .unwrap_or(vanilla_attributes::FALL_DAMAGE_MULTIPLIER.default_value);
-        drop(attributes);
-
-        let damage = LivingEntityBase::calculate_fall_damage(
-            effective_fall_distance,
-            damage_modifier,
-            safe_fall_distance,
-            fall_damage_multiplier,
-        );
+        let damage = self.calculate_fall_damage(effective_fall_distance, damage_modifier);
         if damage <= 0 {
             return false;
         }
@@ -1699,6 +1994,26 @@ pub trait LivingEntity: Entity {
     /// Removes active vanilla mob-effect state.
     fn remove_mob_effect(&self, effect: MobEffectRef) -> bool {
         self.living_base().remove_mob_effect(effect)
+    }
+
+    /// Removes every active vanilla mob effect (vanilla `removeAllEffects`), returning
+    /// whether any was active.
+    fn remove_all_mob_effects(&self) -> bool {
+        self.living_base().remove_all_mob_effects()
+    }
+
+    /// Runs every active effect's removal hook, then forgets them all without the usual
+    /// removal updates (vanilla `triggerOnDeathMobEffects`).
+    fn trigger_on_death_mob_effects(&self, reason: RemovalReason) {
+        let (Some(world), Some(user)) = (self.level(), self.as_living_entity()) else {
+            return;
+        };
+        for effect in self.active_mob_effects() {
+            MOB_EFFECT_BEHAVIORS
+                .get_behavior(effect.effect())
+                .on_mob_removed(&world, user, effect.amplifier(), reason);
+        }
+        self.living_base().clear_mob_effects_on_removal();
     }
 
     /// Ticks vanilla server-side mob-effect behavior and durations.
@@ -2135,12 +2450,26 @@ pub trait LivingEntity: Entity {
         });
     }
 
+    /// Whether a slot's item changed from `previous` to `current` for equipment updates.
+    fn equipment_has_changed(&self, previous: &ItemStack, current: &ItemStack) -> bool {
+        !ItemStack::matches(previous, current)
+    }
+
+    /// Vanilla `collectEquipmentChanges` overrides: reacts to the `(slot, previous,
+    /// current)` changes detected this tick, before they are applied and synced.
+    fn on_equipment_changes(&self, _changes: &[(EquipmentSlot, ItemStack, ItemStack)]) {}
+
     /// Detects and applies Vanilla living-equipment changes once per tick.
     fn detect_equipment_updates(&self) {
-        let mut changes = self.living_base().collect_equipment_changes();
+        let mut changes = self
+            .living_base()
+            .collect_equipment_changes_with(|previous, current| {
+                self.equipment_has_changed(previous, current)
+            });
         if changes.is_empty() {
             return;
         }
+        self.on_equipment_changes(&changes);
 
         for (slot, _, current) in &changes {
             self.living_base()
@@ -2191,6 +2520,12 @@ pub trait LivingEntity: Entity {
     /// Drains dirty living equipment slots for tracker sync.
     fn drain_dirty_living_equipment(&self) -> Vec<EquipmentSlotItem> {
         equipment_items_to_packet_items(self.living_base().drain_equipment_changes())
+    }
+
+    /// Vanilla `LivingEntity.getProjectile`: the ammo `weapon` would fire. Monsters and
+    /// players override it.
+    fn get_projectile(&self, _weapon: &ItemStack) -> ItemStack {
+        ItemStack::empty()
     }
 
     /// Returns whether equipment durability should be skipped for this entity.
@@ -2306,6 +2641,12 @@ pub trait LivingEntity: Entity {
         }
 
         self.tick_mob_effects();
+        if let Some(arrow_count) = self.living_base().tick_arrows() {
+            self.set_arrow_count(arrow_count);
+        }
+        if let Some(stinger_count) = self.living_base().tick_stingers() {
+            self.set_stinger_count(stinger_count);
+        }
         self.detect_equipment_updates();
 
         if !self.is_removed() {
@@ -2609,7 +2950,12 @@ pub trait LivingEntity: Entity {
     }
 
     /// Applies upward velocity to jump out of the given liquid.
-    fn jump_in_liquid(&self, _fluid_tag: &Identifier) {
+    fn jump_in_liquid(&self, fluid_tag: &Identifier) {
+        self.default_jump_in_liquid(fluid_tag);
+    }
+
+    /// The default implementation of [`Self::jump_in_liquid`] when not overridden.
+    fn default_jump_in_liquid(&self, _fluid_tag: &Identifier) {
         self.set_velocity(self.velocity() + DVec3::new(0.0, f64::from(0.04_f32), 0.0));
     }
 
@@ -3024,6 +3370,18 @@ pub trait LivingEntity: Entity {
         is_falling: bool,
         old_y: f64,
     ) -> Option<MoveResult> {
+        self.default_travel_in_water(entity, input, base_gravity, is_falling, old_y)
+    }
+
+    /// Vanilla `LivingEntity.travelInWater`, for overrides of [`Self::travel_in_water`].
+    fn default_travel_in_water(
+        &self,
+        entity: &SharedEntity,
+        input: DVec3,
+        base_gravity: f64,
+        is_falling: bool,
+        old_y: f64,
+    ) -> Option<MoveResult> {
         let mut slow_down = if self.is_sprinting() {
             0.9
         } else {
@@ -3104,6 +3462,11 @@ pub trait LivingEntity: Entity {
 
     /// Dispatches fluid movement handling to the water or lava variant based on the current fluid.
     fn travel_in_fluid(&self, entity: &SharedEntity, input: DVec3) -> Option<MoveResult> {
+        self.default_travel_in_fluid(entity, input)
+    }
+
+    /// Vanilla `LivingEntity.travelInFluid`, for overrides of [`Self::travel_in_fluid`].
+    fn default_travel_in_fluid(&self, entity: &SharedEntity, input: DVec3) -> Option<MoveResult> {
         let is_falling = self.velocity().y <= 0.0;
         let old_y = self.position().y;
         let base_gravity = self.get_effective_gravity();
@@ -3244,6 +3607,29 @@ pub trait LivingEntity: Entity {
         self.default_travel(entity, input)
     }
 
+    /// Vanilla `LivingEntity.travelFlying`: moves by `input` at the speed for the
+    /// medium the entity is in, then applies that medium's drag, without gravity.
+    fn travel_flying(
+        &self,
+        entity: &SharedEntity,
+        input: DVec3,
+        water_speed: f32,
+        lava_speed: f32,
+        air_speed: f32,
+    ) -> Option<MoveResult> {
+        let (speed, drag) = if self.is_in_water() {
+            (water_speed, f64::from(FLYING_WATER_DRAG))
+        } else if self.is_in_lava() {
+            (lava_speed, FLYING_LAVA_DRAG)
+        } else {
+            (air_speed, f64::from(FLYING_AIR_DRAG))
+        };
+        self.move_relative(speed, input);
+        let result = Arc::clone(entity).move_entity(MoverType::SelfMovement, self.velocity())?;
+        self.set_velocity(self.velocity() * drag);
+        Some(result)
+    }
+
     /// Returns the bed position that makes this living entity sleeping.
     fn sleeping_pos(&self) -> Option<BlockPos> {
         self.living_base().sleeping_pos()
@@ -3268,6 +3654,32 @@ pub trait LivingEntity: Entity {
     /// Checks if the entity is sleeping.
     fn is_sleeping(&self) -> bool {
         self.sleeping_pos().is_some()
+    }
+
+    /// How many arrows stick in this entity (vanilla `getArrowCount`).
+    fn arrow_count(&self) -> i32 {
+        self.living_base().arrow_count()
+    }
+
+    /// Sets how many arrows stick in this entity (vanilla `setArrowCount`).
+    fn set_arrow_count(&self, count: i32) {
+        self.living_base().set_arrow_count(count);
+        if let Some(entity_data) = self.living_synced_data() {
+            entity_data.set_arrow_count(count);
+        }
+    }
+
+    /// How many bee stingers stick in this entity (vanilla `getStingerCount`).
+    fn stinger_count(&self) -> i32 {
+        self.living_base().stinger_count()
+    }
+
+    /// Sets how many bee stingers stick in this entity (vanilla `setStingerCount`).
+    fn set_stinger_count(&self, count: i32) {
+        self.living_base().set_stinger_count(count);
+        if let Some(entity_data) = self.living_synced_data() {
+            entity_data.set_stinger_count(count);
+        }
     }
 
     /// Returns synchronized data specific to this living entity type, if
@@ -3474,18 +3886,45 @@ pub trait LivingEntity: Entity {
         }
     }
 
-    /// Returns `true` and commits the move on success, or
-    /// `false` and leaves the entity untouched on failure.
-    fn random_teleport(&self, world: &Arc<World>, x: f64, y: f64, z: f64, broadcast: bool) -> bool {
-        let Some(landing_y) = random_teleport_ground_y(world, x, y, z) else {
+    /// Vanilla `canRandomlyTeleportTo`: the last say on a [`Self::random_teleport`]
+    /// landing spot. Endermen refuse to land on water.
+    fn can_randomly_teleport_to(&self, _x: f64, _y: f64, _z: f64) -> bool {
+        true
+    }
+
+    /// Vanilla `randomTeleport(x, y, z, showParticles, avoidance)`: lands on the first block
+    /// below (`x`, `y`, `z`), clamped into the world border, that entities can teleport to,
+    /// if there is room out of liquid and nothing there is in `avoidance_tag`. Returns
+    /// `true` and commits the move on success, or `false` and leaves the entity untouched
+    /// on failure.
+    fn random_teleport(
+        &self,
+        world: &Arc<World>,
+        x: f64,
+        y: f64,
+        z: f64,
+        broadcast: bool,
+        avoidance_tag: Option<&Identifier>,
+    ) -> bool {
+        let clamped = world
+            .world_border_snapshot()
+            .clamp_vec3_to_bound(DVec3::new(x, y, z));
+        let Some((landing_y, landing_state)) =
+            random_teleport_ground(world, clamped.x, clamped.y, clamped.z)
+        else {
             return false;
         };
+        let is_invalid =
+            |state: BlockStateId| avoidance_tag.is_some_and(|tag| state.get_block().has_tag(tag));
+        if is_invalid(landing_state) {
+            return false;
+        }
 
         let dimensions = self.base().dimensions();
         let aabb = WorldAabb::entity_box(
-            x,
+            clamped.x,
             landing_y,
-            z,
+            clamped.z,
             f64::from(dimensions.half_width()),
             f64::from(dimensions.height),
         );
@@ -3493,11 +3932,18 @@ pub trait LivingEntity: Entity {
         if collision.has_entity_collision(&aabb)
             || collision.has_block_collision_with_context(&aabb, BlockCollisionContext::empty())
             || aabb_contains_any_liquid(world, aabb)
+            || aabb_contains_any_block(world, aabb, &is_invalid)
         {
             return false;
         }
 
-        if self.teleport_to(DVec3::new(x, landing_y, z)).is_err() {
+        if !self.can_randomly_teleport_to(clamped.x, landing_y, clamped.z) {
+            return false;
+        }
+        if self
+            .teleport_to(DVec3::new(clamped.x, landing_y, clamped.z))
+            .is_err()
+        {
             return false;
         }
 
@@ -3512,21 +3958,49 @@ pub trait LivingEntity: Entity {
     }
 }
 
-/// Walks down from `y` until standing on a block that blocks motion,
-/// mirroring the descent loop in vanilla `Entity.randomTeleport`. Returns
-/// `None` if the world's floor is reached without finding solid ground.
-fn random_teleport_ground_y(world: &Arc<World>, x: f64, y: f64, z: f64) -> Option<f64> {
+/// The descent loop of vanilla `randomTeleport`: walks down from `y` to the first block in
+/// `#entities_can_teleport_to`, returning the height to stand at and that block, or `None`
+/// when the column is not loaded or the world's floor comes first.
+fn random_teleport_ground(
+    world: &Arc<World>,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> Option<(f64, BlockStateId)> {
     let mut pos = BlockPos::containing(x, y, z);
+    if !world.has_chunk_at(pos) {
+        return None;
+    }
     let mut current_y = y;
     while pos.y() > world.get_min_y() {
-        let below = pos.below();
-        if world.get_block_state(below).blocks_motion() {
-            return Some(current_y);
+        pos = pos.below();
+        let state = world.get_block_state(pos);
+        if state
+            .get_block()
+            .has_tag(&BlockTag::ENTITIES_CAN_TELEPORT_TO)
+        {
+            return Some((current_y, state));
         }
         current_y -= 1.0;
-        pos = below;
     }
     None
+}
+
+/// Vanilla `findBlocksIn(aabb).filterState(predicate).anyMatched()`.
+fn aabb_contains_any_block(
+    world: &Arc<World>,
+    aabb: WorldAabb,
+    predicate: &dyn Fn(BlockStateId) -> bool,
+) -> bool {
+    let (min, max) = (
+        BlockPos::containing(aabb.min_x(), aabb.min_y(), aabb.min_z()),
+        BlockPos::containing(aabb.max_x(), aabb.max_y(), aabb.max_z()),
+    );
+    (min.x()..=max.x()).any(|x| {
+        (min.y()..=max.y()).any(|y| {
+            (min.z()..=max.z()).any(|z| predicate(world.get_block_state(BlockPos::new(x, y, z))))
+        })
+    })
 }
 
 fn death_loot_items_with_rng<E: LivingEntity + ?Sized>(

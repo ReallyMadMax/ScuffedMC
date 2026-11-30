@@ -43,8 +43,8 @@ use crate::chunk::{
 };
 use crate::entity::SharedEntity;
 use crate::world::tick_scheduler::{
-    BlockTickList, ChunkTickContainer, FluidTickList, ScheduledTickSnapshot, TickPriority,
-    TickSchedulerError,
+    BlockTick, BlockTickList, ChunkTickContainer, FluidTickList, ScheduledTickSnapshot,
+    TickPriority, TickSchedulerError,
 };
 use crate::world::{World, game_event::GameEventListenerCount};
 use steel_worldgen::structure::{StructureReferenceMap, StructureStartMap};
@@ -143,11 +143,11 @@ impl BlockRandomPositionGenerator {
         Self::from_seed(rand::random())
     }
 
-    const fn from_seed(value: i32) -> Self {
+    pub(crate) const fn from_seed(value: i32) -> Self {
         Self { value }
     }
 
-    const fn next_local(&mut self) -> (usize, usize, usize) {
+    pub(crate) const fn next_local(&mut self) -> (usize, usize, usize) {
         self.value = self.value.wrapping_mul(3).wrapping_add(1_013_904_223);
         let value = self.value >> 2;
         (
@@ -789,6 +789,16 @@ impl FullChunkRef<'_> {
         self.chunk
             .scheduled_tick_container()
             .has_block(pos, block)
+            .ok_or(TickSchedulerError::MissingContainer(self.chunk.pos))
+    }
+
+    pub(crate) fn live_block_ticks_matching(
+        &self,
+        predicate: impl FnMut(&BlockTick) -> bool,
+    ) -> Result<Vec<BlockTick>, TickSchedulerError> {
+        self.chunk
+            .scheduled_tick_container()
+            .live_block_ticks_matching(predicate)
             .ok_or(TickSchedulerError::MissingContainer(self.chunk.pos))
     }
 

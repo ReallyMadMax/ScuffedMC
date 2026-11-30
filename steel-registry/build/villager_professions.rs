@@ -14,6 +14,20 @@ struct VillagerProfessionEntry {
     id: usize,
     key: Identifier,
     work_sound: Option<Identifier>,
+    held_job_sites: Vec<Identifier>,
+    acquirable_job_sites: Vec<Identifier>,
+    requested_items: Vec<Identifier>,
+    secondary_pois: Vec<Identifier>,
+    trade_sets: std::collections::BTreeMap<i32, Identifier>,
+}
+
+fn static_refs(module: &str, keys: &[Identifier]) -> TokenStream {
+    let module = Ident::new(module, Span::call_site());
+    let refs = keys.iter().map(|key| {
+        let ident = Ident::new(&key.path.to_shouty_snake_case(), Span::call_site());
+        quote! { &crate::#module::#ident }
+    });
+    quote! { &[#(#refs),*] }
 }
 
 #[derive(Deserialize)]
@@ -51,10 +65,27 @@ pub(crate) fn build() -> TokenStream {
         }
         let work_sound = generate_option(&villager_profession.work_sound, generate_sound_event_ref);
 
+        let held_job_sites = static_refs("vanilla_poi_types", &villager_profession.held_job_sites);
+        let acquirable_job_sites = static_refs(
+            "vanilla_poi_types",
+            &villager_profession.acquirable_job_sites,
+        );
+        let requested_items = static_refs("vanilla_items", &villager_profession.requested_items);
+        let secondary_pois = static_refs("vanilla_blocks", &villager_profession.secondary_pois);
+        let trade_sets = villager_profession.trade_sets.iter().map(|(level, set)| {
+            let set = generate_identifier(set);
+            quote! { (#level, #set) }
+        });
+
         constants.extend(quote! {
             pub static #ident: VillagerProfession = VillagerProfession {
                 key: #key,
                 work_sound: #work_sound,
+                held_job_sites: #held_job_sites,
+                acquirable_job_sites: #acquirable_job_sites,
+                requested_items: #requested_items,
+                secondary_pois: #secondary_pois,
+                trade_sets: &[#(#trade_sets),*],
             };
         });
 

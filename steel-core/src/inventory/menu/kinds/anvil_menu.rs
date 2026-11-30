@@ -1,4 +1,5 @@
 //! Anvil menu.
+use smallvec::{SmallVec, smallvec};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicI32, Ordering},
@@ -377,13 +378,23 @@ impl MenuKind for AnvilKind {
             )
     }
 
+    /// Vanilla `ItemCombinerMenu` also builds its result container to report changes,
+    /// but the anvil ignores them.
+    fn listened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+        smallvec![ContainerId::from_arc(&self.input_container)]
+    }
+
+    /// Vanilla `ItemCombinerMenu.slotsChanged` creates the result for input changes only.
     fn slots_changed(
         &mut self,
         behavior: &mut MenuBehavior,
         guard: &mut ContainerLockGuard,
+        container: ContainerId,
         player: &Player,
     ) {
-        self.create_result(behavior, guard, player);
+        if container == ContainerId::from_arc(&self.input_container) {
+            self.create_result(behavior, guard, player);
+        }
     }
 
     /// Clears the virtual result on close. Inputs are drained by [`Menu::removed`].

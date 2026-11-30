@@ -7,6 +7,7 @@ use steel_utils::types::UpdateFlags;
 use steel_utils::{ChunkPos, WorldAabb};
 
 use super::*;
+use crate::entity::entities::ArrowEntity;
 use crate::entity::entities::objects::vehicles::test_support::test_world;
 use crate::entity::next_entity_id;
 
@@ -217,4 +218,38 @@ fn saved_fuse_and_explosion_values_round_trip_with_vanilla_clamping() {
     assert_eq!(state.fuse, Some(12));
     assert_eq!(state.explosion_power_base, MAX_SAVED_EXPLOSION_VALUE);
     assert_eq!(state.explosion_speed_factor, 0.0);
+}
+
+#[test]
+fn only_a_burning_arrow_sets_the_cart_off_when_it_hits() {
+    let fixture = test_world("tnt_minecart_burning_arrow", ChunkPos::new(0, 0));
+    let world = &fixture.world;
+    let glass_pos = CART_BLOCK_POS.east();
+    set_block(world, glass_pos, vanilla_blocks::GLASS.default_state());
+    let arrow = Arc::new(ArrowEntity::new(
+        &vanilla_entities::ARROW,
+        next_entity_id(),
+        CART_BLOCK_POS.west().get_center(),
+        Arc::downgrade(world),
+    ));
+    arrow.set_velocity(DVec3::new(1.0, 0.0, 0.0));
+    let shot_by = |arrow: &Arc<ArrowEntity>| {
+        DamageSource::environment(&vanilla_damage_types::ARROW)
+            .with_direct_entity(Arc::clone(arrow) as SharedEntity)
+    };
+
+    let cold_cart = spawned_tnt_minecart(world);
+    cold_cart.hurt(world, &shot_by(&arrow), 1.0);
+    assert_eq!(
+        world.get_block_state(glass_pos).get_block(),
+        &vanilla_blocks::GLASS,
+        "a cold arrow does not explode the cart"
+    );
+    cold_cart.set_removed(RemovalReason::Discarded);
+
+    arrow.ignite_for_ticks(100);
+    let cart = spawned_tnt_minecart(world);
+    cart.hurt(world, &shot_by(&arrow), 1.0);
+
+    assert!(world.get_block_state(glass_pos).is_air());
 }

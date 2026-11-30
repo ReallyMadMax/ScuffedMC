@@ -6,7 +6,7 @@ mod path_evaluator;
 mod settings;
 
 pub use collision::WalkNodeCollision;
-pub use node_evaluator::WalkNodeEvaluator;
+pub use node_evaluator::{WalkNeighbors, WalkNodeEvaluator};
 pub use path_evaluator::WalkPathEvaluator;
 use path_evaluator::does_block_have_partial_collision;
 pub use settings::MobPathSettings;
@@ -28,5 +28,7 @@ use crate::entity::ai::path::{
 use crate::fluid::FluidStateExt as _;
 use crate::world::LevelReader;
 
+#[cfg(test)]
+mod amphibious_tests;
 #[cfg(test)]
 mod tests;

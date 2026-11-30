@@ -167,11 +167,14 @@ pub trait Slot: ErasedType + Send + Sync {
         Some(result)
     }
 
-    /// Called when an item is taken. Returns any remainder that couldn't be placed back.
+    /// Called when `stack` was taken. Returns any remainder that couldn't be placed back.
+    ///
+    /// `stack` is what the player now holds, and a result slot may change it,
+    /// like crafted maps being locked or zoomed.
     fn on_take(
         &self,
         guard: &mut ContainerLockGuard,
-        _stack: &ItemStack,
+        _stack: &mut ItemStack,
         _player: &Player,
     ) -> Option<ItemStack> {
         self.set_changed(guard);
@@ -192,14 +195,20 @@ pub trait Slot: ErasedType + Send + Sync {
         max_amount: i32,
         player: &Player,
     ) -> ItemStack {
-        if let Some(taken) = self.try_remove(guard, amount, max_amount, player) {
-            if let Some(remainder) = self.on_take(guard, &taken, player) {
+        if let Some(mut taken) = self.try_remove(guard, amount, max_amount, player) {
+            if let Some(remainder) = self.on_take(guard, &mut taken, player) {
                 player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
             }
             taken
         } else {
             ItemStack::empty()
         }
+    }
+
+    /// The stack a creative player picks from this slot with a middle click.
+    fn safe_clone(&self, guard: &ContainerLockGuard, _player: &Player) -> ItemStack {
+        let item = self.get_item(guard);
+        item.copy_with_count(item.max_stack_size())
     }
 
     /// Inserts up to `amount` items, firing set callbacks.

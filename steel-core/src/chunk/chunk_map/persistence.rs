@@ -6,7 +6,7 @@ use crate::chunk_saver::PreparedChunkSave;
 use tokio::sync::oneshot;
 
 impl ChunkMap {
-    async fn prepare_chunk_save_on_pool(
+    pub(super) async fn prepare_chunk_save_on_pool(
         self: &Arc<Self>,
         chunk_holder: &Arc<ChunkHolder>,
     ) -> Option<PreparedChunkSave> {
@@ -33,7 +33,11 @@ impl ChunkMap {
                     return;
                 };
 
-                let world = map.world_gen_context.world();
+                let Some(world) = map.world_gen_context.world() else {
+                    // The world is gone along with the entities this save would need.
+                    let _ = sender.send(None);
+                    return;
+                };
                 let runtime_entities = world
                     .entity_manager()
                     .get_saveable_entities_for_chunk(chunk_pos);
@@ -92,7 +96,9 @@ impl ChunkMap {
         // pool so snapshot locking and persistence conversion never block Tokio workers.
         if let Some(mut prepared) = self.prepare_chunk_save_on_pool(chunk_holder).await {
             let handled_runtime_entity_ids = mem::take(&mut prepared.handled_runtime_entity_ids);
-            let world = self.world_gen_context.world();
+            let Some(world) = self.world_gen_context.world() else {
+                return;
+            };
             match self
                 .storage
                 .save_chunk_data(prepared, self.chunk_encoding_pool.as_ref())
@@ -124,6 +130,9 @@ impl ChunkMap {
     /// - If not dirty: release region handle and remove
     #[instrument(level = "trace", skip(self))]
     pub(super) fn process_unloads(self: &Arc<Self>) {
+        let Some(world) = self.world_gen_context.world() else {
+            return;
+        };
         self.propagate_queued_light_changes();
 
         let mut finalized = Vec::new();
@@ -141,11 +150,8 @@ impl ChunkMap {
                 let is_dirty = holder
                     .try_chunk(ChunkStatus::StructureStarts)
                     .is_some_and(Chunk::is_dirty);
-                let has_save_pending_entities = self
-                    .world_gen_context
-                    .world()
-                    .entity_manager()
-                    .has_save_pending_for_chunk(*pos);
+                let has_save_pending_entities =
+                    world.entity_manager().has_save_pending_for_chunk(*pos);
 
                 if is_dirty || has_save_pending_entities {
                     let save_dependency = holder.add_save_dependency();
@@ -166,7 +172,6 @@ impl ChunkMap {
             });
         }
 
-        let world = self.world_gen_context.world();
         for (pos, holder, has_chunk) in finalized {
             let cleared = if has_chunk {
                 holder.try_chunk(ChunkStatus::Empty).map_or_else(
@@ -223,6 +228,14 @@ impl ChunkMap {
     )]
     pub async fn save_all_chunks(self: &Arc<Self>) -> io::Result<usize> {
         let mut saved_count = 0;
+        let Some(world) = self.world_gen_context.world() else {
+            // Without the world its chunks' entities are gone, and saving the blocks alone
+            // would lose them; only flush what is already written.
+            if let Err(e) = self.storage.close_all().await {
+                tracing::error!("Failed to close region files: {e}");
+            }
+            return Ok(saved_count);
+        };
 
         self.flush_queued_light_changes_for_save().await;
 
@@ -256,7 +269,6 @@ impl ChunkMap {
                 let Some(status) = holder.published_status() else {
                     continue;
                 };
-                let world = self.world_gen_context.world();
                 let runtime_entities = world
                     .entity_manager()
                     .get_saveable_entities_for_chunk(chunk_pos);
@@ -280,7 +292,6 @@ impl ChunkMap {
 
             let mut prepared = prepared;
             let handled_runtime_entity_ids = mem::take(&mut prepared.handled_runtime_entity_ids);
-            let world = self.world_gen_context.world();
             let _save_dependency = holder.add_save_dependency();
             match self
                 .storage
@@ -302,7 +313,6 @@ impl ChunkMap {
             }
         }
 
-        let world = self.world_gen_context.world();
         let covered_chunk_positions = covered_chunk_positions.into_iter().collect::<Vec<_>>();
         let unsaved_entities = world
             .entity_manager()

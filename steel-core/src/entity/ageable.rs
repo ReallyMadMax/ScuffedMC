@@ -17,7 +17,7 @@ use crate::entity::{
     AgeableMobGroupData, ENTITIES, Entity, EntitySpawnReason, Mob, SharedEntity, SpawnGroupData,
 };
 use crate::player::Player;
-use crate::world::{DifficultyInstance, World};
+use crate::world::{DifficultyInstance, ServerLevelAccessor, World};
 
 const BABY_START_AGE: i32 = -24_000;
 const AGE_LOCK_COOLDOWN_TICKS: i32 = 40;
@@ -160,9 +160,14 @@ pub trait AgeableMob: Mob {
         }
     }
 
+    /// Whether this kind of mob has a baby stage (vanilla `canBeABaby`).
+    fn can_be_a_baby(&self) -> bool {
+        true
+    }
+
     /// Returns whether this ageable mob is a baby.
     fn is_baby(&self) -> bool {
-        self.get_age() < 0
+        self.can_be_a_baby() && self.get_age() < 0
     }
 
     /// Extra age credited by forced growth, reapplied once natural age reaches zero.
@@ -234,25 +239,23 @@ pub trait AgeableMob: Mob {
     /// Runs vanilla `AgeableMob.finalizeSpawn`, then delegates to `Mob.finalizeSpawn`.
     fn finalize_spawn_ageable_mob(
         &self,
-        world: &Arc<World>,
+        level: &dyn ServerLevelAccessor,
         difficulty: DifficultyInstance,
         spawn_reason: EntitySpawnReason,
         group_data: Option<SpawnGroupData>,
     ) -> Option<SpawnGroupData> {
-        let mut group_data = match group_data {
-            Some(SpawnGroupData::AgeableMob(group_data)) => group_data,
-            None => AgeableMobGroupData::with_should_spawn_baby(true),
-        };
-        if group_data.finalize_ageable_spawn(rand::random::<f32>) {
+        let mut group_data = group_data.unwrap_or(SpawnGroupData::AgeableMob(
+            AgeableMobGroupData::with_should_spawn_baby(true),
+        ));
+        // Vanilla's cast to `AgeableMobGroupData` would throw for other group data; no
+        // spawner mixes them.
+        if let Some(ageable) = group_data.ageable_mut()
+            && ageable.finalize_ageable_spawn(rand::random::<f32>)
+        {
             self.set_age(self.get_baby_start_age());
         }
 
-        self.finalize_spawn_mob_base(
-            world,
-            difficulty,
-            spawn_reason,
-            Some(SpawnGroupData::AgeableMob(group_data)),
-        )
+        self.finalize_spawn_mob_base(level, difficulty, spawn_reason, Some(group_data))
     }
 
     /// Toggles this baby mob's age lock when fed a golden dandelion, preventing further growth while locked.
@@ -357,15 +360,21 @@ pub trait AgeableMob: Mob {
         }
     }
 
-    /// Saves vanilla ageable mob fields.
+    /// Saves vanilla ageable mob fields, which mobs without a baby stage omit.
     fn save_ageable_mob(&self, nbt: &mut NbtCompound) {
+        if !self.can_be_a_baby() {
+            return;
+        }
         nbt.insert("Age", self.get_age());
         nbt.insert("ForcedAge", self.forced_age());
         nbt.insert("AgeLocked", i8::from(self.is_age_locked()));
     }
 
-    /// Loads vanilla ageable mob fields.
+    /// Loads vanilla ageable mob fields, which mobs without a baby stage ignore.
     fn load_ageable_mob(&self, nbt: BorrowedNbtCompoundView<'_, '_>) {
+        if !self.can_be_a_baby() {
+            return;
+        }
         self.set_age(nbt.int_value("Age").unwrap_or(0));
         self.set_forced_age(nbt.int_value("ForcedAge").unwrap_or(0));
         self.set_age_locked(nbt.byte_value("AgeLocked").is_some_and(|value| value != 0));

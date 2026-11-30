@@ -58,6 +58,8 @@ struct AreaEffectCloudState {
     radius_on_use: f32,
     radius_per_tick: f32,
     owner: Option<EntityReference>,
+    /// Vanilla `customParticle`: shown in place of the potion-colored effect particle.
+    custom_particle: Option<ParticleData>,
 }
 
 impl AreaEffectCloudState {
@@ -73,6 +75,7 @@ impl AreaEffectCloudState {
             radius_on_use: 0.0,
             radius_per_tick: 0.0,
             owner: None,
+            custom_particle: None,
         }
     }
 }
@@ -149,17 +152,39 @@ impl AreaEffectCloudEntity {
         self.update_particle(color);
     }
 
+    /// Vanilla `addEffect`: adds one custom effect to the cloud's potion contents.
+    pub fn add_effect(&self, effect: RegistryMobEffectInstance) {
+        let contents = self.state.lock().potion_contents.clone();
+        self.set_potion_contents(contents.with_effect_added(effect));
+    }
+
+    /// Vanilla `setCustomParticle`: shows `particle` instead of the potion color.
+    pub fn set_custom_particle(&self, particle: ParticleData) {
+        self.state.lock().custom_particle = Some(particle);
+        let color = self.state.lock().potion_contents.get_color();
+        self.update_particle(color);
+    }
+
     /// Sets the duration scale applied to the potion's effects.
     pub fn set_potion_duration_scale(&self, scale: f32) {
         self.state.lock().potion_duration_scale = scale;
     }
 
+    /// Vanilla `updateParticle`: the custom particle, or the potion color.
     fn update_particle(&self, potion_color: i32) {
-        let color = RgbColor::new(potion_color).with_alpha(u8::MAX);
-        self.entity_data.lock().particle.set(ParticleData::new(
-            &vanilla_particle_types::ENTITY_EFFECT,
-            ColorParticleOption::new(color),
-        ));
+        let particle = self
+            .state
+            .lock()
+            .custom_particle
+            .clone()
+            .unwrap_or_else(|| {
+                let color = RgbColor::new(potion_color).with_alpha(u8::MAX);
+                ParticleData::new(
+                    &vanilla_particle_types::ENTITY_EFFECT,
+                    ColorParticleOption::new(color),
+                )
+            });
+        self.entity_data.lock().particle.set(particle);
     }
 
     /// Returns the duration in ticks, or `-1` for a cloud that never expires.

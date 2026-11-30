@@ -1,4 +1,5 @@
-use crate::loot::LOOT_TABLES;
+use crate::block_entity::BlockEntity;
+use crate::loot::{DynamicDrops, LOOT_TABLES};
 use std::{borrow::Cow, ptr};
 use steel_utils::Identifier;
 
@@ -447,6 +448,11 @@ impl World {
                 if let Some(radius) = context.explosion_radius() {
                     ctx = ctx.with_explosion(radius);
                 }
+                let dynamic_drops = BlockDynamicDrops {
+                    state,
+                    block_entity: block_entity.as_deref(),
+                };
+                ctx = ctx.with_dynamic_drops(&dynamic_drops);
 
                 loot_table.get_random_items(&mut ctx)
             })
@@ -632,6 +638,20 @@ impl World {
     #[must_use]
     pub(crate) const fn entity_manager(&self) -> &WorldEntityManager {
         &self.entity_manager
+    }
+}
+
+/// The dynamic drops a block's behavior registers for its loot evaluation.
+struct BlockDynamicDrops<'a> {
+    state: BlockStateId,
+    block_entity: Option<&'a dyn BlockEntity>,
+}
+
+impl DynamicDrops for BlockDynamicDrops<'_> {
+    fn add_dynamic_drops(&self, name: &Identifier, output: &mut dyn FnMut(ItemStack)) {
+        BLOCK_BEHAVIORS
+            .get_behavior(self.state.get_block())
+            .add_dynamic_drops(self.state, self.block_entity, name, output);
     }
 }
 

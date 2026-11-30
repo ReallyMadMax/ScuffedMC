@@ -96,7 +96,12 @@ pub(super) fn crop_growth_speed(
     }
 }
 
-pub(crate) trait CropLike {
+/// Vanilla `CropBlock`: the crops' shared ageing and growth.
+#[expect(
+    missing_docs,
+    reason = "the methods mirror vanilla `CropBlock` one to one"
+)]
+pub trait CropLike {
     fn block(&self) -> BlockRef;
     fn age_property(&self) -> &IntProperty;
     fn max_age(&self) -> u8;
@@ -282,6 +287,10 @@ impl<T: CropLike + Bonemealable + Send + Sync> BlockBehavior for T {
     }
 
     fn as_bonemealable(&self) -> Option<&dyn Bonemealable> {
+        Some(self)
+    }
+
+    fn as_crop_block(&self) -> Option<&dyn CropLike> {
         Some(self)
     }
 

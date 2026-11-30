@@ -146,8 +146,9 @@ impl ChunkMap {
         if old != Some(level) {
             chunk_holder.update_highest_allowed_status(Some(level));
         }
-        if chunk_holder.try_chunk(ChunkStatus::Empty).is_some() {
-            let world = self.world_gen_context.world();
+        if chunk_holder.try_chunk(ChunkStatus::Empty).is_some()
+            && let Some(world) = self.world_gen_context.world()
+        {
             world.on_entity_chunk_loaded(pos);
             world.update_entity_chunk_visibility(pos, chunk_holder.entity_visibility());
         }
@@ -174,9 +175,10 @@ impl ChunkMap {
         chunk_holder.wake_all_watchers();
 
         // Clean up POI data for this chunk column
-        let world = self.world_gen_context.world();
-        world.on_entity_chunk_unload_start(pos);
-        world.poi_storage.lock().remove_chunk(pos);
+        if let Some(world) = self.world_gen_context.world() {
+            world.on_entity_chunk_unload_start(pos);
+            world.poi_storage.lock().remove_chunk(pos);
+        }
 
         if let Some(chunk) = chunk_holder.try_full_chunk() {
             chunk.suspend_block_entities(chunk_holder);
@@ -317,10 +319,9 @@ impl ChunkMap {
             true
         });
 
-        if let Err(error) = self
-            .world_gen_context
-            .world()
-            .reconcile_active_scheduled_tick_chunks(block.iter().map(|chunk| chunk.pos))
+        if let Some(world) = self.world_gen_context.world()
+            && let Err(error) =
+                world.reconcile_active_scheduled_tick_chunks(block.iter().map(|chunk| chunk.pos))
         {
             panic!(
                 "Full chunk scheduled-tick ownership invariant failed during ticking snapshot rebuild: {error:?}"
@@ -441,7 +442,9 @@ impl ChunkMap {
         &self,
         candidates: &[TickingReadinessCandidate],
     ) -> bool {
-        let world = self.world_gen_context.world();
+        let Some(world) = self.world_gen_context.world() else {
+            return false;
+        };
         let mut snapshot_changed = false;
         for candidate in candidates {
             let current = candidate.holder.ticking_readiness_snapshot().readiness();
@@ -481,7 +484,9 @@ impl ChunkMap {
         };
         self.update_pending_readiness(&candidates);
 
-        let world = self.world_gen_context.world();
+        let Some(world) = self.world_gen_context.world() else {
+            return result;
+        };
         for candidate in &candidates {
             let current = candidate.holder.ticking_readiness_snapshot().readiness();
             if current >= candidate.target {
@@ -558,7 +563,9 @@ impl ChunkMap {
     }
 
     pub(super) fn clear_all_ticking_readiness(&self) {
-        let world = self.world_gen_context.world();
+        let Some(world) = self.world_gen_context.world() else {
+            return;
+        };
         self.chunks.iter_sync(|pos, holder| {
             if holder
                 .transition_ticking_readiness(TickingReadiness::Unready)

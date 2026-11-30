@@ -7,6 +7,7 @@ use crate::{
     inventory::{
         click::{Click, MouseButton},
         container::Container as _,
+        lock::ContainerId,
         menu::Menu,
     },
     player::Player,
@@ -366,4 +367,65 @@ fn partial_result_overflow_is_discarded() {
         |entity| entity.entity_type() == &vanilla_entities::ITEM,
     );
     assert!(dropped.is_empty());
+}
+
+#[test]
+fn only_input_changes_create_the_result_again() {
+    const ADDITION_SLOT: usize = 1;
+    const FIRST_MAIN_SLOT: usize = 3;
+    let (_world, player, _pos, mut menu) = test_anvil("anvil_menu_change_notifications");
+    player.restore_game_modes(GameType::Creative, None);
+    let Some(kind) = menu.kind().downcast_ref::<AnvilKind>() else {
+        panic!("anvil builder should create an anvil menu");
+    };
+    let (input_container, result_container) = (
+        Arc::clone(&kind.input_container),
+        Arc::clone(&kind.result_container),
+    );
+    input_container
+        .lock()
+        .set_item(0, ItemStack::new(&vanilla_items::STONE));
+    menu.set_item_name("Renamed", &player);
+    assert!(
+        result_container
+            .lock()
+            .get_item(0)
+            .is(&vanilla_items::STONE)
+    );
+    // Like a stack vanilla changes in place, this tells the menu nothing.
+    *input_container.lock().get_item_mut(0) = ItemStack::new(&vanilla_items::DIRT);
+    let click = |menu: &mut Menu, slot| {
+        menu.clicked(
+            Click::Pickup {
+                slot,
+                button: MouseButton::Left,
+            },
+            &player,
+        );
+    };
+
+    click(&mut menu, FIRST_MAIN_SLOT);
+    assert!(
+        result_container
+            .lock()
+            .get_item(0)
+            .is(&vanilla_items::STONE)
+    );
+
+    // Vanilla creates the result for input changes only, not for the player
+    // inventory a bundle reports.
+    menu.slots_changed(ContainerId::from_arc(&player.inventory), &player);
+    assert!(
+        result_container
+            .lock()
+            .get_item(0)
+            .is(&vanilla_items::STONE)
+    );
+
+    // An empty-handed click on the empty addition slot changes nothing, but vanilla
+    // `Slot.setChanged` still reaches `slotsChanged`.
+    click(&mut menu, ADDITION_SLOT);
+    let result = result_container.lock().get_item(0).clone();
+    assert!(result.is(&vanilla_items::DIRT));
+    assert!(result.has(CUSTOM_NAME));
 }

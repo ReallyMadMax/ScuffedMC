@@ -1,3 +1,6 @@
+use glam::IVec3;
+use steel_utils::BoundingBox;
+
 use super::super::*;
 
 impl World {
@@ -84,6 +87,70 @@ impl World {
                     .expect("Full chunk scheduled-tick ownership invariant failed")
             })
             .unwrap_or(false)
+    }
+
+    /// Returns the scheduled block ticks inside `area`: the ones selected for the current tick
+    /// followed by those still queued in the area's loaded chunks (`LevelTicks.copyAreaFrom`'s
+    /// source set).
+    fn scheduled_block_ticks_in(&self, area: &BoundingBox) -> Vec<super::BlockTick> {
+        let in_area = |tick: &super::BlockTick| area.contains_blockpos(tick.pos);
+        let mut ticks: Vec<super::BlockTick> = self
+            .scheduled_block_ticks_this_tick
+            .lock()
+            .as_ref()
+            .cloned()
+            .map_or_else(Vec::new, |batch| {
+                batch.ticks().iter().copied().filter(in_area).collect()
+            });
+        let min_chunk = Self::chunk_pos_for_block(BlockPos(area.min_corner()));
+        let max_chunk = Self::chunk_pos_for_block(BlockPos(area.max_corner()));
+        for chunk_x in min_chunk.0.x..=max_chunk.0.x {
+            for chunk_z in min_chunk.0.y..=max_chunk.0.y {
+                let queued = self
+                    .chunk_map
+                    .with_full_chunk(ChunkPos::new(chunk_x, chunk_z), |chunk| {
+                        chunk.live_block_ticks_matching(in_area).unwrap_or_default()
+                    });
+                ticks.extend(queued.unwrap_or_default());
+            }
+        }
+        ticks
+    }
+
+    /// Copies the scheduled block ticks of `source` inside `area` into this world, moved by
+    /// `offset`, as `LevelTicks.copyAreaFrom` does for `/clone`.
+    ///
+    /// Trigger times are copied as stored, even across worlds with different game times. Sub-tick
+    /// orders are rebased past the copied source ticks' own maximum, keeping their relative
+    /// order; this does not order them after ticks already scheduled in this world.
+    pub(crate) fn copy_scheduled_block_ticks_from(
+        &self,
+        source: &World,
+        area: &BoundingBox,
+        offset: IVec3,
+    ) {
+        let ticks = source.scheduled_block_ticks_in(area);
+        let Some(min_order) = ticks.iter().map(|tick| tick.sub_tick_order).min() else {
+            return;
+        };
+        let max_order = ticks
+            .iter()
+            .map(|tick| tick.sub_tick_order)
+            .max()
+            .unwrap_or(min_order);
+        for tick in ticks {
+            let pos = tick.pos.offset(offset.x, offset.y, offset.z);
+            self.chunk_map
+                .with_full_chunk(Self::chunk_pos_for_block(pos), |chunk| {
+                    chunk.schedule_block_tick(
+                        pos,
+                        tick.tick_type,
+                        tick.trigger_tick,
+                        tick.priority,
+                        tick.sub_tick_order - min_order + max_order + 1,
+                    );
+                });
+        }
     }
 
     pub(crate) fn register_full_chunk_ticks(

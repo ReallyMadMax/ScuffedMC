@@ -2,7 +2,7 @@
 
 use crate::player::player_inventory::Prediction;
 use std::str::FromStr;
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
@@ -42,7 +42,7 @@ use crate::entity::{
 };
 use crate::physics::MoveResult;
 use crate::player::Player;
-use crate::world::{DifficultyInstance, World};
+use crate::world::{DifficultyInstance, ServerLevelAccessor, World};
 
 const COW_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
     [EntityAttachmentPoint::new(0.0, 0.75, 0.0)];
@@ -438,7 +438,7 @@ impl Mob for CowEntity {
         PathfinderMob::tick_pathfinder_path_navigation(self);
     }
 
-    fn custom_server_ai_step(&self) {
+    fn custom_server_ai_step(&self, _entity: &SharedEntity) {
         Animal::custom_server_ai_step_animal(self);
     }
 
@@ -448,12 +448,12 @@ impl Mob for CowEntity {
 
     fn finalize_spawn(
         &self,
-        world: &Arc<World>,
+        level: &dyn ServerLevelAccessor,
         difficulty: DifficultyInstance,
         spawn_reason: EntitySpawnReason,
         group_data: Option<SpawnGroupData>,
     ) -> Option<SpawnGroupData> {
-        let biome = world.biome_at(self.block_position());
+        let biome = level.biome_at(self.block_position());
         let (variant, sound_variant) = {
             let mut random = LegacyRandom::from_seed(rand::random());
             let variant = biome.and_then(|biome| {
@@ -473,7 +473,7 @@ impl Mob for CowEntity {
             self.set_sound_variant(sound_variant);
         }
 
-        self.finalize_spawn_ageable_mob(world, difficulty, spawn_reason, group_data)
+        self.finalize_spawn_ageable_mob(level, difficulty, spawn_reason, group_data)
     }
 
     fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {

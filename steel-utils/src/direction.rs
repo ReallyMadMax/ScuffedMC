@@ -52,6 +52,19 @@ impl Direction {
         }
     }
 
+    /// Vanilla `Direction.get2DDataValue()`: South=0, West=1, North=2, East=3, and
+    /// `-1` for up and down.
+    #[must_use]
+    pub const fn get_2d_data_value(self) -> i32 {
+        match self {
+            Direction::Down | Direction::Up => -1,
+            Direction::South => 0,
+            Direction::West => 1,
+            Direction::North => 2,
+            Direction::East => 3,
+        }
+    }
+
     /// Vanilla `Direction.from3DDataValue(int)`.
     /// Uses Java remainder semantics (toward zero) then absolute value
     /// `BY_3D_DATA`[Mth.abs(data % 6)].

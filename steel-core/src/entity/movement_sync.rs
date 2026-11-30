@@ -713,6 +713,12 @@ impl ServerEntityMovementSyncState {
         }
     }
 
+    /// Vanilla `ServerEntity.tickCount`: passes recorded since tracking started.
+    #[must_use]
+    pub const fn tick_count(&self) -> i32 {
+        self.tick_count
+    }
+
     /// Selects packets for a vanilla `ServerEntity.sendChanges` movement pass.
     #[must_use]
     pub fn record_send_changes(

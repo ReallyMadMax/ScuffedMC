@@ -28,6 +28,7 @@ mod block;
 pub mod blocks;
 mod consume_effect;
 mod context;
+pub mod dispense;
 pub mod fluid;
 mod item;
 pub(crate) mod item_utils;
@@ -240,6 +241,12 @@ pub fn init_behaviors() {
         let mut item_behaviors = ItemBehaviorRegistry::new();
         register_item_behaviors(&mut item_behaviors);
         item_behaviors
+    });
+
+    dispense::DISPENSE_BEHAVIORS.0.get_or_init(|| {
+        let mut dispense_behaviors = dispense::DispenseBehaviorRegistry::new();
+        dispense::register_dispense_behaviors(&mut dispense_behaviors);
+        dispense_behaviors
     });
 
     CONSUME_EFFECT_BEHAVIORS.0.get_or_init(|| {

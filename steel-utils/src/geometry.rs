@@ -619,6 +619,23 @@ impl Aabb<DVec3, BlockLocal> {
 }
 
 impl Aabb<DVec3, World> {
+    /// Creates the box covering every full block from `a` to `b`, both included.
+    ///
+    /// Vanilla equivalent: `AABB.encapsulatingFullBlocks(pos0, pos1)`.
+    #[must_use]
+    pub fn encapsulating_full_blocks(a: BlockPos, b: BlockPos) -> Self {
+        let min = BlockPos::min(a, b);
+        let max = BlockPos::max(a, b);
+        Self::new(
+            f64::from(min.x()),
+            f64::from(min.y()),
+            f64::from(min.z()),
+            f64::from(max.x() + 1),
+            f64::from(max.y() + 1),
+            f64::from(max.z() + 1),
+        )
+    }
+
     /// Creates an entity bounding box centered on X/Z and using `y` as feet.
     #[must_use]
     pub fn entity_box(x: f64, y: f64, z: f64, half_width: f64, height: f64) -> Self {

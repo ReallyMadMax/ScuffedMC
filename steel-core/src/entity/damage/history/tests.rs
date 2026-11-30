@@ -6,7 +6,7 @@ use std::sync::{
 use glam::DVec3;
 use steel_registry::{entity_type::EntityTypeRef, vanilla_damage_types, vanilla_entities};
 
-use super::{DamageHistory, DamageSource};
+use super::{DamageHistory, DamageSource, MAX_DAMAGE_SOURCE_AGE_TICKS};
 use crate::entity::{Entity, EntityBase, SharedEntity};
 use crate::test_support::{TestEntity, advance_test_game_time_to, fresh_test_world};
 
@@ -68,10 +68,28 @@ fn age_expiry_unlocks_records_before_destroying_retained_entities() {
         &world.game_time,
     );
 
-    advance_test_game_time_to(world, 40);
+    advance_test_game_time_to(world, 41);
+    history.expire();
+    assert!(
+        victim
+            .base()
+            .damage_history()
+            .last_damage_source()
+            .is_none(),
+        "vanilla's default read forgets sources older than forty ticks"
+    );
+    assert!(
+        victim
+            .base()
+            .damage_history()
+            .last_damage_source_within(MAX_DAMAGE_SOURCE_AGE_TICKS)
+            .is_some(),
+        "a longer read still sees it"
+    );
+    advance_test_game_time_to(world, MAX_DAMAGE_SOURCE_AGE_TICKS);
     history.expire();
     assert!(!dropped.load(Ordering::Relaxed));
-    advance_test_game_time_to(world, 41);
+    advance_test_game_time_to(world, MAX_DAMAGE_SOURCE_AGE_TICKS + 1);
     history.expire();
     assert!(dropped.load(Ordering::Relaxed));
     assert!(

@@ -2,39 +2,74 @@
 
 use steel_registry::data_components::vanilla_components::{BANNER_PATTERNS, WRITTEN_BOOK_CONTENT};
 use steel_registry::recipe::{
-    CraftingInput, CraftingRecipe, PositionedCraftingInput, TypedRecipeRef, vanilla_recipe_types,
+    CraftingInput, CraftingRecipe, MapRecipeData, PositionedCraftingInput, TypedRecipeRef,
+    vanilla_recipe_types,
 };
 use steel_registry::{REGISTRY, item_stack::ItemStack};
 
+use crate::behavior::items::MapItem;
 use crate::inventory::container::CraftingContainer;
+use crate::world::World;
 
 use super::container::Container;
 
 /// Typed reference to one registered crafting recipe.
 pub type CraftingRecipeRef = TypedRecipeRef<CraftingRecipe, CraftingInput>;
 
-/// Updates a result container from the first matching crafting recipe.
-pub fn slot_changed_crafting_grid<R: Container>(crafting: &CraftingContainer, result: &mut R) {
+/// Updates a result container from the first matching crafting recipe in `world`.
+pub fn slot_changed_crafting_grid<R: Container>(
+    crafting: &CraftingContainer,
+    world: &World,
+    result: &mut R,
+) {
     result.set_item(
         0,
-        assemble_for_container(crafting).unwrap_or_else(ItemStack::empty),
+        assemble_for_container(crafting, world).unwrap_or_else(ItemStack::empty),
     );
+}
+
+/// Attaches the saved map data vanilla's crafting matchers read from the level
+/// (`MapExtendingRecipe.matches`) to every input slot showing a map of `world`.
+#[must_use]
+pub fn with_saved_map_data(input: CraftingInput, world: &World) -> CraftingInput {
+    let maps: Vec<_> = input
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, stack)| {
+            let data = MapItem::get_saved_data(stack, world)?;
+            let scale = data.lock().scale();
+            Some((slot, MapRecipeData { scale }))
+        })
+        .collect();
+    maps.into_iter()
+        .fold(input, |input, (slot, data)| input.with_map_data(slot, data))
+}
+
+/// The crafting grid's positioned input, matched in `world`.
+fn positioned_input(crafting: &CraftingContainer, world: &World) -> PositionedCraftingInput {
+    let mut positioned = crafting.as_positioned_input();
+    positioned.input = with_saved_map_data(positioned.input, world);
+    positioned
+}
+
+fn find_match(input: &CraftingInput) -> Option<CraftingRecipeRef> {
+    REGISTRY
+        .recipes
+        .find_match(&vanilla_recipe_types::CRAFTING, input)
 }
 
 /// Finds the first crafting recipe in deterministic registry order.
 #[must_use]
-pub fn find_recipe(crafting: &CraftingContainer) -> Option<CraftingRecipeRef> {
-    let positioned = crafting.as_positioned_input();
-    REGISTRY
-        .recipes
-        .find_match(&vanilla_recipe_types::CRAFTING, &positioned.input)
+pub fn find_recipe(crafting: &CraftingContainer, world: &World) -> Option<CraftingRecipeRef> {
+    find_match(&positioned_input(crafting, world).input)
 }
 
 /// Finds and interprets the output for the current crafting container.
 #[must_use]
-pub fn assemble_for_container(crafting: &CraftingContainer) -> Option<ItemStack> {
-    let positioned = crafting.as_positioned_input();
-    let recipe = find_recipe(crafting)?;
+pub fn assemble_for_container(crafting: &CraftingContainer, world: &World) -> Option<ItemStack> {
+    let positioned = positioned_input(crafting, world);
+    let recipe = find_match(&positioned.input)?;
     Some(recipe.data().assemble(&positioned.input))
 }
 
@@ -43,11 +78,17 @@ pub fn assemble_for_container(crafting: &CraftingContainer) -> Option<ItemStack>
 #[must_use]
 pub fn get_remaining_items(
     crafting: &CraftingContainer,
+    world: &World,
 ) -> Option<(Vec<ItemStack>, PositionedCraftingInput)> {
-    let positioned = crafting.as_positioned_input();
-    let recipe = find_recipe(crafting)?;
-    let mut remainders: Vec<_> = positioned
-        .input
+    let positioned = positioned_input(crafting, world);
+    let recipe = find_match(&positioned.input)?;
+    Some((remaining_items_for(recipe, &positioned.input), positioned))
+}
+
+/// Vanilla `CraftingRecipe.getRemainingItems`: one remainder per slot of `input`.
+#[must_use]
+pub fn remaining_items_for(recipe: CraftingRecipeRef, input: &CraftingInput) -> Vec<ItemStack> {
+    let mut remainders: Vec<_> = input
         .items
         .iter()
         .map(|stack| {
@@ -61,7 +102,7 @@ pub fn get_remaining_items(
 
     match recipe.data() {
         CraftingRecipe::BannerDuplicate(_) => {
-            for (slot, stack) in positioned.input.items.iter().enumerate() {
+            for (slot, stack) in input.items.iter().enumerate() {
                 if remainders[slot].is_empty()
                     && stack
                         .get(BANNER_PATTERNS)
@@ -72,7 +113,7 @@ pub fn get_remaining_items(
             }
         }
         CraftingRecipe::BookCloning(_) => {
-            for (slot, stack) in positioned.input.items.iter().enumerate() {
+            for (slot, stack) in input.items.iter().enumerate() {
                 if remainders[slot].is_empty() && stack.has(WRITTEN_BOOK_CONTENT) {
                     remainders[slot] = stack.copy_with_count(1);
                     break;
@@ -82,7 +123,7 @@ pub fn get_remaining_items(
         _ => {}
     }
 
-    Some((remainders, positioned))
+    remainders
 }
 
 #[cfg(test)]

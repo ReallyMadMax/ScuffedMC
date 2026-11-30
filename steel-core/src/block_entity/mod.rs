@@ -23,11 +23,11 @@
 //! let entity = BLOCK_ENTITIES.create(block_entity_type, pos, state);
 //! ```
 
-pub(crate) mod block_state_nbt;
 mod components;
 mod container_openers_counter;
 mod container_properties;
 pub mod entities;
+pub(crate) mod player_detector;
 mod randomizable_container;
 mod registry;
 mod storage;
@@ -321,11 +321,13 @@ impl BlockEntityBase {
         *self.components.write() = components;
     }
 
-    fn stored_components(&self) -> DataComponentMap {
+    /// The components stored outside the entity's own fields (vanilla `components()`).
+    pub(crate) fn stored_components(&self) -> DataComponentMap {
         self.components.read().clone()
     }
 
-    fn set_components(&self, components: DataComponentMap) {
+    /// Replaces the stored components (vanilla `setComponents`).
+    pub(crate) fn set_components(&self, components: DataComponentMap) {
         *self.components.write() = components;
     }
 

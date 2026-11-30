@@ -8,10 +8,12 @@
 
 use std::sync::Arc;
 
+use smallvec::{SmallVec, smallvec};
+
 use crate::inventory::container::{CraftingContainer, ResultContainer};
 use crate::inventory::prelude::*;
 use crate::inventory::slots::CraftingHandler;
-use crate::player::player_inventory::PlayerInventory;
+use crate::player::player_inventory::{PlayerInventory, Prediction};
 use steel_registry::item_stack::ItemStack;
 use steel_registry::vanilla_blocks;
 use steel_registry::vanilla_menu_types;
@@ -36,7 +38,7 @@ pub fn crafting(inventory: Shared<PlayerInventory>, container_id: u8, block_pos:
     let grid = builder.section_all(crafting_container);
     let player = builder.player_inventory(&inventory);
 
-    builder.route(result, player.all(), FillDirection::Backward);
+    // The result slot shift-clicks through `CraftingKind::quick_move`.
     builder.route(grid, player.all(), FillDirection::Forward);
     builder.route(
         player.main(),
@@ -53,6 +55,7 @@ pub fn crafting(inventory: Shared<PlayerInventory>, container_id: u8, block_pos:
     builder.build(CraftingKind {
         result_container,
         result,
+        player,
         block_pos,
         handler,
     })
@@ -64,6 +67,7 @@ pub struct CraftingKind {
     result_container: Shared<ResultContainer>,
     /// The result (slot 0).
     result: Section,
+    player: PlayerInventorySections,
     /// The crafting table block position.
     block_pos: BlockPos,
     handler: CraftingHandler,
@@ -96,13 +100,42 @@ impl MenuKind for CraftingKind {
         self.result_container.lock().set_item(0, ItemStack::empty());
     }
 
+    fn listened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+        smallvec![self.handler.crafting_id()]
+    }
+
     fn slots_changed(
         &mut self,
         _behavior: &mut MenuBehavior,
         guard: &mut ContainerLockGuard,
-        _player: &Player,
+        _container: ContainerId,
+        player: &Player,
     ) {
-        self.handler.update_result(guard);
+        self.handler.update_result(guard, player);
+    }
+
+    /// Vanilla `CraftingMenu.quickMoveStack` for the result slot, which drops
+    /// what does not fit. Other slots use the route table.
+    fn quick_move(
+        &mut self,
+        behavior: &mut MenuBehavior,
+        guard: &mut ContainerLockGuard,
+        slot_index: usize,
+        player: &Player,
+    ) -> Option<ItemStack> {
+        if !self.result.contains(slot_index) {
+            return None;
+        }
+        let Some((clicked, remaining)) =
+            behavior.quick_move_crafted_result(guard, slot_index, self.player.all(), player)
+        else {
+            return Some(ItemStack::empty());
+        };
+        if !remaining.is_empty() {
+            let _ =
+                guard.run_unlocked(|| player.drop_item(remaining, false, Prediction::Predicted));
+        }
+        Some(clicked)
     }
 }
 

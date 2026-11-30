@@ -43,6 +43,37 @@ pub struct PlacedFeatureData {
     pub placement: Vec<PlacementModifier>,
 }
 
+impl ConfiguredFeatureRef {
+    /// The referenced feature's typed configuration.
+    #[must_use]
+    pub fn kind(&self) -> &ConfiguredFeatureKind {
+        match self {
+            Self::Reference(entry) => &entry.kind,
+            Self::Inline(kind) => kind,
+        }
+    }
+}
+
+impl PlacedFeatureRef {
+    /// The referenced placed feature's data.
+    #[must_use]
+    pub fn data(&self) -> &PlacedFeatureData {
+        match self {
+            Self::Reference(entry) => &entry.data,
+            Self::Inline(data) => data,
+        }
+    }
+}
+
+impl PlacedFeatureData {
+    /// Vanilla `PlacedFeature.getFeatures`: this placed feature's configured feature,
+    /// then every feature nested inside it.
+    pub fn for_each_feature<'a, F: FnMut(&'a ConfiguredFeatureRef)>(&'a self, visit: &mut F) {
+        visit(&self.feature);
+        self.feature.kind().for_each_sub_feature(visit);
+    }
+}
+
 /// A configured feature kind with its typed configuration.
 #[derive(Debug, Clone)]
 #[expect(
@@ -128,6 +159,38 @@ pub enum ConfiguredFeatureKind {
     WaterloggedVegetationPatch(VegetationPatchConfiguration),
     WeightedRandomSelector(WeightedRandomFeatureConfiguration),
     WeepingVines,
+}
+
+impl ConfiguredFeatureKind {
+    /// Vanilla `Feature.getSubFeatures`: the features nested in selector and composite
+    /// features, each expanded through `PlacedFeature.getFeatures`.
+    pub fn for_each_sub_feature<'a, F: FnMut(&'a ConfiguredFeatureRef)>(&'a self, visit: &mut F) {
+        match self {
+            Self::RandomSelector(config) => {
+                for weighted in &config.features {
+                    weighted.feature.data().for_each_feature(visit);
+                }
+                config.default.data().for_each_feature(visit);
+            }
+            Self::Overlay { features }
+            | Self::Sequence(CompositeFeatureConfiguration { features })
+            | Self::SimpleRandomSelector(SimpleRandomSelectorConfiguration { features }) => {
+                for feature in features {
+                    feature.data().for_each_feature(visit);
+                }
+            }
+            Self::RandomBooleanSelector(config) => {
+                config.feature_true.data().for_each_feature(visit);
+                config.feature_false.data().for_each_feature(visit);
+            }
+            Self::WeightedRandomSelector(config) => {
+                for weighted in &config.features {
+                    weighted.data.data().for_each_feature(visit);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Block refs decoded from vanilla's single-or-list codec shape at build time.

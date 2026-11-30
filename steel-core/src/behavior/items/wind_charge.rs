@@ -5,15 +5,19 @@ use std::sync::Arc;
 use glam::DVec3;
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
-use steel_registry::{sound_events, vanilla_entities};
+use steel_registry::item_stack::ItemStack;
+use steel_registry::{level_events, sound_events, vanilla_entities};
+use steel_utils::Direction;
 
 use super::throw_projectile::{ThrowParams, throw_projectile};
+use super::{DispenseConfig, ProjectileItem, charge_direction, charge_dispense_config};
 use crate::behavior::context::{InteractionResult, UseItemContext};
 use crate::behavior::item::ItemBehavior;
 use crate::entity::entities::WindChargeEntity;
 use crate::entity::spawn_projectile_from_rotation;
 use crate::entity::{Entity as _, Projectile as _, SharedEntity, next_entity_id};
 use crate::player::Player;
+use crate::world::World;
 
 /// Sound, shoot power and spread used when throwing a wind charge.
 const THROW: ThrowParams = ThrowParams {
@@ -26,11 +30,14 @@ const THROW: ThrowParams = ThrowParams {
 };
 
 /// Behavior for the wind charge item.
-// TODO: Implement the `ProjectileItem` dispenser dispatch.
 #[item_behavior(class = "WindChargeItem")]
 pub struct WindChargeItem;
 
 impl ItemBehavior for WindChargeItem {
+    fn as_projectile_item(&self) -> Option<&dyn ProjectileItem> {
+        Some(self)
+    }
+
     fn use_item(&self, context: &mut UseItemContext) -> InteractionResult {
         throw_projectile(context, &THROW, |world, player, thrown_item| {
             let position = player.position();
@@ -53,5 +60,29 @@ impl ItemBehavior for WindChargeItem {
             )
         });
         InteractionResult::Success
+    }
+}
+
+impl ProjectileItem for WindChargeItem {
+    fn as_projectile(
+        &self,
+        world: &Arc<World>,
+        position: DVec3,
+        _stack: &ItemStack,
+        direction: Direction,
+    ) -> SharedEntity {
+        let wind_charge = WindChargeEntity::new(
+            &vanilla_entities::WIND_CHARGE,
+            next_entity_id(),
+            position,
+            Arc::downgrade(world),
+        );
+        wind_charge.set_velocity(charge_direction(direction));
+        wind_charge.mark_velocity_sync();
+        Arc::new(wind_charge)
+    }
+
+    fn dispense_config(&self) -> DispenseConfig {
+        charge_dispense_config(level_events::SOUND_WIND_CHARGE_SHOOT)
     }
 }

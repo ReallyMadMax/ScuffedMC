@@ -12,6 +12,7 @@ use super::{
     item_predicate::{parse_item_predicate, suggest_item_predicate},
     message::Message,
     nbt::parse_nbt_path,
+    particle::{parse_particle, suggest_particles},
     permission::{PermissionGroupParser, PermissionMetadataParser, PermissionRuleParser},
     profile::{GameProfileParser, GameProfileSuggestionMode},
     score::{parse_int_range, parse_score_holder, suggest_score_holders},
@@ -40,10 +41,11 @@ use steel_protocol::packets::game::{
 use steel_registry::advancement::Advancement;
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::{
-    DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY, REGISTRY, RegistryExt as _,
-    TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY, enchantment::EnchantmentRef,
-    entity_type::EntityTypeRef, item_stack::ItemStack, timeline::TimelineRef,
-    world_clock::WorldClockRef,
+    ATTRIBUTE_REGISTRY, DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY,
+    MOB_EFFECT_REGISTRY, REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
+    attribute::AttributeRef, enchantment::EnchantmentRef, entity_type::EntityTypeRef,
+    item_stack::ItemStack, mob_effect::MobEffectRef, particle_type::ParticleData,
+    timeline::TimelineRef, world_clock::WorldClockRef,
 };
 use steel_utils::{
     Downcast as _, DowncastType, DowncastTypeKey, ErasedType, Identifier,
@@ -348,6 +350,30 @@ impl SteelArgumentType {
         Self::new(DamageTypeParser)
     }
 
+    /// Vanilla `ParticleArgument.particle()`.
+    pub(crate) fn particle() -> Self {
+        Self::new(ParticleParser)
+    }
+
+    /// Vanilla `IdentifierArgument.id()`.
+    pub(crate) fn identifier() -> Self {
+        Self::new(IdentifierParser)
+    }
+
+    /// An identifier suggesting the modifiers already on the `attribute` argument of the
+    /// entity selected by the `target` argument.
+    pub(crate) fn attribute_modifier_id() -> Self {
+        Self::new(AttributeModifierIdParser)
+    }
+
+    pub(crate) fn mob_effect() -> Self {
+        Self::new(MobEffectParser)
+    }
+
+    pub(crate) fn attribute() -> Self {
+        Self::new(AttributeParser)
+    }
+
     pub(crate) fn item_stack() -> Self {
         Self::new(ItemStackParser)
     }
@@ -564,6 +590,14 @@ argument_value_wrapper!(
     "steel:command/value/enchantment"
 );
 argument_value_wrapper!(
+    MobEffectValue(MobEffectRef),
+    "steel:command/value/mob_effect"
+);
+argument_value_wrapper!(
+    AttributeValue(AttributeRef),
+    "steel:command/value/attribute"
+);
+argument_value_wrapper!(
     AdvancementValue(Identifier),
     "steel:command/value/advancement"
 );
@@ -572,6 +606,7 @@ argument_value_wrapper!(
     "steel:command/value/damage_type"
 );
 argument_value_wrapper!(ItemStackValue(ItemStack), "steel:command/value/item_stack");
+argument_value_wrapper!(ParticleValue(ParticleData), "steel:command/value/particle");
 argument_value_wrapper!(
     ComponentValue(TextComponent),
     "steel:command/value/component"
@@ -1174,6 +1209,139 @@ unit_argument_parser!(
     protocol(
         ProtocolArgumentType::Resource {
             identifier: "minecraft:damage_type",
+        },
+        None,
+    )
+);
+unit_argument_parser!(
+    ParticleParser,
+    "steel:command/parser/particle",
+    ParticleValue,
+    parse | reader,
+    _source | { parse_particle(reader).map(ParticleValue) },
+    suggest | _context,
+    builder | {
+        suggest_particles(builder);
+    },
+    protocol(ProtocolArgumentType::Particle, None)
+);
+unit_argument_parser!(
+    IdentifierParser,
+    "steel:command/parser/identifier",
+    IdentifierValue,
+    parse | reader,
+    _source | { parse_identifier(reader).map(IdentifierValue) },
+    suggest | _context,
+    _builder | {},
+    protocol(ProtocolArgumentType::ResourceLocation, None)
+);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AttributeModifierIdParser;
+
+impl_downcast_type!(
+    AttributeModifierIdParser,
+    "steel:command/parser/attribute_modifier_id"
+);
+
+impl SteelArgumentParser for AttributeModifierIdParser {
+    type Value = IdentifierValue;
+
+    fn parse(
+        &self,
+        reader: &mut StringReader<'_>,
+        _source: &dyn CommandArgumentSource,
+    ) -> Result<Self::Value, CommandSyntaxError> {
+        parse_identifier(reader).map(IdentifierValue)
+    }
+
+    fn list_suggestions(
+        &self,
+        context: &dyn SteelArgumentSuggestionContext,
+        builder: &mut SuggestionsBuilder<'_>,
+    ) {
+        let Ok(target) = context.argument("target") else {
+            return;
+        };
+        let Ok(attribute) = context.argument("attribute") else {
+            return;
+        };
+        let (Some(target), Some(attribute)) = (
+            target.downcast_ref::<EntitySelector>(),
+            attribute.downcast_ref::<AttributeValue>(),
+        ) else {
+            return;
+        };
+
+        let modifiers = context
+            .source()
+            .attribute_modifier_suggestions(target, attribute.0);
+        let keys = modifiers
+            .iter()
+            .filter_map(|modifier| modifier.parse::<Identifier>().ok())
+            .collect::<Vec<_>>();
+        suggest_resources(keys.iter(), builder);
+    }
+
+    fn protocol_argument(&self) -> (ProtocolArgumentType, Option<ProtocolSuggestionType>) {
+        (
+            ProtocolArgumentType::ResourceLocation,
+            Some(ProtocolSuggestionType::AskServer),
+        )
+    }
+}
+
+unit_argument_parser!(
+    MobEffectParser,
+    "steel:command/parser/mob_effect",
+    MobEffectValue,
+    parse | reader,
+    _source | {
+        let key = parse_identifier(reader)?;
+        REGISTRY.mob_effects.by_key(&key).map_or_else(
+            || Err(unknown_resource(reader, &key, &MOB_EFFECT_REGISTRY)),
+            |effect| Ok(MobEffectValue(effect)),
+        )
+    },
+    suggest | _context,
+    builder | {
+        suggest_resources(
+            REGISTRY.mob_effects.iter().map(|(_, effect)| &effect.key),
+            builder,
+        );
+    },
+    protocol(
+        ProtocolArgumentType::Resource {
+            identifier: "minecraft:mob_effect",
+        },
+        None,
+    )
+);
+unit_argument_parser!(
+    AttributeParser,
+    "steel:command/parser/attribute",
+    AttributeValue,
+    parse | reader,
+    _source | {
+        let key = parse_identifier(reader)?;
+        REGISTRY.attributes.by_key(&key).map_or_else(
+            || Err(unknown_resource(reader, &key, &ATTRIBUTE_REGISTRY)),
+            |attribute| Ok(AttributeValue(attribute)),
+        )
+    },
+    suggest | _context,
+    builder | {
+        suggest_resources(
+            REGISTRY
+                .attributes
+                .iter()
+                .map(|(_, attribute)| &attribute.key),
+            builder,
+        );
+    },
+    protocol(
+        ProtocolArgumentType::Resource {
+            identifier: "minecraft:attribute",
         },
         None,
     )

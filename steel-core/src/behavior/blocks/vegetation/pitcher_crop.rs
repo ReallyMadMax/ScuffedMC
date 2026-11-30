@@ -27,6 +27,8 @@ use crate::{
     world::{LevelReader, ScheduledTickAccess, World},
 };
 
+use crate::player::Player;
+
 use super::crop_block::{
     ADJACENT_FARMLAND_SPEED_DIVISOR, CROP_GROWTH_CHANCE_BASE, CROWDED_CROP_SPEED_DIVISOR,
     MIN_CROP_LIGHT_LEVEL,
@@ -167,6 +169,20 @@ impl PitcherCropBlock {
 }
 
 impl BlockBehavior for PitcherCropBlock {
+    fn player_will_destroy(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        pos: BlockPos,
+        player: &Player,
+    ) -> BlockStateId {
+        DoublePlantBlock::double_plant_player_will_destroy(state, world, pos, player)
+    }
+
+    fn player_destroy_drop_state(&self, _state: BlockStateId) -> BlockStateId {
+        DoublePlantBlock::double_plant_player_destroy_drop_state()
+    }
+
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
         if self.may_place_on(
             context.world.get_block_state(context.place_pos().below()),

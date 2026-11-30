@@ -1,13 +1,16 @@
 use glam::DVec3;
 use rustc_hash::FxHashMap;
 use steel_math::trig;
-use steel_utils::{DowncastType, DowncastTypeKey, Identifier};
+use steel_utils::{DowncastType, DowncastTypeKey, Identifier, WorldAabb};
 
 use crate::{RegistryTags, blocks::behavior::PushReaction};
 
 const DEFAULT_EYE_HEIGHT_FACTOR: f32 = 0.85;
 
 /// Mob category for spawn classification.
+///
+/// The variant order is vanilla's `MobCategory.values()` order, which natural spawning
+/// iterates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MobCategory {
     Monster,
@@ -21,6 +24,74 @@ pub enum MobCategory {
 }
 
 impl MobCategory {
+    /// Every category, in vanilla `MobCategory.values()` order.
+    pub const ALL: [Self; 8] = [
+        Self::Monster,
+        Self::Creature,
+        Self::Ambient,
+        Self::Axolotls,
+        Self::UndergroundWaterCreature,
+        Self::WaterCreature,
+        Self::WaterAmbient,
+        Self::Misc,
+    ];
+    /// Number of categories.
+    pub const COUNT: usize = Self::ALL.len();
+
+    /// Position of this category in [`Self::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Vanilla serialized name, as used by spawn data keys.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Monster => "monster",
+            Self::Creature => "creature",
+            Self::Ambient => "ambient",
+            Self::Axolotls => "axolotls",
+            Self::UndergroundWaterCreature => "underground_water_creature",
+            Self::WaterCreature => "water_creature",
+            Self::WaterAmbient => "water_ambient",
+            Self::Misc => "misc",
+        }
+    }
+
+    /// Parses a vanilla serialized category name.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|category| category.name() == name)
+    }
+
+    /// Vanilla `getMaxInstancesPerChunk`: the per-chunk mob cap, `-1` for [`Self::Misc`].
+    #[must_use]
+    pub const fn max_instances_per_chunk(self) -> i32 {
+        match self {
+            Self::Monster => 70,
+            Self::Creature => 10,
+            Self::Ambient => 15,
+            Self::Axolotls | Self::UndergroundWaterCreature | Self::WaterCreature => 5,
+            Self::WaterAmbient => 20,
+            Self::Misc => -1,
+        }
+    }
+
+    /// Vanilla `isFriendly`: whether natural spawning runs with enemy spawning off.
+    #[must_use]
+    pub const fn is_friendly(self) -> bool {
+        !matches!(self, Self::Monster)
+    }
+
+    /// Vanilla `isPersistent`: whether natural spawning only runs on persistent ticks.
+    #[must_use]
+    pub const fn is_persistent(self) -> bool {
+        matches!(self, Self::Creature | Self::Misc)
+    }
+
     #[must_use]
     pub const fn despawn_distance(self) -> i32 {
         match self {
@@ -269,6 +340,39 @@ pub struct EntityFlags {
     pub piston_push_reaction: PushReaction,
 }
 
+/// Vanilla `SpawnPlacementTypes`: where a spawning mob of a type may stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpawnPlacementType {
+    /// `NO_RESTRICTIONS`: any position.
+    NoRestrictions,
+    /// `IN_WATER`: in water under a non-conducting block.
+    InWater,
+    /// `IN_LAVA`: in lava.
+    InLava,
+    /// `ON_GROUND`: on a valid spawn block, in two empty blocks.
+    OnGround,
+}
+
+/// Vanilla `Heightmap.Types`, as a spawn placement names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpawnHeightmap {
+    WorldSurfaceWg,
+    WorldSurface,
+    OceanFloorWg,
+    OceanFloor,
+    MotionBlocking,
+    MotionBlockingNoLeaves,
+}
+
+/// A type's vanilla `SpawnPlacements` registration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpawnPlacementData {
+    /// Where the mob may stand.
+    pub placement_type: SpawnPlacementType,
+    /// The heightmap chunk-generation spawning starts from.
+    pub heightmap: SpawnHeightmap,
+}
+
 #[derive(Debug)]
 pub struct EntityType {
     pub key: Identifier,
@@ -292,6 +396,13 @@ pub struct EntityType {
     pub allowed_in_peaceful: bool,
     /// Whether this entity can spawn far from players.
     pub can_spawn_far_from_player: bool,
+    /// Factor vanilla applies to the dimensions for spawn collision checks.
+    pub spawn_dimensions_scale: f32,
+    /// Block tag whose blocks are not dangerous to spawn in for this type.
+    pub immune_to: Identifier,
+    /// The vanilla `SpawnPlacements` registration, `None` for types vanilla does not
+    /// register (no placement restriction and no spawn predicate).
+    pub spawn_placement: Option<SpawnPlacementData>,
     /// Whether this entity type can be serialized to disk.
     /// Set to false for transient entities (lightning, fishing hooks, players).
     pub can_serialize: bool,
@@ -317,6 +428,24 @@ pub struct EntityType {
     /// Default attribute base values for this entity type
     /// Empty for entities that don't have attributes (projectiles, items, displays, etc.)
     pub default_attributes: &'static [(&'static str, f64)],
+}
+
+impl EntityType {
+    /// Vanilla `getSpawnAABB`: the box a spawn of this type at `(x, y, z)` must keep free,
+    /// with the dimensions scaled by [`Self::spawn_dimensions_scale`].
+    #[must_use]
+    pub fn spawn_aabb(&self, x: f64, y: f64, z: f64) -> WorldAabb {
+        let half_width = f64::from(self.spawn_dimensions_scale * self.dimensions.width / 2.0);
+        let height = f64::from(self.spawn_dimensions_scale * self.dimensions.height);
+        WorldAabb::new(
+            x - half_width,
+            y,
+            z - half_width,
+            x + half_width,
+            y + height,
+            z + half_width,
+        )
+    }
 }
 
 pub type EntityTypeRef = &'static EntityType;

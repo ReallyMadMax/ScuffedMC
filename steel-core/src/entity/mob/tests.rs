@@ -24,13 +24,14 @@ use crate::entity::ai::goal::{Goal, GoalControl, GoalControls};
 use crate::entity::ai::node::Node;
 use crate::entity::ai::path::{Path, PathType};
 use crate::entity::damage::DamageSource;
-use crate::entity::entities::PigEntity;
 use crate::entity::entities::objects::items::ItemEntity;
+use crate::entity::entities::{BatEntity, BlazeEntity, PigEntity};
 use crate::entity::leash::{LEASH_ELASTIC_DISTANCE, LEASH_SNAP_DISTANCE, Leashable};
 use crate::entity::mob::pathfinder::LEASH_CLOSE_RANGE_WANTED_DISTANCE;
 use crate::entity::mob::{Mob, MobBase};
 use crate::entity::{
-    Entity, EntityBase, LivingEntity, LivingEntityBase, PathfinderMob, SharedEntity, next_entity_id,
+    Entity, EntityBase, EntitySpawnReason, LivingEntity, LivingEntityBase, PathfinderMob,
+    SharedEntity, next_entity_id,
 };
 use crate::inventory::equipment::EquipmentSlot;
 use crate::player::ResetReason;
@@ -59,6 +60,50 @@ fn spawner_obstruction_rejects_overlapping_players() {
     assert!(!mob.check_spawn_obstruction(world));
     mob.snap_to(position + DVec3::new(3.0, 0.0, 0.0), 0.0, 0.0);
     assert!(mob.check_spawn_obstruction(world));
+}
+
+#[test]
+fn spawn_rules_require_a_non_negative_walk_target_for_pathfinders() {
+    init_vanilla_registry();
+    init_behaviors();
+    let day_fixture = fresh_test_world("check_spawn_rules_daylight");
+    let day = &day_fixture.world;
+    let nether_fixture = fresh_test_world_with_dimension_type(
+        "mob",
+        "check_spawn_rules_nether",
+        &vanilla_dimension_types::THE_NETHER,
+    );
+    let nether = &nether_fixture.world;
+    let position = DVec3::new(8.5, 65.0, 8.5);
+    let reason = EntitySpawnReason::Spawner;
+    let blaze_in = |world: &Arc<World>| {
+        BlazeEntity::new(
+            &vanilla_entities::BLAZE,
+            next_entity_id(),
+            position,
+            Arc::downgrade(world),
+        )
+    };
+
+    // Monsters score light negatively, animals score darkness off grass negatively.
+    assert!(!blaze_in(day).check_spawn_rules(day, reason));
+    assert!(blaze_in(nether).check_spawn_rules(nether, reason));
+    let pig = PigEntity::new(
+        &vanilla_entities::PIG,
+        next_entity_id(),
+        position,
+        Arc::downgrade(nether),
+    );
+    assert!(!pig.check_spawn_rules(nether, reason));
+
+    // Bats are not pathfinders, so any position passes.
+    let bat = BatEntity::new(
+        &vanilla_entities::BAT,
+        next_entity_id(),
+        position,
+        Arc::downgrade(day),
+    );
+    assert!(bat.check_spawn_rules(day, reason));
 }
 
 #[test]

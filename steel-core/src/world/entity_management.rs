@@ -8,7 +8,11 @@ use super::{
     mem, vanilla_entities,
 };
 
-use crate::entity::{EntityCollisionCandidates, selector::EntitySelector};
+use crate::entity::{
+    EntityCollisionCandidates, selector::EntitySelector, start_riding_entities,
+    start_riding_entities_with_force,
+};
+use crate::world::game_event::DynamicGameEventListener;
 
 pub(super) struct NavigatingMobTracker {
     ids: SyncMutex<FxHashSet<i32>>,
@@ -80,6 +84,7 @@ impl World {
             |id| self.players.get_by_entity_id(id),
         );
         self.track_navigating_mob(entity);
+        entity.update_dynamic_game_event_listener(self, DynamicGameEventListener::add);
     }
 
     /// Stops tracking an entity, as in vanilla `ServerLevel.EntityCallbacks.onTrackingEnd`.
@@ -97,6 +102,7 @@ impl World {
     ) {
         for entity in changes.tracking_stopped {
             self.remove_entity_from_tracker(entity.id());
+            entity.update_dynamic_game_event_listener(self, DynamicGameEventListener::remove);
         }
         for entity in changes.tracking_started {
             self.add_entity_to_tracker(&entity);
@@ -282,6 +288,22 @@ impl World {
         self: &Arc<Self>,
         root: SharedEntity,
     ) -> Result<(), AddEntityError> {
+        // A rider queued onto a fresh vehicle boards it, which then roots the tree; one
+        // that cannot board leaves the vehicle to be added on its own, as vanilla adds it
+        // in `finalizeSpawn` either way.
+        if let Some((vehicle, force)) = root.base().take_spawn_vehicle() {
+            if start_riding_entities_with_force(&root, &vehicle, force) {
+                return self.try_add_fresh_entity_with_passengers(vehicle);
+            }
+            if let Err(error) = self.try_add_fresh_entity_with_passengers(vehicle) {
+                log::debug!("a queued vehicle its rider could not board was not added: {error}");
+            }
+        }
+        // Kept alive here: vehicles only hold their passengers weakly until the world does.
+        let spawn_passengers = root.base().take_spawn_passengers();
+        for passenger in &spawn_passengers {
+            let _ = start_riding_entities(passenger, &root);
+        }
         let mut entities = Vec::new();
         let mut seen_ids = FxHashSet::default();
         Self::collect_fresh_entity_tree(&root, &mut seen_ids, &mut entities)?;

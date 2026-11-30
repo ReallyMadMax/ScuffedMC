@@ -10,11 +10,14 @@ use std::sync::Arc;
 use glam::DVec3;
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
+use steel_registry::item_stack::ItemStack;
 use steel_registry::stat::vanilla_stat_types;
-use steel_registry::{sound_events, vanilla_entities};
+use steel_registry::{level_events, sound_events, vanilla_entities};
 use steel_utils::Direction;
 
+use super::{DispenseConfig, ProjectileItem};
 use crate::behavior::context::{InteractionResult, UseItemContext, UseOnContext};
+use crate::behavior::dispense::BlockSource;
 use crate::behavior::item::ItemBehavior;
 use crate::enchantment_helper;
 use crate::entity::LivingEntityRef;
@@ -23,6 +26,12 @@ use crate::entity::{Entity, Projectile, SharedEntity, next_entity_id};
 use crate::world::World;
 
 const ROCKET_PLACEMENT_OFFSET: f64 = 0.15;
+/// Vanilla `FireworkRocketItem.getEntityJustOutsideOfBlockPos` offset from the dispenser center.
+const DISPENSE_POSITION_OFFSET: f64 = 0.500_009_999_999_747_4;
+/// Vanilla `FireworkRocketItem.createDispenseConfig` uncertainty.
+const DISPENSE_UNCERTAINTY: f32 = 1.0;
+/// Vanilla `FireworkRocketItem.createDispenseConfig` power.
+const DISPENSE_POWER: f32 = 0.5;
 
 /// Behavior for the firework rocket item.
 #[item_behavior(class = "FireworkRocketItem")]
@@ -49,6 +58,10 @@ impl FireworkRocketItem {
 }
 
 impl ItemBehavior for FireworkRocketItem {
+    fn as_projectile_item(&self) -> Option<&dyn ProjectileItem> {
+        Some(self)
+    }
+
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         if context.player.is_fall_flying() {
             return InteractionResult::Pass;
@@ -125,6 +138,40 @@ impl ItemBehavior for FireworkRocketItem {
         });
 
         InteractionResult::Success
+    }
+}
+
+/// Vanilla `FireworkRocketItem.getEntityJustOutsideOfBlockPos`.
+fn entity_just_outside_of_block_pos(source: &BlockSource<'_>, direction: Direction) -> DVec3 {
+    source.center() + DVec3::from(direction.offset_vec()) * DISPENSE_POSITION_OFFSET
+}
+
+impl ProjectileItem for FireworkRocketItem {
+    fn as_projectile(
+        &self,
+        world: &Arc<World>,
+        position: DVec3,
+        stack: &ItemStack,
+        _direction: Direction,
+    ) -> SharedEntity {
+        let rocket = FireworkRocketEntity::launched(
+            &vanilla_entities::FIREWORK_ROCKET,
+            next_entity_id(),
+            position,
+            Arc::downgrade(world),
+            stack.copy_with_count(1),
+        );
+        rocket.set_shot_at_angle(true);
+        Arc::new(rocket)
+    }
+
+    fn dispense_config(&self) -> DispenseConfig {
+        DispenseConfig {
+            position: entity_just_outside_of_block_pos,
+            uncertainty: DISPENSE_UNCERTAINTY,
+            power: DISPENSE_POWER,
+            override_dispense_event: Some(level_events::SOUND_FIREWORK_SHOOT),
+        }
     }
 }
 

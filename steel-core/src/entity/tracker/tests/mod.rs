@@ -197,5 +197,6 @@ fn assert_has_velocity_packet(
 
 mod packet_sync;
 mod passenger_leash;
+mod seen_by;
 mod spawn_despawn;
 mod visibility_range;

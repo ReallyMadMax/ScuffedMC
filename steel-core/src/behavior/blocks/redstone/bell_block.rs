@@ -69,8 +69,14 @@ impl BellBlock {
         world.is_face_sturdy(support, support_pos, direction.opposite())
     }
 
-    // TODO: Notify villagers when the villager AI is fully implemented.
-    fn ring(source: Option<&dyn Entity>, world: &Arc<World>, pos: BlockPos, direction: Direction) {
+    /// Rings the bell at `pos` as if hit from `direction`, crediting `source`
+    /// (vanilla `attemptToRing`).
+    pub fn ring(
+        source: Option<&dyn Entity>,
+        world: &Arc<World>,
+        pos: BlockPos,
+        direction: Direction,
+    ) {
         let Some(block_entity) = world.get_block_entity(pos) else {
             return;
         };

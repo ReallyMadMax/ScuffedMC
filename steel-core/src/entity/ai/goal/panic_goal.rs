@@ -1,7 +1,7 @@
 use glam::DVec3;
 use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::vanilla_damage_type_tags;
-use steel_utils::BlockPos;
+use steel_utils::{BlockPos, Identifier};
 
 use super::random_pos::default_random_pos;
 use super::selector::{Goal, GoalControls};
@@ -10,20 +10,63 @@ use crate::entity::PathfinderMob;
 use crate::fluid::FluidStateExt as _;
 
 const WATER_CHECK_DISTANCE_VERTICAL: i32 = 1;
+/// Vanilla `PanicGoal.canUse`: a burning mob looks for water this far away.
+const BURNING_WATER_SEARCH_DISTANCE: i32 = 5;
+
+/// When a panicking mob runs for water before fleeing at random.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaterSearch {
+    /// Vanilla `PanicGoal`: only while burning.
+    WhenBurning,
+    /// Vanilla `Turtle.TurtlePanicGoal`: always, this far away.
+    Always(i32),
+}
+
+/// Vanilla `PanicGoal`'s default panic causes.
+static DEFAULT_PANIC_CAUSES: Identifier = vanilla_damage_type_tags::DamageTypeTag::PANIC_CAUSES;
+
+/// Vanilla's `Function<PathfinderMob, TagKey<DamageType>>`: the damage that makes the mob
+/// panic.
+pub(crate) type PanicCauses = fn(mob: &dyn PathfinderMob) -> &'static Identifier;
 
 pub struct PanicGoal {
     wanted_position: Option<DVec3>,
     speed_modifier: f64,
     is_running: bool,
+    water_search: WaterSearch,
+    panic_causes: PanicCauses,
 }
 
 impl PanicGoal {
     #[must_use]
     pub(crate) const fn new(speed_modifier: f64) -> Self {
+        Self::with_water_search(speed_modifier, WaterSearch::WhenBurning)
+    }
+
+    /// Vanilla `Turtle.TurtlePanicGoal`: flees into water within `water_search_distance`
+    /// blocks whether burning or not, otherwise to a random spot.
+    #[must_use]
+    pub(crate) const fn seeking_water(speed_modifier: f64, water_search_distance: i32) -> Self {
+        Self::with_water_search(speed_modifier, WaterSearch::Always(water_search_distance))
+    }
+
+    /// Vanilla `PanicGoal(mob, speedModifier, panicCausingDamageTypes)`: panics at the
+    /// damage `panic_causes` names instead of the default `panic_causes` tag.
+    #[must_use]
+    pub(crate) const fn with_panic_causes(speed_modifier: f64, panic_causes: PanicCauses) -> Self {
+        Self {
+            panic_causes,
+            ..Self::new(speed_modifier)
+        }
+    }
+
+    const fn with_water_search(speed_modifier: f64, water_search: WaterSearch) -> Self {
         Self {
             wanted_position: None,
             speed_modifier,
             is_running: false,
+            water_search,
+            panic_causes: |_| &DEFAULT_PANIC_CAUSES,
         }
     }
 
@@ -32,9 +75,10 @@ impl PanicGoal {
         self.is_running
     }
 
-    fn should_panic(mob: &dyn PathfinderMob) -> bool {
+    fn should_panic(&self, mob: &dyn PathfinderMob) -> bool {
+        let panic_causes = (self.panic_causes)(mob);
         mob.last_damage_source()
-            .is_some_and(|source| source.is(&vanilla_damage_type_tags::DamageTypeTag::PANIC_CAUSES))
+            .is_some_and(|source| source.is(panic_causes))
     }
 
     fn find_random_position(&mut self, mob: &dyn PathfinderMob) -> bool {
@@ -57,12 +101,16 @@ impl Goal for PanicGoal {
     }
 
     fn can_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        if !Self::should_panic(mob) {
+        if !self.should_panic(mob) {
             return false;
         }
 
-        if mob.is_on_fire()
-            && let Some(water_pos) = look_for_water(mob, 5)
+        let water_search_distance = match self.water_search {
+            WaterSearch::WhenBurning => mob.is_on_fire().then_some(BURNING_WATER_SEARCH_DISTANCE),
+            WaterSearch::Always(distance) => Some(distance),
+        };
+        if let Some(distance) = water_search_distance
+            && let Some(water_pos) = look_for_water(mob, distance)
         {
             self.wanted_position = Some(block_pos_corner(water_pos));
             return true;
@@ -143,20 +191,51 @@ mod tests {
             Arc::downgrade(test_world()),
         );
 
-        assert!(!PanicGoal::should_panic(&pig));
+        let goal = PanicGoal::new(1.0);
+        assert!(!goal.should_panic(&pig));
 
         assert!(pig.hurt_server(
             test_world(),
             &DamageSource::environment(&vanilla_damage_types::GENERIC),
             1.0
         ));
-        assert!(!PanicGoal::should_panic(&pig));
+        assert!(!goal.should_panic(&pig));
 
         assert!(pig.hurt_server(
             test_world(),
             &DamageSource::environment(&vanilla_damage_types::PLAYER_ATTACK),
             2.0
         ));
-        assert!(PanicGoal::should_panic(&pig));
+        assert!(goal.should_panic(&pig));
+    }
+
+    /// Vanilla's environmental panic causes leave out attacks: pandas and polar bears do
+    /// not run from a fight.
+    #[test]
+    fn a_panic_goal_can_panic_at_other_damage() {
+        static ENVIRONMENTAL: Identifier =
+            vanilla_damage_type_tags::DamageTypeTag::PANIC_ENVIRONMENTAL_CAUSES;
+        init_vanilla_registry();
+        let pig = PigEntity::new(
+            &vanilla_entities::PIG,
+            1,
+            DVec3::ZERO,
+            Arc::downgrade(test_world()),
+        );
+        let goal = PanicGoal::with_panic_causes(1.0, |_| &ENVIRONMENTAL);
+
+        assert!(pig.hurt_server(
+            test_world(),
+            &DamageSource::environment(&vanilla_damage_types::PLAYER_ATTACK),
+            2.0
+        ));
+        assert!(!goal.should_panic(&pig));
+
+        assert!(pig.hurt_server(
+            test_world(),
+            &DamageSource::environment(&vanilla_damage_types::ON_FIRE),
+            3.0
+        ));
+        assert!(goal.should_panic(&pig));
     }
 }

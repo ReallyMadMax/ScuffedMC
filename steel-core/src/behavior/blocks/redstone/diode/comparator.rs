@@ -390,6 +390,7 @@ mod tests {
     use glam::DVec3;
     use steel_registry::entity_type::EntityTypeRef;
     use steel_registry::init_vanilla_registry;
+    use steel_registry::item_stack::ItemStack;
     use steel_registry::{vanilla_blocks, vanilla_entities};
     use steel_utils::ChunkPos;
 
@@ -422,6 +423,14 @@ mod tests {
 
         fn analog_output(&self) -> i32 {
             self.analog_output
+        }
+
+        fn pos(&self) -> BlockPos {
+            self.block_position()
+        }
+
+        fn get_item(&self) -> ItemStack {
+            ItemStack::empty()
         }
     }
 

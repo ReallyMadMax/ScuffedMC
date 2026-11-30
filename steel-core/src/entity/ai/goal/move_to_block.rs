@@ -110,6 +110,68 @@ impl MoveToBlockGoal {
         self.reached_target
     }
 
+    /// Ticks spent heading for the target, counting back down while there.
+    #[must_use]
+    pub(crate) const fn try_ticks(&self) -> i32 {
+        self.try_ticks
+    }
+
+    /// Vanilla's `nextStartTick` field: checks left before the next search.
+    #[must_use]
+    pub(crate) const fn start_cooldown(&self) -> i32 {
+        self.next_start_tick
+    }
+
+    pub(crate) const fn set_start_cooldown(&mut self, ticks: i32) {
+        self.next_start_tick = ticks;
+    }
+
+    /// [`Goal::can_use`] searching with `is_valid_target` instead of the goal's own
+    /// predicate, for vanilla subclasses whose `isValidTarget` reads and updates their own
+    /// state.
+    pub(crate) fn can_use_with(
+        &mut self,
+        mob: &dyn PathfinderMob,
+        mut is_valid_target: impl FnMut(&World, BlockPos) -> bool,
+    ) -> bool {
+        if self.next_start_tick > 0 {
+            self.next_start_tick -= 1;
+            return false;
+        }
+
+        self.next_start_tick = Self::next_start_tick(mob);
+        let Some(world) = mob.level() else {
+            return false;
+        };
+        let Some(block_pos) = find_nearest_block_from(
+            mob.block_position(),
+            self.search_range,
+            self.vertical_search_start,
+            self.vertical_search_range,
+            |pos| mob.is_within_home_pos(pos) && is_valid_target(&world, pos),
+        ) else {
+            return false;
+        };
+
+        self.block_pos = block_pos;
+        true
+    }
+
+    /// [`Goal::can_continue_to_use`] checking with `is_valid_target`, the counterpart
+    /// of [`Self::can_use_with`].
+    pub(crate) fn can_continue_to_use_with(
+        &self,
+        mob: &dyn PathfinderMob,
+        is_valid_target: impl FnOnce(&World, BlockPos) -> bool,
+    ) -> bool {
+        let Some(world) = mob.level() else {
+            return false;
+        };
+        self.try_ticks >= -self.max_stay_ticks
+            && self.try_ticks <= GIVE_UP_TICKS
+            && is_valid_target(world.as_ref(), self.block_pos)
+    }
+
     fn next_start_tick(_mob: &dyn PathfinderMob) -> i32 {
         reduced_tick_delay(INTERVAL_TICKS + rand::random_range(0..200))
     }

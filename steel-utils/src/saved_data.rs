@@ -5,6 +5,7 @@
 //! human-readable TOML data and versioned binary data.
 
 use std::{
+    borrow::Cow,
     fmt::Display,
     fs as sync_fs, io,
     path::{Path, PathBuf},
@@ -31,38 +32,57 @@ pub mod names {
     pub const COMMAND_STORAGE: SavedDataName = SavedDataName::trusted("command_storage");
     /// Named random sequences shared by a domain's worlds.
     pub const RANDOM_SEQUENCES: SavedDataName = SavedDataName::trusted("random_sequences");
+    /// Vanilla `WanderingTraderData.TYPE`, persisted as `data/wandering_trader.toml`.
+    pub const WANDERING_TRADER: SavedDataName = SavedDataName::trusted("wandering_trader");
+    /// Vanilla `Raids.TYPE`, persisted as `data/raids.toml`.
+    pub const RAIDS: SavedDataName = SavedDataName::trusted("raids");
+    /// Vanilla `EnderDragonFight.TYPE`, persisted as `data/ender_dragon_fight.toml`.
+    pub const ENDER_DRAGON_FIGHT: SavedDataName = SavedDataName::trusted("ender_dragon_fight");
 }
 
 /// Name of a per-world saved data entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SavedDataName(&'static str);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedDataName(Cow<'static, str>);
 
 impl SavedDataName {
     /// Creates a saved-data name from a static trusted identifier.
     #[must_use]
     pub(crate) const fn trusted(name: &'static str) -> Self {
-        Self(name)
+        Self(Cow::Borrowed(name))
     }
 
     /// Creates a saved-data name after validating that it cannot escape `data/`.
     pub fn try_new(name: &'static str) -> Result<Self, String> {
         if is_valid_saved_data_name(name) {
-            Ok(Self(name))
+            Ok(Self(Cow::Borrowed(name)))
+        } else {
+            Err(format!("invalid saved data name {name}"))
+        }
+    }
+
+    /// Creates a name built at runtime that may sit in subdirectories of `data/`,
+    /// like vanilla's `maps/last_id`.
+    ///
+    /// Each `/`-separated segment must be a valid single-segment name, so the
+    /// entry can never escape `data/`.
+    pub fn try_nested(name: String) -> Result<Self, String> {
+        if is_valid_nested_saved_data_name(&name) {
+            Ok(Self(Cow::Owned(name)))
         } else {
             Err(format!("invalid saved data name {name}"))
         }
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn file_name(self) -> String {
+    fn file_name(&self) -> String {
         format!("{}.toml", self.0)
     }
 }
 
 /// Name and format header of a wincode-encoded per-world saved data entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WincodeSavedDataName {
-    name: &'static str,
+    name: Cow<'static, str>,
     magic: [u8; 4],
     version: u16,
 }
@@ -72,7 +92,7 @@ impl WincodeSavedDataName {
     #[must_use]
     pub(crate) const fn trusted(name: &'static str, magic: [u8; 4], version: u16) -> Self {
         Self {
-            name,
+            name: Cow::Borrowed(name),
             magic,
             version,
         }
@@ -82,7 +102,7 @@ impl WincodeSavedDataName {
     pub fn try_new(name: &'static str, magic: [u8; 4], version: u16) -> Result<Self, String> {
         if is_valid_saved_data_name(name) {
             Ok(Self {
-                name,
+                name: Cow::Borrowed(name),
                 magic,
                 version,
             })
@@ -91,7 +111,24 @@ impl WincodeSavedDataName {
         }
     }
 
-    fn file_name(self) -> String {
+    /// Creates a binary name built at runtime that may sit in subdirectories of
+    /// `data/`, like vanilla's `maps/<id>`.
+    ///
+    /// Each `/`-separated segment must be a valid single-segment name, so the
+    /// entry can never escape `data/`.
+    pub fn try_nested(name: String, magic: [u8; 4], version: u16) -> Result<Self, String> {
+        if is_valid_nested_saved_data_name(&name) {
+            Ok(Self {
+                name: Cow::Owned(name),
+                magic,
+                version,
+            })
+        } else {
+            Err(format!("invalid saved data name {name}"))
+        }
+    }
+
+    fn file_name(&self) -> String {
         format!("{}.bin", self.name)
     }
 }
@@ -101,6 +138,11 @@ fn is_valid_saved_data_name(name: &str) -> bool {
         && !name.contains('/')
         && !name.contains('\\')
         && crate::Identifier::validate_path(name)
+}
+
+fn is_valid_nested_saved_data_name(name: &str) -> bool {
+    name.split('/')
+        .all(|segment| segment != "." && segment != ".." && is_valid_saved_data_name(segment))
 }
 
 /// Typed saved-data storage for a loaded world.
@@ -126,7 +168,7 @@ impl SavedDataManager {
     where
         for<'de> T: SchemaRead<'de, DefaultConfig, Dst = T>,
     {
-        let Some(path) = self.wincode_path_for(name) else {
+        let Some(path) = self.wincode_path_for(&name) else {
             return Ok(None);
         };
         if !path.exists() {
@@ -170,7 +212,7 @@ impl SavedDataManager {
     where
         T: DeserializeOwned + Default,
     {
-        let Some(path) = self.path_for(name) else {
+        let Some(path) = self.path_for(&name) else {
             return Ok(T::default());
         };
         if !path.exists() {
@@ -191,20 +233,27 @@ impl SavedDataManager {
     where
         T: SchemaWrite<DefaultConfig, Src = T>,
     {
-        let Some(path) = self.wincode_path_for(name) else {
+        let Some(path) = self.wincode_path_for(&name) else {
             return Ok(());
         };
         if let Some(parent) = path.parent() {
             sync_fs::create_dir_all(parent)?;
         }
 
-        let payload = wincode::serialize(data)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
-        let mut bytes = Vec::with_capacity(6 + payload.len());
-        bytes.extend_from_slice(&name.magic);
-        bytes.extend_from_slice(&name.version.to_le_bytes());
-        bytes.extend_from_slice(&payload);
-        sync_fs::write(path, bytes)
+        sync_fs::write(path, encode_wincode(&name, data)?)
+    }
+
+    /// Saves a versioned wincode value by syncing a new file before replacing
+    /// the saved file.
+    #[cfg(not(target_family = "wasm"))]
+    pub async fn save_wincode<T>(&self, name: WincodeSavedDataName, data: &T) -> io::Result<()>
+    where
+        T: SchemaWrite<DefaultConfig, Src = T>,
+    {
+        let Some(path) = self.wincode_path_for(&name) else {
+            return Ok(());
+        };
+        write_atomically(&path, "bin", &encode_wincode(&name, data)?).await
     }
 
     /// Saves a typed value by syncing a new file before replacing the saved file.
@@ -213,55 +262,74 @@ impl SavedDataManager {
     where
         T: Serialize,
     {
-        let Some(path) = self.path_for(name) else {
+        let Some(path) = self.path_for(&name) else {
             return Ok(());
         };
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).await?;
-        }
-
         let content = toml::to_string_pretty(data)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let temp_path = path.with_extension(format!("toml.{}.tmp", uuid::Uuid::new_v4()));
-        let mut file = fs::File::create_new(&temp_path).await?;
-        let result = async {
-            file.write_all(content.as_bytes()).await?;
-            file.sync_all().await?;
-            drop(file);
-            fs::rename(&temp_path, &path).await?;
-            if cfg!(unix)
-                && let Some(parent) = path.parent()
-            {
-                fs::File::open(parent).await?.sync_all().await?;
-            }
-            Ok(())
-        }
-        .await;
-        if result.is_err()
-            && let Err(error) = fs::remove_file(&temp_path).await
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(
-                %error,
-                path = %temp_path.display(),
-                "Failed to remove an uncommitted saved-data temporary file"
-            );
-        }
-        result
+        write_atomically(&path, "toml", content.as_bytes()).await
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn path_for(&self, name: SavedDataName) -> Option<PathBuf> {
+    fn path_for(&self, name: &SavedDataName) -> Option<PathBuf> {
         self.data_dir
             .as_ref()
             .map(|data_dir| data_dir.join(name.file_name()))
     }
 
-    fn wincode_path_for(&self, name: WincodeSavedDataName) -> Option<PathBuf> {
+    fn wincode_path_for(&self, name: &WincodeSavedDataName) -> Option<PathBuf> {
         self.data_dir
             .as_ref()
             .map(|data_dir| data_dir.join(name.file_name()))
     }
+}
+
+/// Prefixes the wincode payload with the entry's magic and little-endian format version.
+fn encode_wincode<T>(name: &WincodeSavedDataName, data: &T) -> io::Result<Vec<u8>>
+where
+    T: SchemaWrite<DefaultConfig, Src = T>,
+{
+    let payload = wincode::serialize(data)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    let mut bytes = Vec::with_capacity(name.magic.len() + size_of::<u16>() + payload.len());
+    bytes.extend_from_slice(&name.magic);
+    bytes.extend_from_slice(&name.version.to_le_bytes());
+    bytes.extend_from_slice(&payload);
+    Ok(bytes)
+}
+
+/// Writes `content` to a synced temporary file next to `path`, then renames it over `path`.
+#[cfg(not(target_family = "wasm"))]
+async fn write_atomically(path: &Path, extension: &str, content: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).await?;
+    }
+    let temp_path = path.with_extension(format!("{extension}.{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = fs::File::create_new(&temp_path).await?;
+    let result = async {
+        file.write_all(content).await?;
+        file.sync_all().await?;
+        drop(file);
+        fs::rename(&temp_path, path).await?;
+        if cfg!(unix)
+            && let Some(parent) = path.parent()
+        {
+            fs::File::open(parent).await?.sync_all().await?;
+        }
+        Ok(())
+    }
+    .await;
+    if result.is_err()
+        && let Err(error) = fs::remove_file(&temp_path).await
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            %error,
+            path = %temp_path.display(),
+            "Failed to remove an uncommitted saved-data temporary file"
+        );
+    }
+    result
 }
 
 fn invalid_binary_data(path: &Path, message: impl Display) -> io::Error {
@@ -459,6 +527,76 @@ mod tests {
             .sync_load_wincode::<TestBinaryData>(newer_format)
             .expect_err("mismatched binary format version should fail");
         assert_eq!(error.kind(), ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn nested_names_allow_directories_but_not_escapes() {
+        assert!(SavedDataName::try_nested("maps/last_id".to_owned()).is_ok());
+        assert!(WincodeSavedDataName::try_nested("maps/0".to_owned(), *b"TEST", 1).is_ok());
+        for escaping in [
+            "../outside",
+            "maps/../../outside",
+            "maps/./0",
+            "maps//0",
+            "/absolute",
+            "maps/",
+            "maps\\0",
+            "",
+        ] {
+            assert!(
+                SavedDataName::try_nested(escaping.to_owned()).is_err(),
+                "{escaping} must be rejected"
+            );
+            assert!(
+                WincodeSavedDataName::try_nested(escaping.to_owned(), *b"TEST", 1).is_err(),
+                "{escaping} must be rejected"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn nested_saved_data_lives_in_a_data_subdirectory() {
+        let dir = temp_world_dir("nested");
+        let manager = SavedDataManager::new(Some(dir.as_path()));
+        let toml_name = SavedDataName::try_nested("maps/last_id".to_owned()).expect("valid name");
+        let binary_name =
+            WincodeSavedDataName::try_nested("maps/7".to_owned(), *b"TEST", 3).expect("valid name");
+
+        manager
+            .save(toml_name.clone(), &TestData { value: 5 })
+            .await
+            .expect("nested TOML data should write");
+        manager
+            .save_wincode(binary_name.clone(), &TestBinaryData { value: 9 })
+            .await
+            .expect("nested binary data should write");
+
+        assert!(dir.join("data/maps/last_id.toml").exists());
+        assert_eq!(
+            &sync_fs::read(dir.join("data/maps/7.bin")).expect("binary file")[..6],
+            b"TEST\x03\x00"
+        );
+        assert_eq!(
+            manager
+                .load_or_default::<TestData>(toml_name)
+                .await
+                .expect("nested TOML data should load"),
+            TestData { value: 5 }
+        );
+        assert_eq!(
+            manager
+                .sync_load_wincode::<TestBinaryData>(binary_name)
+                .expect("nested binary data should load"),
+            Some(TestBinaryData { value: 9 })
+        );
+        assert_eq!(
+            sync_fs::read_dir(dir.join("data/maps"))
+                .expect("maps dir")
+                .count(),
+            2,
+            "no temporary files are left behind"
+        );
+        sync_fs::remove_dir_all(dir).expect("remove test world");
     }
 
     #[test]

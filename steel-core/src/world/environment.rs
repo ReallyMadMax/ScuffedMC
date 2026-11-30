@@ -1,6 +1,8 @@
 use std::str::FromStr as _;
 
+use steel_registry::biome::BiomeRef;
 use steel_registry::dimension_type::{DimensionType, DimensionTypeRef};
+use steel_registry::mob_spawn_settings::MobSpawnSettings;
 use steel_registry::timeline::{Ease, KeyframeValue, TimelineRef, Track};
 use steel_registry::{REGISTRY, RegistryExt as _, TaggedRegistryExt as _};
 use steel_utils::Identifier;
@@ -10,7 +12,30 @@ use super::clock::WorldClockManager;
 const SKY_LIGHT_LEVEL_ATTRIBUTE: &str = "minecraft:gameplay/sky_light_level";
 const SUN_ANGLE_ATTRIBUTE: &str = "minecraft:visual/sun_angle";
 const MONSTERS_BURN_ATTRIBUTE: &str = "minecraft:gameplay/monsters_burn";
+const CAN_PILLAGER_PATROL_SPAWN_ATTRIBUTE: &str = "minecraft:gameplay/can_pillager_patrol_spawn";
+const CREAKING_ACTIVE_ATTRIBUTE: &str = "minecraft:gameplay/creaking_active";
+const BEES_STAY_IN_HIVE_ATTRIBUTE: &str = "minecraft:gameplay/bees_stay_in_hive";
+/// Vanilla `AttributeType.ofNotInterpolated`'s `LerpFunction.ofStep(1.0F)` state-change
+/// lerp: a weather layer only replaces a boolean once its level reaches this.
+const BOOLEAN_WEATHER_STEP: f32 = 1.0;
 const MOON_PHASE_ATTRIBUTE: &str = "minecraft:visual/moon_phase";
+const SURFACE_SLIME_SPAWN_CHANCE_ATTRIBUTE: &str = "minecraft:gameplay/surface_slime_spawn_chance";
+/// Vanilla `SURFACE_SLIME_SPAWN_CHANCE`'s default: no surface slimes.
+const DEFAULT_SURFACE_SLIME_SPAWN_CHANCE: f32 = 0.0;
+const CAT_WAKING_UP_GIFT_CHANCE_ATTRIBUTE: &str = "minecraft:gameplay/cat_waking_up_gift_chance";
+/// Vanilla `CAT_WAKING_UP_GIFT_CHANCE`'s default: no gifts.
+const DEFAULT_CAT_WAKING_UP_GIFT_CHANCE: f32 = 0.0;
+/// Vanilla `DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY`.
+const DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY: f32 = 0.1;
+const CLOUD_COLOR_ATTRIBUTE: &str = "minecraft:visual/cloud_color";
+const CLOUD_HEIGHT_ATTRIBUTE: &str = "minecraft:visual/cloud_height";
+/// Vanilla `CLOUD_COLOR` defaults to transparent black: no clouds.
+const DEFAULT_CLOUD_ALPHA: f32 = 0.0;
+/// Vanilla `CLOUD_HEIGHT`'s default, in blocks.
+const DEFAULT_CLOUD_HEIGHT: f32 = 192.33;
+/// The alpha channel of a packed ARGB color.
+const ARGB_ALPHA_SHIFT: u32 = 24;
+const ARGB_CHANNEL_MAX: f32 = 255.0;
 const DEFAULT_SKY_LIGHT_LEVEL: f32 = 15.0;
 const DEFAULT_SUN_ANGLE: f32 = 0.0;
 const MIN_SKY_LIGHT_LEVEL: f32 = 0.0;
@@ -56,6 +81,68 @@ pub(super) fn sun_angle_degrees(
     )
 }
 
+/// The alpha of vanilla `CLOUD_COLOR`: the dimension's color, multiplied by its
+/// timelines. Biomes set no cloud color in vanilla data.
+#[must_use]
+pub(super) fn cloud_alpha(
+    dimension_type: DimensionTypeRef,
+    clock_manager: &WorldClockManager,
+) -> f32 {
+    let mut value = dimension_type
+        .cloud_color
+        .and_then(argb_alpha)
+        .unwrap_or(DEFAULT_CLOUD_ALPHA);
+    for_each_timeline(dimension_type, |timeline| {
+        let Some(track) = timeline
+            .tracks
+            .iter()
+            .find(|track| track.name == CLOUD_COLOR_ATTRIBUTE)
+        else {
+            return;
+        };
+        let Some(total_ticks) = clock_manager.total_ticks(timeline.clock) else {
+            return;
+        };
+        let Some(sample) = sample_interpolated_track(
+            track,
+            timeline.period_ticks.map(i64::from),
+            total_ticks,
+            keyframe_alpha_value,
+        ) else {
+            return;
+        };
+        value = match track.modifier {
+            Some("multiply") => value * sample,
+            None => sample,
+            _ => value,
+        };
+    });
+    value
+}
+
+/// Vanilla `CLOUD_HEIGHT`: where the cloud layer starts, in blocks.
+#[must_use]
+pub(super) fn cloud_height(
+    dimension_type: DimensionTypeRef,
+    clock_manager: &WorldClockManager,
+) -> f32 {
+    let value = dimension_type.cloud_height.unwrap_or(DEFAULT_CLOUD_HEIGHT);
+    apply_timeline_float_attribute(value, dimension_type, clock_manager, CLOUD_HEIGHT_ATTRIBUTE)
+}
+
+/// The alpha of a vanilla `#AARRGGBB` color string.
+fn argb_alpha(color: &str) -> Option<f32> {
+    let argb = u32::from_str_radix(color.strip_prefix('#')?, 16).ok()?;
+    Some((argb >> ARGB_ALPHA_SHIFT) as f32 / ARGB_CHANNEL_MAX)
+}
+
+fn keyframe_alpha_value(value: &KeyframeValue) -> Option<f32> {
+    match value {
+        KeyframeValue::String(color) => argb_alpha(color),
+        _ => None,
+    }
+}
+
 #[must_use]
 pub(super) fn sky_darkening(sky_light_level: f32) -> u8 {
     (MAX_SKY_LIGHT_LEVEL - sky_light_level.clamp(MIN_SKY_LIGHT_LEVEL, MAX_SKY_LIGHT_LEVEL)) as u8
@@ -79,11 +166,150 @@ pub(super) fn monsters_burn(
     dimension_type: DimensionTypeRef,
     clock_manager: &WorldClockManager,
 ) -> bool {
-    let mut value = false;
+    timeline_bool_attribute(dimension_type, clock_manager, MONSTERS_BURN_ATTRIBUTE)
+}
+
+/// Samples `CREAKING_ACTIVE`: false by default, enabled at night by the overworld day timeline.
+#[must_use]
+pub(super) fn creaking_active(
+    dimension_type: DimensionTypeRef,
+    clock_manager: &WorldClockManager,
+) -> bool {
+    timeline_bool_attribute(dimension_type, clock_manager, CREAKING_ACTIVE_ATTRIBUTE)
+}
+
+/// Samples `BEES_STAY_IN_HIVE`: false by default, set at night by the overworld day
+/// timeline and in full rain or thunder by the weather layer.
+///
+/// `rain_level` and `thunder_level` are the world's raw levels; the thunder level the
+/// weather layer reads is vanilla `getThunderLevel`, scaled by the rain level.
+#[must_use]
+pub(super) fn bees_stay_in_hive(
+    dimension_type: DimensionTypeRef,
+    clock_manager: &WorldClockManager,
+    rain_level: f32,
+    thunder_level: f32,
+    can_have_weather: bool,
+) -> bool {
+    let mut value =
+        timeline_bool_attribute(dimension_type, clock_manager, BEES_STAY_IN_HIVE_ATTRIBUTE);
+    if can_have_weather {
+        let thunder_level = thunder_level * rain_level;
+        let rain_level = rain_level - thunder_level;
+        // Vanilla `WeatherAttributes.RAIN` and `THUNDER` both set the attribute, through
+        // the boolean type's state-change step at a level of one.
+        if rain_level >= BOOLEAN_WEATHER_STEP || thunder_level >= BOOLEAN_WEATHER_STEP {
+            value = true;
+        }
+    }
+    value
+}
+
+/// Samples `CAN_PILLAGER_PATROL_SPAWN` from `biome_value` (the biome's override or the
+/// attribute default): the overworld's early-game timeline holds patrols back for the
+/// first five days.
+#[must_use]
+pub(super) fn can_pillager_patrol_spawn(
+    dimension_type: DimensionTypeRef,
+    clock_manager: &WorldClockManager,
+    biome_value: bool,
+) -> bool {
+    let mut value = biome_value;
     for_each_timeline(dimension_type, |timeline| {
-        value = apply_timeline_bool_track(value, timeline, clock_manager, MONSTERS_BURN_ATTRIBUTE);
+        value = apply_timeline_bool_track(
+            value,
+            timeline,
+            clock_manager,
+            CAN_PILLAGER_PATROL_SPAWN_ATTRIBUTE,
+        );
     });
     value
+}
+
+/// Samples a boolean attribute that defaults to false and only timelines set.
+fn timeline_bool_attribute(
+    dimension_type: DimensionTypeRef,
+    clock_manager: &WorldClockManager,
+    attribute: &str,
+) -> bool {
+    let mut value = false;
+    for_each_timeline(dimension_type, |timeline| {
+        value = apply_timeline_bool_track(value, timeline, clock_manager, attribute);
+    });
+    value
+}
+
+/// Samples an activity-valued attribute such as `minecraft:gameplay/villager_activity`:
+/// the last timeline track's step value, or `None` where no timeline sets it.
+#[must_use]
+pub(super) fn timeline_string_attribute(
+    dimension_type: DimensionTypeRef,
+    clock_manager: &WorldClockManager,
+    attribute: &str,
+) -> Option<&'static str> {
+    let mut value = None;
+    for_each_timeline(dimension_type, |timeline| {
+        let Some(track) = timeline.tracks.iter().find(|track| track.name == attribute) else {
+            return;
+        };
+        let Some(total_ticks) = clock_manager.total_ticks(timeline.clock) else {
+            return;
+        };
+        if track.modifier.is_some() {
+            return;
+        }
+        if let Some(sample) =
+            sample_string_track(track, timeline.period_ticks.map(i64::from), total_ticks)
+        {
+            value = Some(sample);
+        }
+    });
+    value
+}
+
+/// Samples `SURFACE_SLIME_SPAWN_CHANCE`: zero by default, raised by the overworld moon
+/// timeline to half the moon's brightness.
+#[must_use]
+pub(super) fn surface_slime_spawn_chance(
+    dimension_type: DimensionTypeRef,
+    clock_manager: &WorldClockManager,
+) -> f32 {
+    apply_timeline_float_attribute(
+        DEFAULT_SURFACE_SLIME_SPAWN_CHANCE,
+        dimension_type,
+        clock_manager,
+        SURFACE_SLIME_SPAWN_CHANCE_ATTRIBUTE,
+    )
+}
+
+/// Samples `CAT_WAKING_UP_GIFT_CHANCE`: zero by default, raised around dawn by the
+/// overworld day timeline. Biomes set no gift chance in vanilla data.
+#[must_use]
+pub(super) fn cat_waking_up_gift_chance(
+    dimension_type: DimensionTypeRef,
+    clock_manager: &WorldClockManager,
+) -> f32 {
+    apply_timeline_float_attribute(
+        DEFAULT_CAT_WAKING_UP_GIFT_CHANCE,
+        dimension_type,
+        clock_manager,
+        CAT_WAKING_UP_GIFT_CHANCE_ATTRIBUTE,
+    )
+}
+
+/// Samples `NATURAL_MOB_SPAWNS` from the biome at a position: the biome's own settings,
+/// since no vanilla dimension type or timeline sets the attribute.
+#[must_use]
+pub(super) fn natural_mob_spawns(biome: Option<BiomeRef>) -> &'static MobSpawnSettings {
+    biome.map_or_else(MobSpawnSettings::empty, |biome| &biome.natural_mob_spawns)
+}
+
+/// Samples `CREATURE_WORLD_GEN_SPAWN_PROBABILITY` from the biome at a position.
+#[must_use]
+pub(super) fn creature_world_gen_spawn_probability(biome: Option<BiomeRef>) -> f32 {
+    biome
+        .and_then(|biome| biome.creature_world_gen_spawn_probability)
+        .unwrap_or(DEFAULT_CREATURE_WORLD_GEN_SPAWN_PROBABILITY)
 }
 
 /// `minecraft:visual/moon_phase`; `FullMoon` is the vanilla attribute default.
@@ -317,16 +543,28 @@ fn apply_timeline_float_track(
     };
     match track.modifier {
         Some("multiply") => value * sample,
+        Some("maximum") => value.max(sample),
         None => sample,
         _ => value,
     }
 }
 
 fn sample_float_track(track: &Track, period_ticks: Option<i64>, ticks: i64) -> Option<f32> {
+    sample_interpolated_track(track, period_ticks, ticks, keyframe_float_value)
+}
+
+/// Samples a track whose keyframes `keyframe_value` reads as floats, interpolating
+/// between them.
+fn sample_interpolated_track(
+    track: &Track,
+    period_ticks: Option<i64>,
+    ticks: i64,
+    keyframe_value: impl Fn(&KeyframeValue) -> Option<f32>,
+) -> Option<f32> {
     let keyframes = track.keyframes;
     match keyframes.len() {
         0 => return None,
-        1 => return keyframe_float_value(&keyframes[0].value),
+        1 => return keyframe_value(&keyframes[0].value),
         _ => {}
     }
 
@@ -339,6 +577,7 @@ fn sample_float_track(track: &Track, period_ticks: Option<i64>, ticks: i64) -> O
     {
         return interpolate_float_segment(
             track,
+            &keyframe_value,
             last.ticks - period,
             &last.value,
             first.ticks,
@@ -353,6 +592,7 @@ fn sample_float_track(track: &Track, period_ticks: Option<i64>, ticks: i64) -> O
         if sample_ticks < to.ticks {
             return interpolate_float_segment(
                 track,
+                &keyframe_value,
                 from.ticks,
                 &from.value,
                 to.ticks,
@@ -365,6 +605,7 @@ fn sample_float_track(track: &Track, period_ticks: Option<i64>, ticks: i64) -> O
     if let Some(period) = period_ticks {
         return interpolate_float_segment(
             track,
+            &keyframe_value,
             last.ticks,
             &last.value,
             first.ticks + period,
@@ -373,19 +614,20 @@ fn sample_float_track(track: &Track, period_ticks: Option<i64>, ticks: i64) -> O
         );
     }
 
-    keyframe_float_value(&last.value)
+    keyframe_value(&last.value)
 }
 
 fn interpolate_float_segment(
     track: &Track,
+    keyframe_value: &impl Fn(&KeyframeValue) -> Option<f32>,
     from_ticks: i64,
     from_value: &KeyframeValue,
     to_ticks: i64,
     to_value: &KeyframeValue,
     sample_ticks: i64,
 ) -> Option<f32> {
-    let from = keyframe_float_value(from_value)?;
-    let to = keyframe_float_value(to_value)?;
+    let from = keyframe_value(from_value)?;
+    let to = keyframe_value(to_value)?;
     if sample_ticks <= from_ticks {
         return Some(from);
     }
@@ -701,5 +943,124 @@ mod tests {
         init_vanilla_registry();
 
         assert!(!monsters_burn(&THE_NETHER, &clock_manager_at(6_000)));
+    }
+
+    #[test]
+    fn bees_stay_in_hive_through_the_generated_night_window() {
+        init_vanilla_registry();
+
+        // The day timeline sends bees home at 12542 and out again at 23460.
+        for ticks in [12_542, 18_000, 23_459] {
+            assert!(
+                bees_stay_in_hive(&OVERWORLD, &clock_manager_at(ticks), 0.0, 0.0, true),
+                "bees should stay in at tick {ticks}"
+            );
+        }
+        for ticks in [0, 6_000, 12_541, 23_460] {
+            assert!(
+                !bees_stay_in_hive(&OVERWORLD, &clock_manager_at(ticks), 0.0, 0.0, true),
+                "bees should be out at tick {ticks}"
+            );
+        }
+        assert!(!bees_stay_in_hive(
+            &THE_NETHER,
+            &clock_manager_at(18_000),
+            0.0,
+            0.0,
+            false
+        ));
+    }
+
+    #[test]
+    fn bees_stay_in_hive_only_in_full_rain_or_thunder() {
+        init_vanilla_registry();
+        let noon = clock_manager_at(OVERWORLD_NOON_TICKS);
+
+        // Vanilla's boolean weather layer steps at a level of one: rain still easing in
+        // keeps bees out, and so does rain under thunder that is still easing in, since
+        // the thunder share comes off the rain level.
+        assert!(bees_stay_in_hive(&OVERWORLD, &noon, 1.0, 0.0, true));
+        assert!(!bees_stay_in_hive(&OVERWORLD, &noon, 0.99, 0.0, true));
+        assert!(bees_stay_in_hive(&OVERWORLD, &noon, 1.0, 1.0, true));
+        assert!(!bees_stay_in_hive(&OVERWORLD, &noon, 1.0, 0.5, true));
+        // Thunder counts only as far as it rains.
+        assert!(!bees_stay_in_hive(&OVERWORLD, &noon, 0.5, 1.0, true));
+        assert!(!bees_stay_in_hive(&OVERWORLD, &noon, 1.0, 1.0, false));
+    }
+
+    #[test]
+    fn creaking_active_follows_the_generated_night_window() {
+        init_vanilla_registry();
+
+        // The day timeline turns creakings on at 12600 and off again at 23401.
+        for ticks in [12_600, 18_000, 23_400] {
+            assert!(
+                creaking_active(&OVERWORLD, &clock_manager_at(ticks)),
+                "creaking_active should hold at tick {ticks}"
+            );
+        }
+        for ticks in [0, 6_000, 12_599, 23_401, 23_999] {
+            assert!(
+                !creaking_active(&OVERWORLD, &clock_manager_at(ticks)),
+                "creaking_active should be off at tick {ticks}"
+            );
+        }
+        assert!(!creaking_active(&THE_NETHER, &clock_manager_at(18_000)));
+    }
+
+    #[test]
+    fn surface_slime_spawn_chance_is_half_the_moon_brightness_per_whole_day() {
+        const DAY_TICKS: i64 = 24_000;
+        const MOON_PHASES: i64 = 8;
+        init_vanilla_registry();
+
+        for phase in 0..MOON_PHASES {
+            let expected = DimensionType::MOON_BRIGHTNESS_PER_PHASE[phase as usize] * 0.5;
+            // The track holds each phase's value for the whole day instead of easing.
+            for ticks in [phase * DAY_TICKS, phase * DAY_TICKS + DAY_TICKS - 1] {
+                assert_f32_close(
+                    surface_slime_spawn_chance(&OVERWORLD, &clock_manager_at(ticks)),
+                    expected,
+                );
+            }
+        }
+        assert_f32_close(
+            surface_slime_spawn_chance(&OVERWORLD, &clock_manager_at(MOON_PHASES * DAY_TICKS)),
+            DimensionType::MOON_BRIGHTNESS_PER_PHASE[0] * 0.5,
+        );
+        assert_f32_close(
+            surface_slime_spawn_chance(&THE_NETHER, &clock_manager_at(0)),
+            0.0,
+        );
+    }
+
+    #[test]
+    fn cats_only_bring_gifts_waking_up_at_dawn() {
+        const DAY_TICKS: i64 = 24_000;
+        /// Vanilla `Timelines`' `CAT_WAKING_UP_GIFT_CHANCE` keyframes.
+        const GIFT_START: i64 = 23_667;
+        const GIFT_END: i64 = 362;
+        init_vanilla_registry();
+
+        assert_f32_close(
+            cat_waking_up_gift_chance(&OVERWORLD, &clock_manager_at(GIFT_START)),
+            0.7,
+        );
+        assert_f32_close(
+            cat_waking_up_gift_chance(&OVERWORLD, &clock_manager_at(DAY_TICKS + GIFT_END - 1)),
+            0.7,
+        );
+        assert_f32_close(
+            cat_waking_up_gift_chance(&OVERWORLD, &clock_manager_at(GIFT_END + 1)),
+            0.0,
+        );
+        assert_f32_close(
+            cat_waking_up_gift_chance(&OVERWORLD, &clock_manager_at(DAY_TICKS / 2)),
+            0.0,
+        );
+        assert_f32_close(
+            cat_waking_up_gift_chance(&THE_NETHER, &clock_manager_at(GIFT_START)),
+            0.0,
+        );
     }
 }

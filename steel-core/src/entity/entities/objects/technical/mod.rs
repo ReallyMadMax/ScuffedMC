@@ -3,6 +3,7 @@
 mod display;
 mod interaction;
 mod marker;
+mod ominous_item_spawner;
 
 pub use display::{
     BillboardConstraints, Brightness, Display, DisplayView, Transformation,
@@ -12,3 +13,4 @@ pub use display::{
 };
 pub use interaction::{InteractionEntity, InteractionEntityDataView, PlayerAction};
 pub use marker::MarkerEntity;
+pub use ominous_item_spawner::OminousItemSpawnerEntity;

@@ -361,7 +361,9 @@ impl DataComponentExactPredicate {
         &self.values
     }
 
-    fn from_owned_nbt(tag: &NbtTag) -> Option<Self> {
+    /// Vanilla `DataComponentExactPredicate.CODEC` decoding.
+    #[must_use]
+    pub fn from_owned_nbt(tag: &NbtTag) -> Option<Self> {
         let compound = tag.compound()?;
         let mut values = Vec::with_capacity(compound.len());
         for (key, value) in compound.iter() {
@@ -375,7 +377,9 @@ impl DataComponentExactPredicate {
         Self::new(values)
     }
 
-    fn to_nbt_value(&self) -> NbtTag {
+    /// Vanilla `DataComponentExactPredicate.CODEC` encoding.
+    #[must_use]
+    pub fn to_nbt_value(&self) -> NbtTag {
         let mut compound = NbtCompound::new();
         for (entry, value) in &self.values {
             if !entry.is_persistent() {

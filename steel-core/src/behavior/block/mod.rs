@@ -31,13 +31,18 @@ use steel_utils::{BlockLocalAabb, BlockPos, BlockStateId, Identifier, WorldAabb,
 use crate::behavior::BLOCK_BEHAVIORS;
 use crate::behavior::blocks::vegetation::GrowingPlantHeadBehavior;
 use crate::behavior::blocks::vegetation::bonemealable::Bonemealable;
+use crate::behavior::blocks::{
+    AbstractBannerBlock, ChestBlock, CopperChestBlock, CropLike, InfestedBlock, LightningRodBlock,
+    SculkBehaviour, SculkSensorBlock, StemBlock,
+};
 use crate::behavior::context::{BlockHitResult, BlockPlaceContext, InteractionResult};
 use crate::behavior::{InventoryAccess, PlacementSource};
 use crate::block_entity::{BlockEntity, BlockEntityTicker, SharedBlockEntity};
 use crate::entity::ai::path::PathComputationType;
 use crate::entity::projectile::Projectile;
 use crate::entity::{
-    Entity, InsideBlockEffectCollector, damage::DamageSource, entity_loot_ref, loot_equipment,
+    Entity, InsideBlockEffectCollector, MobEffectInstance, damage::DamageSource, entity_loot_ref,
+    loot_equipment,
 };
 use crate::fluid::is_water_fluid;
 use crate::physics::collide;
@@ -348,6 +353,16 @@ pub trait BlockBehavior: Send + Sync {
         // Default: no-op
     }
 
+    /// The state whose loot a player break drops just before [`Self::player_destroy`].
+    ///
+    /// Steel's break pipeline runs the drops of vanilla's base `Block.playerDestroy`
+    /// itself. A vanilla override that calls `super.playerDestroy` with another state
+    /// returns that state here: vanilla `DoublePlantBlock` passes air because it already
+    /// dropped its loot in `playerWillDestroy`.
+    fn player_destroy_drop_state(&self, state: BlockStateId) -> BlockStateId {
+        state
+    }
+
     /// Called before a player removes this block.
     ///
     /// Vanilla parity: `Block.playerWillDestroy(Level, BlockPos, BlockState, Player)`.
@@ -391,6 +406,21 @@ pub trait BlockBehavior: Send + Sync {
         context: &BlockLootContext<'_>,
     ) -> Option<Vec<ItemStack>> {
         None
+    }
+
+    /// Vanilla `LootParams.withDynamicDrop` entries this block's `getDrops` registers, which
+    /// the loot table's `minecraft:dynamic` entries named `name` emit.
+    #[expect(
+        unused_variables,
+        reason = "default trait implementation registers no dynamic drops"
+    )]
+    fn add_dynamic_drops(
+        &self,
+        state: BlockStateId,
+        block_entity: Option<&dyn BlockEntity>,
+        name: &Identifier,
+        output: &mut dyn FnMut(ItemStack),
+    ) {
     }
 
     /// Called for post-break effects such as experience drops.
@@ -659,8 +689,43 @@ pub trait BlockBehavior: Send + Sync {
         state.is_static_redstone_conductor()
     }
 
-    /// Chest opener sounds, when this block has chest behavior.
-    fn chest_sounds(&self) -> Option<(SoundEventRef, SoundEventRef)> {
+    /// Returns the vanilla `ChestBlock` behavior this block is or extends.
+    ///
+    /// Mirrors vanilla's `instanceof ChestBlock` checks and casts, which subclasses such as
+    /// trapped chests satisfy by wrapping a [`ChestBlock`].
+    fn as_chest_block(&self) -> Option<&ChestBlock> {
+        None
+    }
+
+    /// Returns the vanilla `CopperChestBlock` behavior this block is or extends, for
+    /// vanilla's `instanceof CopperChestBlock` checks.
+    fn as_copper_chest_block(&self) -> Option<&CopperChestBlock> {
+        None
+    }
+
+    /// Returns the vanilla `LightningRodBlock` behavior this block is or extends.
+    ///
+    /// Mirrors vanilla's `instanceof LightningRodBlock` checks, which weathering rods
+    /// satisfy by wrapping a [`LightningRodBlock`].
+    fn as_lightning_rod_block(&self) -> Option<&LightningRodBlock> {
+        None
+    }
+
+    /// Returns the vanilla `CropBlock` behavior this block is, for vanilla's
+    /// `instanceof CropBlock` checks.
+    fn as_crop_block(&self) -> Option<&dyn CropLike> {
+        None
+    }
+
+    /// Returns the vanilla `StemBlock` behavior this block is, for vanilla's
+    /// `instanceof StemBlock` checks.
+    fn as_stem_block(&self) -> Option<&StemBlock> {
+        None
+    }
+
+    /// Vanilla `FlowerBlock.getBeeInteractionEffect`: the effect a bee fed this block's
+    /// item takes instead of falling in love. Only wither roses and eyeblossoms have one.
+    fn bee_interaction_effect(&self) -> Option<MobEffectInstance> {
         None
     }
 
@@ -747,6 +812,11 @@ pub trait BlockBehavior: Send + Sync {
 
     /// Returns whether this behavior implements vanilla `LiquidBlock`.
     fn is_liquid_block(&self) -> bool {
+        false
+    }
+
+    /// Whether this block is a vanilla `DoorBlock`.
+    fn is_door_block(&self) -> bool {
         false
     }
 
@@ -1241,25 +1311,18 @@ pub trait BlockBehavior: Send + Sync {
         block_entity.game_event_listener()
     }
 
-    /// Returns whether this new block should keep the old state's block entity.
-    ///
-    /// Vanilla defaults to `false`; copper chests and copper golem statues explicitly
-    /// keep their entity across transformations within their respective block family.
-    /// Steel checks those two extracted tags here until those block classes have their
-    /// own complete behaviors, rather than registering partial block implementations.
-    /// Non-Vanilla behaviors must opt in explicitly even if a plugin extends either tag.
+    /// Returns whether this new block should keep the old state's block entity
+    /// (vanilla `shouldChangedStateKeepBlockEntity`, `false` by default).
     ///
     /// # Arguments
     /// * `old_state` - The previous block state
     /// * `new_state` - The requested replacement state
+    #[expect(
+        unused_variables,
+        reason = "default trait implementation keeps no block entity"
+    )]
     fn should_keep_block_entity(&self, old_state: BlockStateId, new_state: BlockStateId) -> bool {
-        let old_block = old_state.get_block();
-        let new_block = new_state.get_block();
-        new_block.key.namespace == Identifier::VANILLA_NAMESPACE
-            && ((old_block.has_tag(&BlockTag::COPPER_CHESTS)
-                && new_block.has_tag(&BlockTag::COPPER_CHESTS))
-                || (old_block.has_tag(&BlockTag::COPPER_GOLEM_STATUES)
-                    && new_block.has_tag(&BlockTag::COPPER_GOLEM_STATUES)))
+        false
     }
 
     /// Returns brushable-block data for archaeology brushing
@@ -1381,6 +1444,11 @@ pub trait BlockBehavior: Send + Sync {
         place_simple_waterlogged_liquid(level, pos, state, fluid_state)
     }
 
+    /// Returns the vanilla `AbstractBannerBlock` capability of standing and wall banners.
+    fn as_abstract_banner_block(&self) -> Option<&dyn AbstractBannerBlock> {
+        None
+    }
+
     /// Returns the trait object for Blocks that have the Bonemealable trait implemented.
     fn as_bonemealable(&self) -> Option<&dyn Bonemealable> {
         None
@@ -1398,6 +1466,27 @@ pub trait BlockBehavior: Send + Sync {
 
     /// Returns the shared vanilla rail capability implemented by this block.
     fn as_rail(&self) -> Option<&dyn RailBehavior> {
+        None
+    }
+
+    /// Returns the vanilla `SculkBehaviour` capability implemented by this block.
+    fn as_sculk_behaviour(&self) -> Option<&dyn SculkBehaviour> {
+        None
+    }
+
+    /// Returns the vanilla `SculkSensorBlock` behavior this block is or extends.
+    ///
+    /// Mirrors vanilla's `instanceof SculkSensorBlock` checks, which calibrated sculk sensors
+    /// satisfy by wrapping a [`SculkSensorBlock`].
+    fn as_sculk_sensor_block(&self) -> Option<&SculkSensorBlock> {
+        None
+    }
+
+    /// Returns the vanilla `InfestedBlock` behavior this block is or extends.
+    ///
+    /// Mirrors vanilla's `instanceof InfestedBlock` checks, which infested pillars
+    /// satisfy by wrapping an [`InfestedBlock`].
+    fn as_infested_block(&self) -> Option<&InfestedBlock> {
         None
     }
 

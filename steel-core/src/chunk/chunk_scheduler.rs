@@ -380,6 +380,20 @@ impl ChunkSchedulingCoordinator {
         ingress.record_changes(changes);
     }
 
+    /// Adds `ticket` at `pos`, or restarts its timeout if `pos` already holds it.
+    pub(crate) fn add_or_refresh_ticket(&self, pos: ChunkPos, ticket: ChunkTicket) {
+        let mut ingress = self.ticket_ingress.lock();
+        let changes = ingress.storage.add_ticket(pos, ticket);
+        ingress.record_changes(changes);
+    }
+
+    /// Removes `ticket` from `pos`, if `pos` holds it.
+    pub(crate) fn remove_ticket(&self, pos: ChunkPos, ticket: ChunkTicket) {
+        let mut ingress = self.ticket_ingress.lock();
+        let changes = ingress.storage.remove_ticket(pos, ticket);
+        ingress.record_changes(changes);
+    }
+
     #[must_use]
     pub(crate) fn timed_ticket_expirations(&self) -> Vec<TimedTicketExpiration> {
         self.ticket_ingress
@@ -397,6 +411,11 @@ impl ChunkSchedulingCoordinator {
     #[must_use]
     pub(crate) fn persistent_chunk_tickets(&self) -> PersistentChunkTickets {
         self.ticket_ingress.lock().storage.to_persistent()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_ticket_storage<R>(&self, f: impl FnOnce(&ChunkTicketStorage) -> R) -> R {
+        f(&self.ticket_ingress.lock().storage)
     }
 
     #[must_use]

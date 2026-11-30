@@ -3,19 +3,19 @@ use super::super::runner::FeatureDecorationRunner;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_huge_fungus_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl WorldGenLevel,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &HugeFungusConfiguration,
         origin: BlockPos,
     ) -> bool {
         Self::place_huge_fungus(
-            region,
+            level,
             registry,
             random,
             config,
             origin,
-            region.generation_height(),
+            level.generation_height(),
         )
     }
 

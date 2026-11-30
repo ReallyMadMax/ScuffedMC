@@ -4,7 +4,7 @@ use crate::behavior::blocks::MossyCarpetBlock;
 
 impl FeatureDecorationRunner {
     pub(in crate::worldgen::feature) fn place_simple_block_feature(
-        region: &mut WorldGenRegion<'_>,
+        level: &mut impl WorldGenLevel,
         registry: &Registry,
         random: &mut WorldgenRandom,
         config: &SimpleBlockConfiguration,
@@ -12,7 +12,7 @@ impl FeatureDecorationRunner {
     ) -> bool {
         let Some(state_to_place) =
             BlockStateProviderEvaluator::sample_block_state_provider_optional(
-                region,
+                level,
                 registry,
                 random,
                 &config.to_place,
@@ -22,28 +22,28 @@ impl FeatureDecorationRunner {
             return false;
         };
         let behavior = BLOCK_BEHAVIORS.get_behavior(state_to_place.get_block());
-        if !behavior.can_survive(state_to_place, region, origin) {
+        if !behavior.can_survive(state_to_place, level, origin) {
             return false;
         }
 
         if Self::is_double_plant_block(state_to_place.get_block()) {
-            let above_state = region.block_state(origin.above());
+            let above_state = level.get_block_state(origin.above());
             if !above_state.is_air()
                 && (state_to_place.get_fluid_state() != above_state.get_fluid_state()
                     || !above_state.is_replaceable())
             {
                 return false;
             }
-            Self::place_double_plant(region, state_to_place, origin);
+            Self::place_double_plant(level, state_to_place, origin);
         } else if state_to_place.get_block() == &vanilla_blocks::PALE_MOSS_CARPET {
-            Self::place_mossy_carpet(region, origin);
+            Self::place_mossy_carpet(level, origin);
         } else {
-            let _ = region.set_block_state(origin, state_to_place, UpdateFlags::UPDATE_CLIENTS);
+            let _ = level.set_block_state(origin, state_to_place, UpdateFlags::UPDATE_CLIENTS);
         }
 
         if config.schedule_tick {
-            let placed_state = region.block_state(origin);
-            let _ = region.schedule_block_tick_default(origin, placed_state.get_block(), 1);
+            let placed_state = level.get_block_state(origin);
+            let _ = level.schedule_block_tick_default(origin, placed_state.get_block(), 1);
         }
 
         true
@@ -62,13 +62,13 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn place_double_plant(
-        region: &mut WorldGenRegion<'_>,
+        level: &impl LevelAccessor,
         state: BlockStateId,
         lower_pos: BlockPos,
     ) {
         let upper_pos = lower_pos.above();
         let lower_state = Self::copy_waterlogged_from(
-            region,
+            level,
             lower_pos,
             state.set_value(
                 &BlockStateProperties::DOUBLE_BLOCK_HALF,
@@ -76,15 +76,15 @@ impl FeatureDecorationRunner {
             ),
         );
         let upper_state = Self::copy_waterlogged_from(
-            region,
+            level,
             upper_pos,
             state.set_value(
                 &BlockStateProperties::DOUBLE_BLOCK_HALF,
                 DoubleBlockHalf::Upper,
             ),
         );
-        let _ = region.set_block_state(lower_pos, lower_state, UpdateFlags::UPDATE_CLIENTS);
-        let _ = region.set_block_state(upper_pos, upper_state, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.set_block_state(lower_pos, lower_state, UpdateFlags::UPDATE_CLIENTS);
+        let _ = level.set_block_state(upper_pos, upper_state, UpdateFlags::UPDATE_CLIENTS);
     }
 
     pub(in crate::worldgen::feature) fn copy_waterlogged_from(
@@ -104,29 +104,29 @@ impl FeatureDecorationRunner {
     }
 
     pub(in crate::worldgen::feature) fn place_mossy_carpet(
-        region: &mut WorldGenRegion<'_>,
+        level: &mut impl WorldGenLevel,
         pos: BlockPos,
     ) {
         let simple_carpet_layer = vanilla_blocks::PALE_MOSS_CARPET.default_state();
         let adjusted_carpet_layer =
-            MossyCarpetBlock::updated_state(simple_carpet_layer, region, pos, true);
-        let _ = region.set_block_state(pos, adjusted_carpet_layer, UpdateFlags::UPDATE_CLIENTS);
+            MossyCarpetBlock::updated_state(simple_carpet_layer, level, pos, true);
+        let _ = level.set_block_state(pos, adjusted_carpet_layer, UpdateFlags::UPDATE_CLIENTS);
 
-        let topper = Self::create_mossy_carpet_topper(region, pos);
+        let topper = Self::create_mossy_carpet_topper(level, pos);
         if !topper.is_air() {
-            let _ = region.set_block_state(pos.above(), topper, UpdateFlags::UPDATE_CLIENTS);
+            let _ = level.set_block_state(pos.above(), topper, UpdateFlags::UPDATE_CLIENTS);
             let update_bottom =
-                MossyCarpetBlock::updated_state(adjusted_carpet_layer, region, pos, true);
-            let _ = region.set_block_state(pos, update_bottom, UpdateFlags::UPDATE_CLIENTS);
+                MossyCarpetBlock::updated_state(adjusted_carpet_layer, level, pos, true);
+            let _ = level.set_block_state(pos, update_bottom, UpdateFlags::UPDATE_CLIENTS);
         }
     }
 
     pub(in crate::worldgen::feature) fn create_mossy_carpet_topper(
-        region: &mut WorldGenRegion<'_>,
+        level: &mut impl WorldGenLevel,
         pos: BlockPos,
     ) -> BlockStateId {
         let above = pos.above();
-        let above_previous_state = region.block_state(above);
+        let above_previous_state = level.get_block_state(above);
         let is_mossy_carpet_above =
             above_previous_state.get_block() == &vanilla_blocks::PALE_MOSS_CARPET;
         if (!is_mossy_carpet_above
@@ -137,12 +137,12 @@ impl FeatureDecorationRunner {
                 .default_state()
                 .set_value(&BlockStateProperties::BOTTOM, false);
             let mut above_state =
-                MossyCarpetBlock::updated_state(no_base_state, region, above, true);
+                MossyCarpetBlock::updated_state(no_base_state, level, above, true);
 
             for direction in MossyCarpetBlock::HORIZONTAL_DIRECTIONS {
                 let property = MossyCarpetBlock::wall_property(direction);
                 if above_state.get_value(property) != WallSide::None
-                    && !region.random_mut().next_bool()
+                    && !level.with_level_random(RandomSource::next_bool)
                 {
                     above_state = above_state.set_value(property, WallSide::None);
                 }

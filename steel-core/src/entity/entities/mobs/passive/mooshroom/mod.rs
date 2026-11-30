@@ -3,7 +3,6 @@
 use std::sync::{Arc, Weak};
 
 use glam::DVec3;
-use rand::Rng;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
 use simdnbt::{FromNbtTag as _, ToNbtTag as _};
@@ -30,6 +29,7 @@ use steel_registry::{
     vanilla_entities, vanilla_items, vanilla_particle_types, vanilla_suspicious_stew_effects,
 };
 use steel_utils::locks::SyncMutex;
+use steel_utils::random::RandomSource;
 use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, BlockStateId, Downcast as _, DowncastType, DowncastTypeKey};
 use uuid::Uuid;
@@ -40,7 +40,7 @@ use crate::entity::ai::goal::{
     TemptGoal, WaterAvoidingRandomStrollGoal,
 };
 use crate::entity::damage::DamageSource;
-use crate::entity::entities::CowEntity;
+use crate::entity::entities::{CowEntity, LightningBoltEntity};
 use crate::entity::living_entity::shearing_loot_items;
 use crate::entity::{
     AgeableMob, AgeableMobBase, Animal, AnimalBase, DefaultEntityPush, Entity, EntityBase,
@@ -53,7 +53,7 @@ use crate::physics::MoveResult;
 use crate::player::Player;
 use crate::player::player_inventory::Prediction;
 use crate::world::game_event::GameEventContext;
-use crate::world::{DifficultyInstance, LevelReader, World};
+use crate::world::{DifficultyInstance, LevelReader, ServerLevelAccessor, World};
 
 const MOOSHROOM_BABY_PASSENGER_Y_OFFSET: f64 = 0.75;
 const MOOSHROOM_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
@@ -75,6 +75,9 @@ const MOOSHROOM_BABY_DIMENSIONS: EntityDimensions = EntityDimensions::new_with_a
 const DEFAULT_STEP_HEIGHT: f32 = 0.6;
 const MUTATE_CHANCE: u32 = 1024;
 const MYCELIUM_WALK_TARGET_VALUE: f32 = 10.0;
+/// Vanilla `MushroomCow.thunderHit` plays `MOOSHROOM_CONVERT` at this volume and pitch.
+const CONVERT_SOUND_VOLUME: f32 = 2.0;
+const CONVERT_SOUND_PITCH: f32 = 1.0;
 
 /// Vanilla Mooshroom entity.
 #[entity_behavior(class = "MushroomCow", spawn_rule)]
@@ -101,10 +104,10 @@ impl MushroomCowEntity {
     /// Unlike `check_animal_spawn_rules`, light is required for every spawn reason.
     pub(crate) fn check_mushroom_spawn_rules(
         _entity_type: EntityTypeRef,
-        level: &dyn LevelReader,
+        level: &dyn ServerLevelAccessor,
         _spawn_reason: EntitySpawnReason,
         pos: BlockPos,
-        _random: &mut dyn Rng,
+        _random: &mut RandomSource,
     ) -> bool {
         level
             .get_block_state(pos.below())
@@ -202,22 +205,6 @@ impl MushroomCowEntity {
     #[must_use]
     pub fn stew_effects(&self) -> Option<SuspiciousStewEffects> {
         self.stew_effects.lock().clone()
-    }
-
-    /// Handles a lightning strike hitting the mooshroom.
-    pub fn thunder_hit(&self, lightning_uuid: Uuid) {
-        // TODO: Route server-side LightningBolt hits here once that shared entity and dispatch exist.
-        let mut last_uuid = self.last_lightning_bolt_uuid.lock();
-        if last_uuid.as_ref() == Some(&lightning_uuid) {
-            return;
-        }
-        *last_uuid = Some(lightning_uuid);
-        let next_variant = match self.variant() {
-            MooshroomVariant::Red => MooshroomVariant::Brown,
-            MooshroomVariant::Brown => MooshroomVariant::Red,
-        };
-        self.set_variant(next_variant);
-        self.play_sound(&sound_events::ENTITY_MOOSHROOM_CONVERT, 2.0, 1.0);
     }
 
     /// Shears the mooshroom, converting it into a normal cow and dropping vanilla loot.
@@ -467,6 +454,29 @@ impl Entity for MushroomCowEntity {
         SoundSource::Neutral
     }
 
+    /// Vanilla `MushroomCow.thunderHit`: swaps the variant once per bolt, without the
+    /// default burn and damage.
+    fn thunder_hit(&self, _world: &Arc<World>, lightning_bolt: &LightningBoltEntity) {
+        let lightning_bolt_uuid = lightning_bolt.uuid();
+        {
+            let mut last_uuid = self.last_lightning_bolt_uuid.lock();
+            if *last_uuid == Some(lightning_bolt_uuid) {
+                return;
+            }
+            *last_uuid = Some(lightning_bolt_uuid);
+        }
+        let next_variant = match self.variant() {
+            MooshroomVariant::Red => MooshroomVariant::Brown,
+            MooshroomVariant::Brown => MooshroomVariant::Red,
+        };
+        self.set_variant(next_variant);
+        self.play_sound(
+            &sound_events::ENTITY_MOOSHROOM_CONVERT,
+            CONVERT_SOUND_VOLUME,
+            CONVERT_SOUND_PITCH,
+        );
+    }
+
     fn play_step_sound(&self, _pos: BlockPos, _block_state: BlockStateId) {
         self.play_sound(&sound_events::ENTITY_COW_STEP, 0.15, 1.0);
     }
@@ -607,15 +617,11 @@ impl Animal for MushroomCowEntity {
         CowEntity::is_food(item_stack)
     }
 
-    fn animal_walk_target_value(&self, pos: BlockPos) -> f32 {
-        let Some(world) = self.level() else {
-            return 0.0;
-        };
-
-        if world.get_block_state(pos.below()).get_block() == &vanilla_blocks::MYCELIUM {
+    fn animal_walk_target_value(&self, pos: BlockPos, level: &dyn LevelReader) -> f32 {
+        if level.get_block_state(pos.below()).get_block() == &vanilla_blocks::MYCELIUM {
             MYCELIUM_WALK_TARGET_VALUE
         } else {
-            world.pathfinding_cost_from_light_levels(pos)
+            level.pathfinding_cost_from_light_levels(pos)
         }
     }
 }
@@ -633,7 +639,7 @@ impl Mob for MushroomCowEntity {
         PathfinderMob::tick_pathfinder_path_navigation(self);
     }
 
-    fn custom_server_ai_step(&self) {
+    fn custom_server_ai_step(&self, _entity: &SharedEntity) {
         Animal::custom_server_ai_step_animal(self);
     }
 
@@ -643,13 +649,13 @@ impl Mob for MushroomCowEntity {
 
     fn finalize_spawn(
         &self,
-        world: &Arc<World>,
+        level: &dyn ServerLevelAccessor,
         difficulty: DifficultyInstance,
         spawn_reason: EntitySpawnReason,
         group_data: Option<SpawnGroupData>,
     ) -> Option<SpawnGroupData> {
         self.set_variant(MooshroomVariant::Red);
-        self.finalize_spawn_ageable_mob(world, difficulty, spawn_reason, group_data)
+        self.finalize_spawn_ageable_mob(level, difficulty, spawn_reason, group_data)
     }
 
     fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {

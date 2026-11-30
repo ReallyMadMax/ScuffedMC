@@ -11,8 +11,23 @@ use crate::entity::{Entity, LivingEntity, PathfinderMob, SharedEntity};
 use crate::player::Player;
 
 const DEFAULT_STOP_DISTANCE: f64 = 2.5;
+/// Vanilla `SulfurCubeTemptGoal.navigateTowards`: `lookAt(player, 10.0F, 10.0F)`.
+const CUBE_MOB_LOOK_MAX_TURN: f32 = 10.0;
 
-type TemptItemPredicate = Box<dyn Fn(&ItemStack) -> bool + Send + Sync>;
+type TemptItemPredicate = Box<dyn Fn(&dyn PathfinderMob, &ItemStack) -> bool + Send + Sync>;
+
+/// How a tempted mob moves towards the player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TemptNavigation {
+    /// Paths to the player.
+    Path,
+    /// Vanilla `TemptGoal.ForNonPathfinders`: steers the move control straight
+    /// towards a random point on the way to the player's eyes.
+    MoveControl,
+    /// Vanilla `SulfurCube.SulfurCubeTemptGoal`: a cube mob turns to the player and hops
+    /// that way, looking only.
+    CubeMob,
+}
 
 pub struct TemptGoal {
     player: Option<Arc<Player>>,
@@ -24,7 +39,11 @@ pub struct TemptGoal {
     is_running: bool,
     items: TemptItemPredicate,
     can_scare: bool,
+    /// Whether the mob is still shy enough to be scared, as vanilla subclasses override
+    /// `canScare`.
+    scare_condition: fn(&dyn PathfinderMob) -> bool,
     stop_distance: f64,
+    navigation: TemptNavigation,
 }
 
 impl TemptGoal {
@@ -44,6 +63,57 @@ impl TemptGoal {
         can_scare: bool,
         stop_distance: f64,
     ) -> Self {
+        Self::with_navigation(
+            speed_modifier,
+            move |_, item_stack| items(item_stack),
+            can_scare,
+            stop_distance,
+            TemptNavigation::Path,
+        )
+    }
+
+    /// Vanilla `TemptGoal.ForNonPathfinders`, whose item predicate may depend on the
+    /// tempted mob.
+    #[must_use]
+    pub(crate) fn for_non_pathfinders(
+        speed_modifier: f64,
+        items: impl Fn(&dyn PathfinderMob, &ItemStack) -> bool + Send + Sync + 'static,
+        can_scare: bool,
+        stop_distance: f64,
+    ) -> Self {
+        Self::with_navigation(
+            speed_modifier,
+            items,
+            can_scare,
+            stop_distance,
+            TemptNavigation::MoveControl,
+        )
+    }
+
+    /// Vanilla `SulfurCube.SulfurCubeTemptGoal`, a `ForNonPathfinders` goal for cube mobs.
+    #[must_use]
+    pub(crate) fn for_cube_mobs(
+        speed_modifier: f64,
+        items: impl Fn(&dyn PathfinderMob, &ItemStack) -> bool + Send + Sync + 'static,
+        can_scare: bool,
+        stop_distance: f64,
+    ) -> Self {
+        Self::with_navigation(
+            speed_modifier,
+            items,
+            can_scare,
+            stop_distance,
+            TemptNavigation::CubeMob,
+        )
+    }
+
+    fn with_navigation(
+        speed_modifier: f64,
+        items: impl Fn(&dyn PathfinderMob, &ItemStack) -> bool + Send + Sync + 'static,
+        can_scare: bool,
+        stop_distance: f64,
+        navigation: TemptNavigation,
+    ) -> Self {
         Self {
             player: None,
             player_position: DVec3::ZERO,
@@ -54,8 +124,20 @@ impl TemptGoal {
             is_running: false,
             items: Box::new(items),
             can_scare,
+            scare_condition: |_| true,
             stop_distance,
+            navigation,
         }
+    }
+
+    /// Only scares a mob `scare_condition` accepts.
+    #[must_use]
+    pub(crate) fn with_scare_condition(
+        mut self,
+        scare_condition: fn(&dyn PathfinderMob) -> bool,
+    ) -> Self {
+        self.scare_condition = scare_condition;
+        self
     }
 
     #[must_use]
@@ -63,12 +145,64 @@ impl TemptGoal {
         self.is_running
     }
 
-    fn should_follow(&self, player: &dyn LivingEntity) -> bool {
-        player.is_holding(&mut |item_stack| (self.items)(item_stack))
+    /// The player the mob follows, as vanilla subclasses read `this.player`.
+    #[must_use]
+    pub(crate) const fn player(&self) -> Option<&Arc<Player>> {
+        self.player.as_ref()
     }
 
-    const fn can_scare(&self) -> bool {
-        self.can_scare
+    fn should_follow(&self, mob: &dyn PathfinderMob, player: &dyn LivingEntity) -> bool {
+        player.is_holding(&mut |item_stack| (self.items)(mob, item_stack))
+    }
+
+    fn stop_navigation(&self, mob: &dyn PathfinderMob) {
+        match self.navigation {
+            TemptNavigation::Path => mob.mob_base().navigation().lock().stop(),
+            TemptNavigation::MoveControl => {
+                mob.mob_base().controls().lock().move_control.set_wait();
+            }
+            TemptNavigation::CubeMob => {
+                mob.mob_base()
+                    .controls()
+                    .lock()
+                    .move_control
+                    .set_wanted_movement(0.0);
+            }
+        }
+    }
+
+    fn navigate_towards(&self, mob: &dyn PathfinderMob, player: &Player) {
+        match self.navigation {
+            TemptNavigation::Path => {
+                mob.move_to_pos(player.position(), self.speed_modifier);
+            }
+            TemptNavigation::MoveControl => {
+                let player_position = player.position();
+                let eye_position =
+                    DVec3::new(player_position.x, player.get_eye_y(), player_position.z);
+                let target =
+                    (eye_position - mob.position()) * rand::random::<f64>() + mob.position();
+                mob.mob_base()
+                    .controls()
+                    .lock()
+                    .move_control
+                    .set_wanted_position(target, self.speed_modifier);
+            }
+            TemptNavigation::CubeMob => {
+                mob.look_at_turning(player, CUBE_MOB_LOOK_MAX_TURN, CUBE_MOB_LOOK_MAX_TURN);
+                if let Some(cube_mob) = mob.as_cube_mob() {
+                    cube_mob
+                        .cube_mob_base()
+                        .move_control()
+                        .lock()
+                        .set_direction(mob.rotation().0, true);
+                }
+            }
+        }
+    }
+
+    fn can_scare(&self, mob: &dyn PathfinderMob) -> bool {
+        self.can_scare && (self.scare_condition)(mob)
     }
 
     const fn targeting_conditions(range: f64) -> TargetingConditions {
@@ -104,6 +238,9 @@ impl TemptGoal {
 
 impl Goal for TemptGoal {
     fn controls(&self) -> GoalControls {
+        if self.navigation == TemptNavigation::CubeMob {
+            return GoalControls::LOOK;
+        }
         GoalControls::MOVE | GoalControls::LOOK
     }
 
@@ -123,13 +260,13 @@ impl Goal for TemptGoal {
         let targeting_conditions = Self::targeting_conditions(range);
         self.player = world.nearest_player(mob.position(), range, |player| {
             targeting_conditions.test(world.as_ref(), Some(mob), player)
-                && self.should_follow(player)
+                && self.should_follow(mob, player)
         });
         self.player.is_some()
     }
 
     fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        if self.can_scare() && !self.update_player_scare_state(mob) {
+        if self.can_scare(mob) && !self.update_player_scare_state(mob) {
             return false;
         }
 
@@ -145,7 +282,7 @@ impl Goal for TemptGoal {
 
     fn stop(&mut self, mob: &dyn PathfinderMob) {
         self.player = None;
-        mob.mob_base().navigation().lock().stop();
+        self.stop_navigation(mob);
         self.calm_down = reduced_tick_delay(100);
         self.is_running = false;
     }
@@ -165,9 +302,9 @@ impl Goal for TemptGoal {
         if mob.position().distance_squared(player_position)
             < self.stop_distance * self.stop_distance
         {
-            mob.mob_base().navigation().lock().stop();
+            self.stop_navigation(mob);
         } else {
-            mob.move_to_pos(player_position, self.speed_modifier);
+            self.navigate_towards(mob, player);
         }
     }
 }
@@ -201,12 +338,12 @@ mod tests {
         );
         let pig = PigEntity::new(&vanilla_entities::PIG, 1, DVec3::ZERO, Weak::new());
 
-        assert!(!goal.should_follow(&pig));
+        assert!(!goal.should_follow(&pig, &pig));
 
         pig.with_equipment_slot_mut(EquipmentSlot::OffHand, &mut |item_stack| {
             *item_stack = ItemStack::new(&vanilla_items::CARROT);
         });
 
-        assert!(goal.should_follow(&pig));
+        assert!(goal.should_follow(&pig, &pig));
     }
 }

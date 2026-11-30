@@ -303,9 +303,11 @@ impl ChunkMap {
             return;
         };
 
+        let Some(world) = self.world_gen_context.world() else {
+            return;
+        };
         let empty_sections = task.empty_section_changes();
         let positions = task.changed_positions.into_iter().collect::<Vec<_>>();
-        let world = self.world_gen_context.world();
 
         if world.dimension_type.has_skylight {
             match propagate_sky_light_changes_with_empty_sections(

@@ -2,10 +2,14 @@ use std::sync::Arc;
 
 use steel_macros::block_behavior;
 use steel_registry::vanilla_block_tags::BlockTag;
-use steel_utils::{BlockPos, BlockStateId};
+use steel_registry::vanilla_mob_effects;
+use steel_utils::types::Difficulty;
+use steel_utils::{BlockPos, BlockStateId, Downcast as _};
 
 use crate::behavior::block::BlockBehavior;
 use crate::behavior::context::BlockPlaceContext;
+use crate::entity::entities::BeeEntity;
+use crate::entity::{Entity, InsideBlockEffectCollector, LivingEntity as _, MobEffectInstance};
 use crate::world::{LevelReader, World};
 
 use super::{BlockRef, default_surviving_state, survives_on_tag};
@@ -19,9 +23,9 @@ pub enum EyeblossomType {
     Closed,
 }
 
-/// Vanilla `EyeblossomBlock` survival and ticking shape.
-// TODO: Implement eyeblossom day/night transforms, sounds, particles, and bee effects
-// once Steel has environment attributes and particle dispatch.
+/// Vanilla `EyeblossomBlock` survival, ticking shape and bee effects.
+// TODO: Implement eyeblossom day/night transforms, sounds and particles once Steel samples
+// the `EYEBLOSSOM_OPEN` environment attribute.
 #[block_behavior]
 pub struct EyeblossomBlock {
     block: BlockRef,
@@ -40,7 +44,43 @@ impl EyeblossomBlock {
     }
 }
 
+/// Vanilla `getBeeInteractionEffect`: a bee feeding on or flying through an eyeblossom
+/// is poisoned this long.
+const BEE_POISON_TICKS: i32 = 25;
+
+impl EyeblossomBlock {
+    const fn bee_poison() -> MobEffectInstance {
+        MobEffectInstance::with_duration(vanilla_mob_effects::POISON, BEE_POISON_TICKS, 0)
+    }
+}
+
 impl BlockBehavior for EyeblossomBlock {
+    fn bee_interaction_effect(&self) -> Option<MobEffectInstance> {
+        Some(Self::bee_poison())
+    }
+
+    /// Vanilla `entityInside`: a bee in a flower that attracts it is poisoned, unless it
+    /// already is.
+    fn entity_inside(
+        &self,
+        state: BlockStateId,
+        world: &Arc<World>,
+        _pos: BlockPos,
+        entity: &dyn Entity,
+        _effect_collector: &mut InsideBlockEffectCollector,
+        _is_precise: bool,
+    ) {
+        if world.difficulty() == Difficulty::Peaceful || !BeeEntity::attracts_bees(state) {
+            return;
+        }
+        let Some(bee) = entity.downcast_ref::<BeeEntity>() else {
+            return;
+        };
+        if !bee.has_mob_effect(vanilla_mob_effects::POISON) {
+            bee.add_mob_effect(Self::bee_poison());
+        }
+    }
+
     fn can_survive(&self, _state: BlockStateId, world: &dyn LevelReader, pos: BlockPos) -> bool {
         survives_on_tag(world, pos, &BlockTag::SUPPORTS_VEGETATION)
     }

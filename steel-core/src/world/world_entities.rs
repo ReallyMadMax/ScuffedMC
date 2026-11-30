@@ -237,6 +237,9 @@ impl World {
         self.unride_player_for_removal(&player, true);
         player.store_ender_pearls_with_player();
         self.unregister_player_entity(&player);
+        // The disconnect flow may keep this `Arc` for several ticks. Spectators must see the
+        // player as gone on their next tick rather than follow it until the last `Arc` drops.
+        player.set_removed(RemovalReason::UnloadedWithPlayer);
 
         // Remove player from entity tracking (stop tracking all entities for this player)
         self.entity_tracker().on_player_leave(&player);

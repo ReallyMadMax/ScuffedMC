@@ -47,6 +47,12 @@ impl PendingWorldChangeToken {
 /// the entity's physical pose/velocity snapshot.
 #[derive(Default)]
 pub(super) struct EntityRelationshipState {
+    /// Passengers queued before this entity was in a world; see
+    /// [`EntityBase::queue_spawn_passenger`](super::EntityBase::queue_spawn_passenger).
+    pub(super) spawn_passengers: Vec<SharedEntity>,
+    /// The vehicle queued before this entity was in a world, and whether boarding it is
+    /// forced; see [`EntityBase::queue_spawn_vehicle`](super::EntityBase::queue_spawn_vehicle).
+    pub(super) spawn_vehicle: Option<(SharedEntity, bool)>,
     pub(super) vehicle: Option<WeakEntity>,
     pub(super) passengers: Vec<WeakEntity>,
     pub(super) boarding_cooldown: i32,

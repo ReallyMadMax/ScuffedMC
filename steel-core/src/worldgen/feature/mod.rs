@@ -9,6 +9,7 @@
 mod configured;
 mod features;
 pub(crate) mod instrumentation;
+mod live;
 mod placed;
 mod placement;
 mod predicates;

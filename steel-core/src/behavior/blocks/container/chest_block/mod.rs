@@ -5,24 +5,31 @@ use smallvec::{SmallVec, smallvec};
 use steel_macros::block_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{
+    block_entity_type::BlockEntityTypeRef,
     blocks::{
         BlockRef,
         block_state_ext::BlockStateExt as _,
         properties::{BlockStateProperties, BoolProperty, ChestType, EnumProperty},
     },
     sound_event::SoundEventRef,
-    sound_events, vanilla_block_entity_types, vanilla_custom_stats,
+    sound_events,
+    stat::custom::CustomStatRef,
+    vanilla_block_entity_types,
+    vanilla_block_tags::BlockTag,
+    vanilla_custom_stats,
 };
 use steel_utils::{BlockPos, BlockStateId, Direction, Downcast as _, translations};
 use text_components::TextComponent;
 
+use crate::entity::entities::PiglinAi;
 use crate::{
     behavior::{
-        BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult, InventoryAccess,
+        BLOCK_BEHAVIORS, BlockBehavior, BlockHitResult, BlockPlaceContext, InteractionResult,
+        InventoryAccess,
         block::{BlockEntityCreation, schedule_water_tick_if_waterlogged},
     },
     block_entity::{BLOCK_ENTITIES, SharedBlockEntity, entities::ChestBlockEntity},
-    entity::{Entity as _, ai::path::PathComputationType},
+    entity::{ContainerUser, Entity as _, SharedEntity, ai::path::PathComputationType},
     inventory::{
         container::calculate_redstone_signal_from_containers,
         lock::{ContainerLockGuard, ContainerRef},
@@ -33,8 +40,11 @@ use crate::{
     world::{LevelReader, ScheduledTickAccess, World, is_redstone_conductor},
 };
 
-/// Normal single/double chest behavior. Sitting-cat blocking and piglin anger
+/// Single/double chest behavior. Sitting-cat blocking and piglin anger
 /// are explicitly deferred until their entity foundations exist.
+///
+/// Vanilla `ChestBlock` subclasses (trapped chests) wrap this with their own
+/// block entity type and open stat.
 #[block_behavior]
 pub struct ChestBlock {
     block: BlockRef,
@@ -42,6 +52,18 @@ pub struct ChestBlock {
     pub(crate) open_sound: SoundEventRef,
     #[json_arg(sound_events)]
     pub(crate) close_sound: SoundEventRef,
+    block_entity_type: BlockEntityTypeRef,
+    open_chest_stat: CustomStatRef,
+    connection: ChestConnection,
+}
+
+/// Which neighbors a chest pairs with (vanilla `ChestBlock.chestCanConnectTo`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChestConnection {
+    /// Only chests of the same block (vanilla `ChestBlock`).
+    SameBlock,
+    /// Any copper chest (vanilla `CopperChestBlock`).
+    CopperChests,
 }
 
 /// A chest's inventories in vanilla slot order, retaining their real owners.
@@ -55,6 +77,35 @@ const FACING: &EnumProperty<Direction> = &BlockStateProperties::HORIZONTAL_FACIN
 const TYPE: &EnumProperty<ChestType> = &BlockStateProperties::CHEST_TYPE;
 const WATERLOGGED: &BoolProperty = &BlockStateProperties::WATERLOGGED;
 
+impl ChestContainer {
+    /// Opens every half for `user` (vanilla `Container.startOpen`).
+    pub fn start_open(&self, user: &dyn ContainerUser) {
+        for owner in &self.owners {
+            owner.start_open(user);
+        }
+    }
+
+    /// Closes every half for `user` (vanilla `Container.stopOpen`).
+    pub fn stop_open(&self, user: &dyn ContainerUser) {
+        for owner in &self.owners {
+            owner.stop_open(user);
+        }
+    }
+
+    /// The users with this container open (vanilla `getEntitiesWithContainerOpen`).
+    ///
+    /// Like vanilla's `CompoundContainer`, a double chest reports nobody.
+    #[must_use]
+    pub fn get_entities_with_container_open(&self) -> Vec<SharedEntity> {
+        match self.owners.as_slice() {
+            [single] => single
+                .downcast_ref::<ChestBlockEntity>()
+                .map_or_else(Vec::new, ChestBlockEntity::get_entities_with_container_open),
+            _ => Vec::new(),
+        }
+    }
+}
+
 impl ChestBlock {
     /// Creates behavior using extracted chest sounds.
     #[must_use]
@@ -63,10 +114,57 @@ impl ChestBlock {
         open_sound: SoundEventRef,
         close_sound: SoundEventRef,
     ) -> Self {
+        Self::with_block_entity_type(
+            block,
+            open_sound,
+            close_sound,
+            &vanilla_block_entity_types::CHEST,
+            &vanilla_custom_stats::OPEN_CHEST,
+        )
+    }
+
+    /// Creates the chest half of a vanilla `CopperChestBlock`, which pairs with any
+    /// copper chest.
+    #[must_use]
+    pub(crate) const fn copper(
+        block: BlockRef,
+        open_sound: SoundEventRef,
+        close_sound: SoundEventRef,
+    ) -> Self {
+        let mut chest = Self::new(block, open_sound, close_sound);
+        chest.connection = ChestConnection::CopperChests;
+        chest
+    }
+
+    /// Creates behavior for a vanilla `ChestBlock` subclass with its own block
+    /// entity type and `getOpenChestStat`.
+    #[must_use]
+    pub(crate) const fn with_block_entity_type(
+        block: BlockRef,
+        open_sound: SoundEventRef,
+        close_sound: SoundEventRef,
+        block_entity_type: BlockEntityTypeRef,
+        open_chest_stat: CustomStatRef,
+    ) -> Self {
         Self {
             block,
             open_sound,
             close_sound,
+            block_entity_type,
+            open_chest_stat,
+            connection: ChestConnection::SameBlock,
+        }
+    }
+
+    /// Whether this chest pairs with a chest in `state` (vanilla `chestCanConnectTo`).
+    #[must_use]
+    pub fn chest_can_connect_to(&self, state: BlockStateId) -> bool {
+        match self.connection {
+            ChestConnection::SameBlock => state.get_block() == self.block,
+            ChestConnection::CopperChests => {
+                state.get_block().has_tag(&BlockTag::COPPER_CHESTS)
+                    && state.try_get_value(TYPE).is_some()
+            }
         }
     }
 
@@ -81,6 +179,12 @@ impl ChestBlock {
         }
     }
 
+    /// The position of a chest half's partner.
+    #[must_use]
+    pub fn get_connected_block_pos(pos: BlockPos, state: BlockStateId) -> BlockPos {
+        pos.relative(Self::connected_direction(state))
+    }
+
     fn candidate_partner_facing(
         &self,
         world: &dyn LevelReader,
@@ -88,16 +192,42 @@ impl ChestBlock {
         direction: Direction,
     ) -> Option<Direction> {
         let state = world.get_block_state(pos.relative(direction));
-        (state.get_block() == self.block && state.get_value(TYPE) == ChestType::Single)
+        (self.chest_can_connect_to(state) && state.get_value(TYPE) == ChestType::Single)
             .then(|| state.get_value(FACING))
     }
 
-    fn is_blocked(world: &dyn LevelReader, pos: BlockPos) -> bool {
+    /// The half a chest facing `facing` at `pos` becomes next to single partners.
+    #[must_use]
+    pub fn get_chest_type(
+        &self,
+        world: &dyn LevelReader,
+        pos: BlockPos,
+        facing: Direction,
+    ) -> ChestType {
+        if self.candidate_partner_facing(world, pos, facing.rotate_y_clockwise()) == Some(facing) {
+            ChestType::Left
+        } else if self.candidate_partner_facing(world, pos, facing.rotate_y_counter_clockwise())
+            == Some(facing)
+        {
+            ChestType::Right
+        } else {
+            ChestType::Single
+        }
+    }
+
+    /// Whether the chest at `pos` cannot open (vanilla `isChestBlockedAt`).
+    ///
+    /// Vanilla also checks for a cat sitting on the chest; Steel has no cats yet.
+    #[must_use]
+    pub fn is_chest_blocked_at(world: &dyn LevelReader, pos: BlockPos) -> bool {
         let above = pos.above();
         is_redstone_conductor(world, world.get_block_state(above), above)
     }
 
     /// Combines compatible halves; automation can request ignoring lid obstruction.
+    ///
+    /// Returns `None` when `state` is not a chest block, matching vanilla's
+    /// `ChestBlock` receiver for `getContainer`.
     #[must_use]
     pub fn get_container(
         state: BlockStateId,
@@ -105,9 +235,12 @@ impl ChestBlock {
         pos: BlockPos,
         ignore_blocked: bool,
     ) -> Option<ChestContainer> {
+        let chest = BLOCK_BEHAVIORS
+            .get_behavior(state.get_block())
+            .as_chest_block()?;
         let first = world.get_block_entity(pos)?;
-        if first.get_type() != &vanilla_block_entity_types::CHEST
-            || (!ignore_blocked && Self::is_blocked(world, pos))
+        if first.get_type() != chest.block_entity_type
+            || (!ignore_blocked && Self::is_chest_blocked_at(world, pos))
         {
             return None;
         }
@@ -121,11 +254,11 @@ impl ChestBlock {
                 && neighbor.get_value(TYPE) != chest_type
                 && neighbor.get_value(FACING) == state.get_value(FACING)
             {
-                if !ignore_blocked && Self::is_blocked(world, neighbor_pos) {
+                if !ignore_blocked && Self::is_chest_blocked_at(world, neighbor_pos) {
                     return None;
                 }
                 if let Some(other) = world.get_block_entity(neighbor_pos)
-                    && other.get_type() == &vanilla_block_entity_types::CHEST
+                    && other.get_type() == chest.block_entity_type
                 {
                     if chest_type == ChestType::Right {
                         owners.push(other);
@@ -157,8 +290,8 @@ impl ChestBlock {
 }
 
 impl BlockBehavior for ChestBlock {
-    fn chest_sounds(&self) -> Option<(SoundEventRef, SoundEventRef)> {
-        Some((self.open_sound, self.close_sound))
+    fn as_chest_block(&self) -> Option<&ChestBlock> {
+        Some(self)
     }
 
     fn get_state_for_placement(&self, context: &BlockPlaceContext<'_>) -> Option<BlockStateId> {
@@ -182,15 +315,7 @@ impl BlockBehavior for ChestBlock {
             };
         }
         if chest_type == ChestType::Single && !secondary {
-            if self.candidate_partner_facing(world, pos, facing.rotate_y_clockwise())
-                == Some(facing)
-            {
-                chest_type = ChestType::Left;
-            } else if self.candidate_partner_facing(world, pos, facing.rotate_y_counter_clockwise())
-                == Some(facing)
-            {
-                chest_type = ChestType::Right;
-            }
+            chest_type = self.get_chest_type(world, pos, facing);
         }
         Some(
             self.block
@@ -211,7 +336,7 @@ impl BlockBehavior for ChestBlock {
         neighbor: BlockStateId,
     ) -> BlockStateId {
         schedule_water_tick_if_waterlogged(state, world, pos);
-        if neighbor.get_block() == self.block && direction.get_axis().is_horizontal() {
+        if self.chest_can_connect_to(neighbor) && direction.get_axis().is_horizontal() {
             let neighbor_type = neighbor.get_value(TYPE);
             if state.get_value(TYPE) == ChestType::Single
                 && neighbor_type != ChestType::Single
@@ -246,7 +371,8 @@ impl BlockBehavior for ChestBlock {
             return InteractionResult::Success;
         };
         let title = Self::display_name(&chest);
-        player.award_custom_stat(&vanilla_custom_stats::OPEN_CHEST);
+        player.award_custom_stat(self.open_chest_stat);
+        PiglinAi::anger_nearby_piglins(world, player, true);
         if !chest.owners.iter().all(|owner| {
             owner
                 .downcast_ref::<ChestBlockEntity>()
@@ -303,7 +429,7 @@ impl BlockBehavior for ChestBlock {
         state: BlockStateId,
     ) -> BlockEntityCreation {
         BlockEntityCreation::from_registered_factory(BLOCK_ENTITIES.create(
-            &vanilla_block_entity_types::CHEST,
+            self.block_entity_type,
             level,
             pos,
             state,

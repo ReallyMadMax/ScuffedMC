@@ -1,15 +1,19 @@
 use std::sync::Arc;
 
 use crate::entity::PartEntity;
+use crate::entity::attack_range::{
+    STAB_KNOCKBACK, StabAttack, attack_range_with, can_be_dismounted_by_item_usage,
+    get_hit_entities_along, piercing_can_hit_entity,
+};
+use crate::inventory::equipment::EquipmentSlot;
 
 use super::{
-    ATTACK_RANGE_BUFFER, CSetEntityMotion, ClipBlockShape, ClipFluid, DVec3, DamageSource,
-    DamageType, ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext,
-    EnchantmentPostAttackContext, Entity, EntityTypeRef, GameType, ITEM_BEHAVIORS, InteractionHand,
-    InteractionResult, InventoryAccess, ItemStack, LivingEntity, PiercingWeapon, Player, SAttack,
-    SInteract, SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage,
-    World, WorldAabb, enchantment_helper, piercing_ray_hit_t, sound_events, vanilla_attributes,
-    vanilla_damage_types, vanilla_entities,
+    ATTACK_RANGE_BUFFER, CSetEntityMotion, ClipBlockShape, DVec3, DamageSource, DamageType,
+    ENTITY_INTERACTION_RANGE_BUFFER, EnchantmentDamageContext, EnchantmentPostAttackContext,
+    Entity, EntityTypeRef, GameType, ITEM_BEHAVIORS, InteractionHand, InteractionResult,
+    InventoryAccess, ItemStack, LivingEntity, PiercingWeapon, Player, SAttack, SInteract,
+    SharedEntity, SoundEventHolder, SoundEventRef, TextComponent, TranslatedMessage, WorldAabb,
+    enchantment_helper, sound_events, vanilla_attributes, vanilla_damage_types, vanilla_entities,
 };
 
 use crate::player::food_data::food_constants;
@@ -186,13 +190,23 @@ impl Player {
         entity: &dyn Entity,
         knockback_amount: f64,
         old_movement: DVec3,
+        source: &DamageSource,
+        damage: f32,
+        comes_from_effect: bool,
     ) {
         if knockback_amount > 0.0 {
             let yaw_radians = self.rotation().0.to_radians();
             let yaw_sin = f64::from(trig::sin(yaw_radians));
             let yaw_cos = f64::from(trig::cos(yaw_radians));
             if let Some(living_target) = entity.as_living_entity() {
-                living_target.knockback(knockback_amount, yaw_sin, -yaw_cos);
+                living_target.knockback_from(
+                    knockback_amount,
+                    yaw_sin,
+                    -yaw_cos,
+                    source,
+                    damage,
+                    comes_from_effect,
+                );
             } else {
                 entity.push_impulse(DVec3::new(
                     -yaw_sin * knockback_amount,
@@ -266,78 +280,6 @@ impl Player {
         aabb.distance_to_sqr(self.eye_position()) <= max_range * max_range
     }
 
-    fn attack_range_for_item(&self, item_stack: &ItemStack) -> (f64, f64, f64) {
-        let Some(attack_range) = item_stack.get_attack_range() else {
-            return (0.0, self.entity_interaction_range(), 0.0);
-        };
-
-        let (min_reach, max_reach) = if self.game_mode() == GameType::Creative {
-            (
-                attack_range.min_creative_reach,
-                attack_range.max_creative_reach,
-            )
-        } else {
-            (attack_range.min_reach, attack_range.max_reach)
-        };
-        (
-            f64::from(min_reach),
-            f64::from(max_reach),
-            f64::from(attack_range.hitbox_margin),
-        )
-    }
-
-    fn piercing_hit_entities(&self, item_stack: &ItemStack, world: &World) -> Vec<SharedEntity> {
-        let look = self.look_angle();
-        if look.length_squared() <= f64::EPSILON {
-            return Vec::new();
-        }
-
-        let (min_reach, max_reach, hitbox_margin) = self.attack_range_for_item(item_stack);
-        let eye_position = self.eye_position();
-        let from = eye_position + look * min_reach;
-        let movement_extension = self.known_movement().dot(look).max(0.0);
-        let mut to = eye_position + look * (max_reach + movement_extension);
-
-        let block_hit = world.clip(eye_position, to, ClipBlockShape::Collider, ClipFluid::None);
-        if !block_hit.is_miss() {
-            to = block_hit.location;
-            if eye_position.distance_squared(to) < eye_position.distance_squared(from) {
-                return Vec::new();
-            }
-        }
-
-        let search_area = WorldAabb::new(from.x, from.y, from.z, from.x, from.y, from.z)
-            .inflate_xyz(hitbox_margin, hitbox_margin, hitbox_margin)
-            .expand_towards(to - from)
-            .inflate(1.0);
-        let mut hits = world
-            .get_entities_in_aabb_matching(&search_area, |entity| {
-                self.can_piercing_hit_entity(entity)
-            })
-            .into_iter()
-            .filter_map(|entity| {
-                piercing_ray_hit_t(world, entity.bounding_box(), from, to, hitbox_margin)
-                    .map(|hit_t| (hit_t, entity))
-            })
-            .collect::<Vec<_>>();
-        hits.sort_by(|(left, _), (right, _)| left.total_cmp(right));
-        hits.into_iter().map(|(_, entity)| entity).collect()
-    }
-
-    fn can_piercing_hit_entity(&self, target: &dyn Entity) -> bool {
-        target.id() != self.id()
-            && !target.is_invulnerable()
-            && target
-                .as_living_entity()
-                .is_some_and(|living| living.invulnerable_time() > 0)
-            && target.is_alive()
-            && target.can_be_hit_by_projectile()
-            && target
-                .as_player()
-                .is_none_or(|target_player| self.can_harm_player(target_player))
-            && !self.is_passenger_of_same_vehicle(target)
-    }
-
     pub(super) fn piercing_attack(
         self: &Arc<Self>,
         item_stack: &ItemStack,
@@ -348,14 +290,25 @@ impl Player {
             .attributes()
             .lock()
             .required_value(vanilla_attributes::ATTACK_DAMAGE) as f32;
+        let range = attack_range_with(self.as_ref(), item_stack);
+        let hits = get_hit_entities_along(
+            &world,
+            self.as_ref(),
+            &range,
+            ClipBlockShape::Collider,
+            |entity| piercing_can_hit_entity(self.as_ref(), entity),
+        );
         let mut hit_something = false;
-        for target in self.piercing_hit_entities(item_stack, &world) {
+        for hit in hits {
             hit_something |= self.stab_attack(
-                &target,
-                base_damage,
-                true,
-                piercing_weapon.deals_knockback,
-                piercing_weapon.dismounts,
+                &hit.entity,
+                StabAttack {
+                    slot: EquipmentSlot::MainHand,
+                    base_damage,
+                    deals_damage: true,
+                    deals_knockback: piercing_weapon.deals_knockback,
+                    dismounts: piercing_weapon.dismounts,
+                },
             );
         }
 
@@ -372,20 +325,19 @@ impl Player {
         );
     }
 
-    fn stab_attack(
-        self: &Arc<Self>,
-        target: &SharedEntity,
-        base_damage: f32,
-        deals_damage: bool,
-        deals_knockback: bool,
-        dismounts: bool,
-    ) -> bool {
+    /// Vanilla `Player.stabAttack`: a spear jab or charge hit with the item in
+    /// `stab.slot`. Attack strength scales the hit unless that slot's item is the one
+    /// being used (a charge).
+    pub(crate) fn stab_attack(self: &Arc<Self>, target: &SharedEntity, stab: StabAttack) -> bool {
         let entity = target.as_ref();
         if self.cannot_attack(entity) {
             return false;
         }
 
-        let attacking_item = self.weapon_item();
+        let mut attacking_item = ItemStack::empty();
+        self.with_equipment_slot(stab.slot, &mut |stack| {
+            attacking_item = stack.copy_with_count(stack.count());
+        });
         let damage_source = self.attack_damage_source(&attacking_item);
         let enchantment_context = EnchantmentDamageContext::new(
             entity.entity_type(),
@@ -393,41 +345,68 @@ impl Player {
             Some(self.entity_type()),
             &damage_source,
         );
+        let mut base_damage = stab.base_damage;
         let enchanted_damage =
             enchantment_helper::modify_damage(&attacking_item, &enchantment_context, base_damage);
-        let attack_strength_scale = self.attack_strength_scale(0.5);
-        let magic_boost = attack_strength_scale * (enchanted_damage - base_damage);
-        let base_damage = base_damage * Self::base_damage_scale_factor(attack_strength_scale);
-        if deals_knockback && self.deflect_projectile(entity) {
+        let mut magic_boost = enchanted_damage - base_damage;
+        let charging_with_slot = self
+            .living_base()
+            .active_item_use()
+            .is_some_and(|active| EquipmentSlot::from(active.hand()) == stab.slot);
+        if !charging_with_slot {
+            let attack_strength_scale = self.attack_strength_scale(0.5);
+            magic_boost *= attack_strength_scale;
+            base_damage *= Self::base_damage_scale_factor(attack_strength_scale);
+        }
+        if stab.deals_knockback && self.deflect_projectile(entity) {
             return true;
         }
-        let damage = base_damage + magic_boost;
+
+        let total_damage = if stab.deals_damage {
+            base_damage + magic_boost
+        } else {
+            0.0
+        };
+        let old_entity_living_health = entity
+            .as_living_entity()
+            .map_or(0.0, LivingEntity::get_health);
         let old_movement = entity.velocity();
-        let mut affected = deals_knockback;
-        let damage_dealt = deals_damage
+        let was_hurt = stab.deals_damage
             && entity
                 .level()
-                .is_some_and(|world| entity.hurt(&world, &damage_source, damage));
-        affected |= damage_dealt;
-        if deals_knockback {
+                .is_some_and(|world| entity.hurt(&world, &damage_source, total_damage));
+        if stab.deals_knockback {
             self.cause_extra_knockback(
                 entity,
-                0.4 + Self::get_knockback(0.0, &attacking_item, &enchantment_context),
+                STAB_KNOCKBACK,
                 old_movement,
+                &damage_source,
+                total_damage,
+                false,
+            );
+            self.cause_extra_knockback(
+                entity,
+                Self::get_knockback(0.0, &attacking_item, &enchantment_context),
+                old_movement,
+                &damage_source,
+                total_damage,
+                true,
             );
         }
-        if dismounts && entity.is_passenger() {
-            affected = true;
+        let mut dismounted = false;
+        if stab.dismounts && entity.is_passenger() && can_be_dismounted_by_item_usage(entity) {
+            dismounted = true;
             entity.stop_riding();
         }
 
-        if !affected {
+        if !was_hurt && !stab.deals_knockback && !dismounted {
             return false;
         }
 
         self.attack_visual_effects(entity, AttackVisualKind::Stab, magic_boost);
-        self.item_attack_interaction(target, attacking_item, &damage_source, damage_dealt);
         self.set_last_hurt_mob(Some(target));
+        self.item_attack_interaction(target, attacking_item, &damage_source, was_hurt);
+        self.damage_stats_and_hearts(entity, old_entity_living_health);
         self.cause_food_exhaustion(food_constants::EXHAUSTION_ATTACK);
         true
     }
@@ -556,6 +535,9 @@ impl Player {
                 Self::get_knockback(attack_knockback, &attacking_item, &enchantment_context)
                     + sprint_knockback,
                 old_movement,
+                &damage_source,
+                total_damage,
+                true,
             );
             if sweep_attack {
                 self.do_sweep_attack(entity, base_damage, &damage_source, attack_strength_scale);
@@ -671,7 +653,14 @@ impl Player {
             if !nearby.hurt(&world, damage_source, enchanted_damage) {
                 continue;
             }
-            living_nearby.knockback(SWEEP_KNOCKBACK, yaw_sin, -yaw_cos);
+            living_nearby.knockback_from(
+                SWEEP_KNOCKBACK,
+                yaw_sin,
+                -yaw_cos,
+                damage_source,
+                enchanted_damage,
+                false,
+            );
             let post_attack_context = EnchantmentPostAttackContext::new(&nearby, damage_source);
             enchantment_helper::do_post_attack_effects_with_item_source(
                 &world,

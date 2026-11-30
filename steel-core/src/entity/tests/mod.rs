@@ -1267,6 +1267,7 @@ mod death_loot;
 mod equipment_and_freezing;
 mod fall_and_fluids;
 mod ids;
+mod kinetic_weapon;
 mod living_state;
 mod movement;
 mod multipart;

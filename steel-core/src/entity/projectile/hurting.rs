@@ -5,18 +5,19 @@ use std::sync::Arc;
 
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
-use steel_math::{DEGREE_90, DEGREE_180, DEGREE_360, RAD_TO_DEG_F64, trig, vector};
+use steel_math::vector;
 use steel_utils::locks::SyncMutex;
 use steel_utils::nbt::NbtValueInput as _;
 
-use crate::entity::projectile::{Projectile, ProjectileHit};
+use crate::entity::projectile::{Projectile, ProjectileHit, rotate_towards_movement};
 use crate::entity::{Entity, RemovalReason};
 
 /// Default acceleration power, restored when an attack deflects the projectile.
 pub const INITIAL_ACCELERATION_POWER: f64 = 0.1;
 
 const ACCELERATION_POWER_TAG: &str = "acceleration_power";
-const DEFAULT_INERTIA: f32 = 0.95;
+/// Vanilla `AbstractHurtingProjectile.getInertia`.
+pub const DEFAULT_INERTIA: f32 = 0.95;
 const DEFAULT_LIQUID_INERTIA: f32 = 0.8;
 const ROTATION_SPEED: f32 = 0.2;
 const BURN_TICKS: i32 = 20;
@@ -152,32 +153,7 @@ pub trait AbstractHurtingProjectile: Projectile {
 
     /// Lerps rotation from the old rotation toward the movement direction.
     fn rotate_towards_movement(&self, rotation_speed: f32) {
-        let movement = self.velocity();
-        if movement.length_squared() == 0.0 {
-            return;
-        }
-        let horizontal = (movement.x * movement.x + movement.z * movement.z).sqrt();
-        let yaw = (trig::atan2(movement.z, movement.x) * RAD_TO_DEG_F64) as f32 + DEGREE_90;
-        let pitch = (trig::atan2(horizontal, movement.y) * RAD_TO_DEG_F64) as f32 - DEGREE_90;
-
-        let (mut yaw_old, mut pitch_old) = self.base().old_rotation();
-        while pitch - pitch_old < -DEGREE_180 {
-            pitch_old -= DEGREE_360;
-        }
-        while pitch - pitch_old >= DEGREE_180 {
-            pitch_old += DEGREE_360;
-        }
-        while yaw - yaw_old < -DEGREE_180 {
-            yaw_old -= DEGREE_360;
-        }
-        while yaw - yaw_old >= DEGREE_180 {
-            yaw_old += DEGREE_360;
-        }
-        self.base().set_old_rotation((yaw_old, pitch_old));
-        self.set_rotation((
-            yaw_old + rotation_speed * (yaw - yaw_old),
-            pitch_old + rotation_speed * (pitch - pitch_old),
-        ));
+        rotate_towards_movement(self.as_projectile_event_source(), rotation_speed);
     }
 
     /// Saves projectile fields and acceleration power.

@@ -989,8 +989,18 @@ impl ChunkHolder {
         }
 
         let holder_for_notify = Arc::clone(&holder);
-        let world = context.world();
-        Self::run_step_task(thread_pool, step, context, cache, holder).await;
+        let weak_world = context.weak_world();
+        let finished = Self::run_step_task(thread_pool, step, context, cache, holder).await;
+        let Some(world) = finished.and_then(|()| weak_world.upgrade()) else {
+            // The world is gone, so nothing will use the chunk: give its storage back.
+            if let Err(error) = storage.release_chunk(holder_for_notify.pos).await {
+                tracing::error!(
+                    chunk = ?holder_for_notify.pos,
+                    "Failed to release chunk storage after its world was dropped: {error}",
+                );
+            }
+            return None;
+        };
         holder_for_notify.finish_generation_status(target_status);
         if target_status == ChunkStatus::Empty {
             world.on_entity_chunk_loaded(holder_for_notify.pos);
@@ -1064,8 +1074,17 @@ impl ChunkHolder {
             return None;
         }
 
+        let Some(world) = context.world() else {
+            // The world is gone, so nothing will use the loaded chunk: give its storage back.
+            if let Err(error) = storage.release_chunk(holder.pos).await {
+                tracing::error!(
+                    chunk = ?holder.pos,
+                    "Failed to release loaded chunk storage after its world was dropped: {error}",
+                );
+            }
+            return None;
+        };
         holder.store_and_publish_chunk_status(loaded.chunk, loaded_status);
-        let world = context.world();
         world.on_entity_chunk_loaded(holder.pos);
         world.update_entity_chunk_visibility(holder.pos, holder.entity_visibility());
         if !loaded.pending_entities.is_empty() {
@@ -1100,24 +1119,25 @@ impl ChunkHolder {
 
         assert!(has_parent, "Parent chunk missing");
 
-        Self::run_step_task(thread_pool, step, context, cache, holder).await;
+        Self::run_step_task(thread_pool, step, context, cache, holder).await?;
         holder_for_notify.finish_generation_status(target_status);
         drop(light_work_window_reservation);
         Some(())
     }
 
+    /// Runs `step`'s task on `thread_pool`, resolving to `None` if the task gave up, as it
+    /// does when the world was dropped while the job waited in the pool's queue.
     async fn run_step_task(
         thread_pool: Arc<rayon::ThreadPool>,
         step: &'static ChunkStep,
         context: Arc<WorldGenContext>,
         cache: Arc<StaticCache2D<Arc<ChunkHolder>>>,
         holder: Arc<Self>,
-    ) {
+    ) -> Option<()> {
         let task = step.task;
-        rayon_spawn(&thread_pool, move || {
-            task(context, step, &cache, holder);
-        })
-        .await;
+        rayon_spawn(&thread_pool, move || task(context, step, &cache, holder))
+            .await
+            .flatten()
     }
 
     fn claim_status_work(self: &Arc<Self>, status: ChunkStatus) -> Option<StatusWorkClaim> {
@@ -1395,16 +1415,19 @@ impl ChunkHolder {
     }
 }
 
-fn rayon_spawn<F, R>(thread_pool: &rayon::ThreadPool, func: F) -> impl Future<Output = R>
+/// Runs `func` on `thread_pool`, resolving to its result, or to `None` if the job never
+/// reported back.
+fn rayon_spawn<F, R>(thread_pool: &rayon::ThreadPool, func: F) -> impl Future<Output = Option<R>>
 where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static + Debug,
 {
     let (sender, receiver) = oneshot::channel();
     thread_pool.spawn(move || {
-        sender.send(func()).expect("Failed to send result");
+        // The waiting task may have been cancelled meanwhile; then nobody wants the result.
+        let _ = sender.send(func());
     });
-    async move { receiver.await.expect("Failed to receive rayon task result") }
+    async move { receiver.await.ok() }
 }
 
 #[cfg(test)]

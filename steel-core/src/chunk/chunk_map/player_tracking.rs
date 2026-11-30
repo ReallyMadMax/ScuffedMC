@@ -9,7 +9,9 @@ impl ChunkMap {
         let view_distance = player.view_distance();
 
         let new_view = PlayerChunkView::new(current_chunk_pos, view_distance);
-        let world = self.world_gen_context.world();
+        let Some(world) = self.world_gen_context.world() else {
+            return;
+        };
         let player_id = player.gameprofile.id();
         let mut last_view_guard = player.last_tracking_view.lock();
 

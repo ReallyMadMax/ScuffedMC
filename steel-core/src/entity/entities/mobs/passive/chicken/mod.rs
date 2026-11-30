@@ -2,11 +2,10 @@
 //! slow-fall, and periodic egg-laying behavior.
 
 use std::str::FromStr;
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 use steel_utils::random::legacy_random::LegacyRandom;
 
 use crate::loot::vanilla_loot_tables;
-use crate::loot::{LootContext, LootTableRef};
 use glam::DVec3;
 use simdnbt::borrow::NbtCompound as BorrowedNbtCompoundView;
 use simdnbt::owned::NbtCompound;
@@ -40,12 +39,11 @@ use crate::entity::{
     AgeableMob, AgeableMobBase, Animal, AnimalBase, DefaultEntityPush, Entity, EntityBase,
     EntityBaseLoad, EntityPose, EntitySpawnReason, EntitySyncedData, LivingEntity,
     LivingEntityBase, Mob, MobBase, PathfinderMob, RiderMove, SharedEntity, SpawnGroupData,
-    SpawnRule, entity_loot_ref, living_loot_equipment, position_rider_default,
-    sync_dirty_mob_effects,
+    SpawnRule, position_rider_default, sync_dirty_mob_effects,
 };
 use crate::physics::MoveResult;
 use crate::player::Player;
-use crate::world::{DifficultyInstance, World};
+use crate::world::{DifficultyInstance, ServerLevelAccessor, World};
 
 const CHICKEN_BABY_PASSENGER_ATTACHMENTS: [EntityAttachmentPoint; 1] =
     [EntityAttachmentPoint::new(0.0, 0.375, 0.0)];
@@ -350,7 +348,12 @@ impl ChickenEntity {
         };
 
         if should_lay_egg {
-            if self.drop_gift_loot_table(&vanilla_loot_tables::GAMEPLAY_CHICKEN_LAY) {
+            if self.drop_from_gift_loot_table(
+                &vanilla_loot_tables::GAMEPLAY_CHICKEN_LAY,
+                &mut |_world, item_stack| {
+                    self.spawn_at_location(item_stack, EGG_LAY_SPAWN_Y_OFFSET);
+                },
+            ) {
                 let pitch = EGG_LAY_SOUND_BASE_PITCH
                     + (rand::random::<f32>() - rand::random::<f32>()) * EGG_LAY_SOUND_PITCH_JITTER;
                 self.play_sound(
@@ -362,38 +365,6 @@ impl ChickenEntity {
             }
             self.set_egg_time(Self::roll_egg_lay_time());
         }
-    }
-
-    /// Rolls a gift loot table at this entity's position and drops each result.
-    ///
-    /// Mirrors vanilla `LivingEntity.dropFromGiftLootTable` for the
-    /// `gameplay/chicken_lay` table, returning whether any item was dropped.
-    fn drop_gift_loot_table(&self, loot_table: LootTableRef) -> bool {
-        let Some(world) = self.level() else {
-            return false;
-        };
-        let position = self.position();
-        let equipment = living_loot_equipment(self);
-        let items = world.with_loot_random(Some(loot_table), 0, |rng| {
-            // Vanilla `LootContextParamSets.GIFT` carries only ORIGIN and THIS_ENTITY.
-            let mut context = LootContext::new(rng)
-                .with_world(&world)
-                .with_origin(position)
-                .with_this_entity(entity_loot_ref(self, Some(&equipment)));
-            loot_table.get_random_items(&mut context)
-        });
-        let items = match items {
-            Ok(items) => items,
-            Err(error) => {
-                log::error!("Failed to generate gift loot {}: {error}", loot_table.key);
-                return false;
-            }
-        };
-        let dropped_any = !items.is_empty();
-        for item in items {
-            self.spawn_at_location(item, EGG_LAY_SPAWN_Y_OFFSET);
-        }
-        dropped_any
     }
 }
 
@@ -635,7 +606,7 @@ impl Mob for ChickenEntity {
         PathfinderMob::tick_pathfinder_path_navigation(self);
     }
 
-    fn custom_server_ai_step(&self) {
+    fn custom_server_ai_step(&self, _entity: &SharedEntity) {
         Animal::custom_server_ai_step_animal(self);
     }
 
@@ -650,12 +621,12 @@ impl Mob for ChickenEntity {
 
     fn finalize_spawn(
         &self,
-        world: &Arc<World>,
+        level: &dyn ServerLevelAccessor,
         difficulty: DifficultyInstance,
         spawn_reason: EntitySpawnReason,
         group_data: Option<SpawnGroupData>,
     ) -> Option<SpawnGroupData> {
-        let biome = world.biome_at(self.block_position());
+        let biome = level.biome_at(self.block_position());
         // Mirrors the cow/pig convention.
         let (variant, sound_variant) = {
             let mut random = LegacyRandom::from_seed(rand::random());
@@ -676,7 +647,7 @@ impl Mob for ChickenEntity {
             self.set_sound_variant(sound_variant);
         }
 
-        self.finalize_spawn_ageable_mob(world, difficulty, spawn_reason, group_data)
+        self.finalize_spawn_ageable_mob(level, difficulty, spawn_reason, group_data)
     }
 
     fn mob_interact(&self, player: &Player, hand: InteractionHand) -> InteractionResult {

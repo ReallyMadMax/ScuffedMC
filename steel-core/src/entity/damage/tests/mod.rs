@@ -6,7 +6,7 @@ use steel_registry::{
 };
 use steel_utils::{Identifier, types::Difficulty};
 
-use super::{DamageHistory, DamageSource};
+use super::{DEFAULT_DAMAGE_SOURCE_TIMEOUT_TICKS, DamageHistory, DamageSource};
 use crate::entity::entities::{PigEntity, SnowballEntity};
 use crate::entity::{Entity, LivingEntity, RemovalReason, SharedEntity};
 
@@ -135,11 +135,15 @@ fn returned_self_damage_source_outlives_history_expiry_without_a_cycle() {
     advance_test_game_time_to(&world, 40);
     history.expire();
     let retained = history
-        .last_damage_source(generation)
+        .last_damage_source(generation, DEFAULT_DAMAGE_SOURCE_TIMEOUT_TICKS)
         .expect("age forty is retained");
     advance_test_game_time_to(&world, 41);
     history.expire();
-    assert!(history.last_damage_source(generation).is_none());
+    assert!(
+        history
+            .last_damage_source(generation, DEFAULT_DAMAGE_SOURCE_TIMEOUT_TICKS)
+            .is_none()
+    );
     drop(player);
     assert!(
         weak.upgrade().is_some(),

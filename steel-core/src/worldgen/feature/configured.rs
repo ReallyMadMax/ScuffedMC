@@ -1,29 +1,57 @@
 use super::prelude::*;
 use super::runner::FeatureDecorationRunner;
+use crate::block_entity::entities::EndGatewayBlockEntity;
 use crate::worldgen::template::{
     StructurePlaceSettings, StructureProcessorRandom, StructureTemplate,
 };
 use glam::IVec3;
 use steel_registry::structure::LiquidSettingsData;
 use steel_utils::BoundingBox;
+use steel_utils::Downcast as _;
 use steel_worldgen::structure::{StructureBlockIgnore, StructureMirror};
 
-struct ConfiguredFeaturePlaceContext<'a, 'region> {
-    region: &'a mut WorldGenRegion<'region>,
+struct ConfiguredFeaturePlaceContext<'a, L> {
+    level: &'a mut L,
     registry: &'a Registry,
     random: &'a mut WorldgenRandom,
     origin: BlockPos,
     biome_zoom_seed: i64,
 }
 
-type ConfiguredFeaturePlacer = for<'a, 'region> fn(
-    &mut ConfiguredFeaturePlaceContext<'a, 'region>,
-    &ConfiguredFeatureKind,
-) -> bool;
+impl<L: WorldGenLevel> ConfiguredFeaturePlaceContext<'_, L> {
+    /// Runs a placer that still needs the worldgen region. Levels without one place
+    /// nothing, see [`WorldGenLevel::with_region`].
+    fn place_in_region(
+        &mut self,
+        place: impl FnOnce(&mut ConfiguredFeaturePlaceContext<'_, WorldGenRegion<'_>>) -> bool,
+    ) -> bool {
+        let Self {
+            level,
+            registry,
+            random,
+            origin,
+            biome_zoom_seed,
+        } = self;
+        level
+            .with_region(|region| {
+                place(&mut ConfiguredFeaturePlaceContext {
+                    level: region,
+                    registry,
+                    random,
+                    origin: *origin,
+                    biome_zoom_seed: *biome_zoom_seed,
+                })
+            })
+            .unwrap_or(false)
+    }
+}
+
+type ConfiguredFeaturePlacer<L> =
+    for<'a> fn(&mut ConfiguredFeaturePlaceContext<'a, L>, &ConfiguredFeatureKind) -> bool;
 
 impl FeatureDecorationRunner {
-    pub(super) fn place_configured_feature(
-        region: &mut WorldGenRegion<'_>,
+    pub(super) fn place_configured_feature<L: WorldGenLevel>(
+        level: &mut L,
         registry: &Registry,
         random: &mut WorldgenRandom,
         feature: &ConfiguredFeatureRef,
@@ -31,27 +59,27 @@ impl FeatureDecorationRunner {
         biome_zoom_seed: i64,
     ) -> bool {
         let kind = Self::configured_feature_kind(feature);
-        Self::place_configured_feature_kind(region, registry, random, kind, origin, biome_zoom_seed)
+        Self::place_configured_feature_kind(level, registry, random, kind, origin, biome_zoom_seed)
     }
 
-    pub(super) fn place_configured_feature_kind(
-        region: &mut WorldGenRegion<'_>,
+    pub(super) fn place_configured_feature_kind<L: WorldGenLevel>(
+        level: &mut L,
         registry: &Registry,
         random: &mut WorldgenRandom,
         kind: &ConfiguredFeatureKind,
         origin: BlockPos,
         biome_zoom_seed: i64,
     ) -> bool {
-        if !region.can_write_to_chunk(
+        if !level.can_write_to_chunk(
             SectionPos::block_to_section_coord(origin.x()),
             SectionPos::block_to_section_coord(origin.z()),
         ) {
             return false;
         }
 
-        let placer = Self::configured_feature_placer(kind);
+        let placer = Self::configured_feature_placer::<L>(kind);
         let mut context = ConfiguredFeaturePlaceContext {
-            region,
+            level,
             registry,
             random,
             origin,
@@ -69,7 +97,9 @@ impl FeatureDecorationRunner {
         }
     }
 
-    fn configured_feature_placer(kind: &ConfiguredFeatureKind) -> ConfiguredFeaturePlacer {
+    fn configured_feature_placer<L: WorldGenLevel>(
+        kind: &ConfiguredFeatureKind,
+    ) -> ConfiguredFeaturePlacer<L> {
         match kind {
             ConfiguredFeatureKind::Bamboo(_) => place_bamboo,
             ConfiguredFeatureKind::BasaltColumns(_) => place_basalt_columns,
@@ -148,58 +178,64 @@ impl FeatureDecorationRunner {
     }
 }
 
-fn place_end_podium(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_end_podium<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::EndPodium { active } = kind else {
         panic!("end_podium placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_end_podium_feature(context.region, context.origin, *active)
+    FeatureDecorationRunner::place_end_podium_feature(context.level, context.origin, *active)
 }
 
-const fn place_no_op(
-    _context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+const fn place_no_op<L: WorldGenLevel>(
+    _context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     _kind: &ConfiguredFeatureKind,
 ) -> bool {
     true
 }
 
-fn place_projected_random_patchy_square(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_projected_random_patchy_square<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::ProjectedRandomPatchySquare(config) = kind else {
         panic!("projected_random_patchy_square placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_projected_random_patchy_square_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_projected_random_patchy_square_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_single_block_pillar(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_single_block_pillar<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::SingleBlockPillar(config) = kind else {
         panic!("single_block_pillar placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_single_block_pillar_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-        context.biome_zoom_seed,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_single_block_pillar_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+            context.biome_zoom_seed,
+        )
+    })
 }
 
-fn place_overlay(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_overlay<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Overlay { features } = kind else {
@@ -208,7 +244,7 @@ fn place_overlay(
     let mut placed_any = false;
     for feature in features {
         placed_any |= FeatureDecorationRunner::place_placed_feature_ref(
-            context.region,
+            context.level,
             context.registry,
             context.random,
             context.origin,
@@ -219,40 +255,46 @@ fn place_overlay(
     placed_any
 }
 
-fn place_random_neighbor_spread(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_random_neighbor_spread<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::RandomNeighborSpread(config) = kind else {
         panic!("random_neighbor_spread placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_random_neighbor_spread_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_random_neighbor_spread_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_stepped_column_cluster(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_stepped_column_cluster<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::SteppedColumnCluster(config) = kind else {
         panic!("stepped_column_cluster placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_stepped_column_cluster_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_stepped_column_cluster_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_random_boolean_selector(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_random_boolean_selector<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::RandomBooleanSelector(config) = kind else {
@@ -264,7 +306,7 @@ fn place_random_boolean_selector(
         &config.feature_false
     };
     FeatureDecorationRunner::place_placed_feature_ref(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         context.origin,
@@ -273,8 +315,8 @@ fn place_random_boolean_selector(
     )
 }
 
-fn place_random_selector(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_random_selector<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::RandomSelector(config) = kind else {
@@ -284,7 +326,7 @@ fn place_random_selector(
         let roll = context.random.next_f32();
         if roll < weighted_feature.chance {
             return FeatureDecorationRunner::place_placed_feature_ref(
-                context.region,
+                context.level,
                 context.registry,
                 context.random,
                 context.origin,
@@ -295,7 +337,7 @@ fn place_random_selector(
     }
 
     FeatureDecorationRunner::place_placed_feature_ref(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         context.origin,
@@ -304,8 +346,8 @@ fn place_random_selector(
     )
 }
 
-fn place_weighted_random_selector(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_weighted_random_selector<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::WeightedRandomSelector(config) = kind else {
@@ -319,7 +361,7 @@ fn place_weighted_random_selector(
         return false;
     };
     FeatureDecorationRunner::place_placed_feature_ref(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         context.origin,
@@ -328,8 +370,8 @@ fn place_weighted_random_selector(
     )
 }
 
-fn place_simple_random_selector(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_simple_random_selector<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::SimpleRandomSelector(config) = kind else {
@@ -347,7 +389,7 @@ fn place_simple_random_selector(
     };
     let feature_index = context.random.next_i32_bounded(feature_count) as usize;
     FeatureDecorationRunner::place_placed_feature_ref(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         context.origin,
@@ -356,8 +398,8 @@ fn place_simple_random_selector(
     )
 }
 
-fn place_sequence(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_sequence<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Sequence(config) = kind else {
@@ -365,7 +407,7 @@ fn place_sequence(
     };
     for feature in &config.features {
         if !FeatureDecorationRunner::place_placed_feature_ref(
-            context.region,
+            context.level,
             context.registry,
             context.random,
             context.origin,
@@ -378,62 +420,65 @@ fn place_sequence(
     true
 }
 
-fn place_template(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_template<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Template(config) = kind else {
         panic!("template placer received wrong configured feature kind");
     };
-    let Some(template_index) = weighted_index(
-        config.templates.len(),
-        |index| config.templates[index].weight,
-        context.random,
-    ) else {
-        panic!("template feature has no selectable templates");
-    };
-    let entry = &config.templates[template_index].data;
-    let Ok(rotation_count) = i32::try_from(entry.rotations.len()) else {
-        panic!(
-            "template feature rotation count {} exceeds i32 range",
-            entry.rotations.len()
+    // TODO: needs structure template placement over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        let Some(template_index) = weighted_index(
+            config.templates.len(),
+            |index| config.templates[index].weight,
+            context.random,
+        ) else {
+            panic!("template feature has no selectable templates");
+        };
+        let entry = &config.templates[template_index].data;
+        let Ok(rotation_count) = i32::try_from(entry.rotations.len()) else {
+            panic!(
+                "template feature rotation count {} exceeds i32 range",
+                entry.rotations.len()
+            );
+        };
+        assert!(
+            rotation_count != 0,
+            "template feature entry {} has no rotations",
+            entry.id
         );
-    };
-    assert!(
-        rotation_count != 0,
-        "template feature entry {} has no rotations",
-        entry.id
-    );
-    let rotation = entry.rotations[context.random.next_i32_bounded(rotation_count) as usize];
-    let template = match StructureTemplate::load_vanilla(context.registry, &entry.id) {
-        Ok(template) => template,
-        Err(err) => panic!("{err}"),
-    };
-    let size = template.size(Rotation::None);
-    let position = template_feature_position(context.origin, rotation, size);
-    let settings = StructurePlaceSettings {
-        mirror: StructureMirror::None,
-        rotation,
-        rotation_pivot: BlockPos::ZERO,
-        bounding_box: template_feature_bounding_box(context.region),
-        processors: &[],
-        block_ignore: StructureBlockIgnore::None,
-        late_block_ignore: StructureBlockIgnore::None,
-        replace_jigsaws: false,
-        projection: None,
-        processor_random: StructureProcessorRandom::Placement,
-        liquid_settings: LiquidSettingsData::ApplyWaterlogging,
-    };
+        let rotation = entry.rotations[context.random.next_i32_bounded(rotation_count) as usize];
+        let template = match StructureTemplate::load_vanilla(context.registry, &entry.id) {
+            Ok(template) => template,
+            Err(err) => panic!("{err}"),
+        };
+        let size = template.size(Rotation::None);
+        let position = template_feature_position(context.origin, rotation, size);
+        let settings = StructurePlaceSettings {
+            mirror: StructureMirror::None,
+            rotation,
+            rotation_pivot: BlockPos::ZERO,
+            bounding_box: template_feature_bounding_box(context.level),
+            processors: &[],
+            block_ignore: StructureBlockIgnore::None,
+            late_block_ignore: StructureBlockIgnore::None,
+            replace_jigsaws: false,
+            projection: None,
+            processor_random: StructureProcessorRandom::Placement,
+            liquid_settings: LiquidSettingsData::ApplyWaterlogging,
+        };
 
-    template.place_in_world(
-        context.region,
-        context.registry,
-        position,
-        position,
-        &settings,
-        context.random,
-        UpdateFlags::UPDATE_ALL,
-    )
+        template.place_in_world(
+            context.level,
+            context.registry,
+            position,
+            position,
+            &settings,
+            context.random,
+            UpdateFlags::UPDATE_ALL,
+        )
+    })
 }
 
 fn weighted_index(
@@ -478,30 +523,33 @@ const fn template_feature_bounding_box(region: &WorldGenRegion<'_>) -> BoundingB
     )
 }
 
-fn place_bamboo(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_bamboo<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Bamboo(config) = kind else {
         panic!("bamboo placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_bamboo_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_bamboo_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_simple_block(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_simple_block<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::SimpleBlock(config) = kind else {
         panic!("simple_block placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_simple_block_feature(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         config,
@@ -509,31 +557,34 @@ fn place_simple_block(
     )
 }
 
-fn place_block_blob(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_block_blob<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::BlockBlob(config) = kind else {
         panic!("block_blob placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_block_blob_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_block_blob_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_vegetation_patch(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_vegetation_patch<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::VegetationPatch(config) = kind else {
         panic!("vegetation_patch placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_vegetation_patch_feature(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         config,
@@ -542,15 +593,15 @@ fn place_vegetation_patch(
     )
 }
 
-fn place_waterlogged_vegetation_patch(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_waterlogged_vegetation_patch<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::WaterloggedVegetationPatch(config) = kind else {
         panic!("waterlogged_vegetation_patch placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_waterlogged_vegetation_patch_feature(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         config,
@@ -559,15 +610,15 @@ fn place_waterlogged_vegetation_patch(
     )
 }
 
-fn place_block_column(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_block_column<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::BlockColumn(config) = kind else {
         panic!("block_column placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_block_column_feature(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         config,
@@ -575,268 +626,343 @@ fn place_block_column(
     )
 }
 
-fn place_block_pile(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_block_pile<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::BlockPile(config) = kind else {
         panic!("block_pile placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_block_pile_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_block_pile_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_disk(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_disk<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Disk(config) = kind else {
         panic!("disk placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_disk_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: needs postprocessing marks on `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_disk_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_basalt_pillar(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_basalt_pillar<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::BasaltPillar = kind else {
         panic!("basalt_pillar placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_basalt_pillar_feature(
-        context.region,
-        context.random,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_basalt_pillar_feature(
+            context.level,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_basalt_columns(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_basalt_columns<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::BasaltColumns(config) = kind else {
         panic!("basalt_columns placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_basalt_columns_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_basalt_columns_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_blue_ice(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_blue_ice<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::BlueIce = kind else {
         panic!("blue_ice placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_blue_ice_feature(context.region, context.random, context.origin)
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_blue_ice_feature(
+            context.level,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_bonus_chest(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_bonus_chest<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::BonusChest = kind else {
         panic!("bonus_chest placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_bonus_chest_feature(
-        context.region,
-        context.random,
-        context.origin,
-    )
+    // TODO: needs block-entity data writes on `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_bonus_chest_feature(
+            context.level,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_chorus_plant(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_chorus_plant<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::ChorusPlant = kind else {
         panic!("chorus_plant placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_chorus_plant_feature(
-        context.region,
-        context.random,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_chorus_plant_feature(
+            context.level,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_coral_claw(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_coral_claw<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::CoralClaw { .. } = kind else {
         panic!("coral_claw placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_coral_claw_feature(
-        context.region,
-        context.registry,
-        context.random,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_coral_claw_feature(
+            context.level,
+            context.registry,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_coral_mushroom(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_coral_mushroom<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::CoralMushroom = kind else {
         panic!("coral_mushroom placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_coral_mushroom_feature(
-        context.region,
-        context.registry,
-        context.random,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_coral_mushroom_feature(
+            context.level,
+            context.registry,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_coral_tree(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_coral_tree<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::CoralTree { .. } = kind else {
         panic!("coral_tree placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_coral_tree_feature(
-        context.region,
-        context.registry,
-        context.random,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_coral_tree_feature(
+            context.level,
+            context.registry,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_delta_feature(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_delta_feature<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::DeltaFeature(config) = kind else {
         panic!("delta_feature placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_delta_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_delta_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_desert_well(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_desert_well<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::DesertWell = kind else {
         panic!("desert_well placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_desert_well_feature(
-        context.region,
-        context.random,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_desert_well_feature(
+            context.level,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_end_gateway(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_end_gateway<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::EndGateway(config) = kind else {
         panic!("end_gateway placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_end_gateway_feature(context.region, config, context.origin)
+    let origin = context.origin;
+    let placed = FeatureDecorationRunner::place_end_gateway_blocks(context.level, origin);
+    let exit = config.exit.map(BlockPos);
+    let state = vanilla_blocks::END_GATEWAY.default_state();
+    let wrote_region_data = context
+        .level
+        .with_region(|region| {
+            FeatureDecorationRunner::set_end_gateway_block_entity(
+                region,
+                origin,
+                state,
+                exit,
+                config.exact,
+            );
+        })
+        .is_some();
+    if !wrote_region_data
+        && let Some(exit) = exit
+        && let Some(block_entity) = context.level.get_level().get_block_entity(origin)
+        && let Some(gateway) = block_entity.downcast_ref::<EndGatewayBlockEntity>()
+    {
+        gateway.set_exit_position(exit, config.exact);
+    }
+    placed
 }
 
-fn place_end_island(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_end_island<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::EndIsland = kind else {
         panic!("end_island placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_end_island_feature(
-        context.region,
-        context.random,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_end_island_feature(
+            context.level,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_end_platform(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_end_platform<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::EndPlatform = kind else {
         panic!("end_platform placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_end_platform_feature(context.region, context.origin)
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_end_platform_feature(context.level, context.origin)
+    })
 }
 
-fn place_end_spike(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_end_spike<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::EndSpike(config) = kind else {
         panic!("end_spike placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_end_spike_feature(
-        context.region,
+        context.level,
         context.random,
         config,
         context.origin,
     )
 }
 
-fn place_geode(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_geode<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Geode(config) = kind else {
         panic!("geode placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_geode_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: needs the world seed on `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_geode_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_glowstone_blob(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_glowstone_blob<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::GlowstoneBlob = kind else {
         panic!("glowstone_blob placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_glowstone_blob_feature(
-        context.region,
-        context.random,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_glowstone_blob_feature(
+            context.level,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_huge_brown_mushroom(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_huge_brown_mushroom<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::HugeBrownMushroom(config) = kind else {
         panic!("huge_brown_mushroom placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_huge_brown_mushroom_feature(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         config,
@@ -844,15 +970,15 @@ fn place_huge_brown_mushroom(
     )
 }
 
-fn place_huge_red_mushroom(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_huge_red_mushroom<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::HugeRedMushroom(config) = kind else {
         panic!("huge_red_mushroom placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_huge_red_mushroom_feature(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         config,
@@ -860,15 +986,15 @@ fn place_huge_red_mushroom(
     )
 }
 
-fn place_huge_fungus(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_huge_fungus<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::HugeFungus(config) = kind else {
         panic!("huge_fungus placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_huge_fungus_feature(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         config,
@@ -876,383 +1002,457 @@ fn place_huge_fungus(
     )
 }
 
-fn place_iceberg(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_iceberg<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Iceberg(config) = kind else {
         panic!("iceberg placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_iceberg_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_iceberg_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_netherrack_replace_blobs(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_netherrack_replace_blobs<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::NetherrackReplaceBlobs(config) = kind else {
         panic!("netherrack_replace_blobs placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_netherrack_replace_blobs_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_netherrack_replace_blobs_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_nether_forest_vegetation(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_nether_forest_vegetation<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::NetherForestVegetation(config) = kind else {
         panic!("nether_forest_vegetation placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_nether_forest_vegetation_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_nether_forest_vegetation_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_twisting_vines(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_twisting_vines<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::TwistingVines(config) = kind else {
         panic!("twisting_vines placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_twisting_vines_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_twisting_vines_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_vines(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_vines<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Vines = kind else {
         panic!("vines placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_vines_feature(context.region, context.origin)
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_vines_feature(context.level, context.origin)
+    })
 }
 
-fn place_void_start_platform(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_void_start_platform<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::VoidStartPlatform = kind else {
         panic!("void_start_platform placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_void_start_platform_feature(context.region, context.origin)
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_void_start_platform_feature(context.level, context.origin)
+    })
 }
 
-fn place_weeping_vines(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_weeping_vines<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::WeepingVines = kind else {
         panic!("weeping_vines placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_weeping_vines_feature(
-        context.region,
-        context.random,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_weeping_vines_feature(
+            context.level,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_spring_feature(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_spring_feature<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::SpringFeature(config) = kind else {
         panic!("spring_feature placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_spring_feature(
-        context.region,
-        context.registry,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_spring_feature(
+            context.level,
+            context.registry,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_kelp(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_kelp<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Kelp = kind else {
         panic!("kelp placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_kelp_feature(context.region, context.random, context.origin)
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_kelp_feature(context.level, context.random, context.origin)
+    })
 }
 
-fn place_lake(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_lake<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Lake(config) = kind else {
         panic!("lake placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_lake_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-        context.biome_zoom_seed,
-    )
+    // TODO: the lake freeze checks are still region-typed.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_lake_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+            context.biome_zoom_seed,
+        )
+    })
 }
 
-fn place_monster_room(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_monster_room<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::MonsterRoom = kind else {
         panic!("monster_room placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_monster_room_feature(
-        context.region,
-        context.random,
-        context.origin,
-    )
+    // TODO: needs block-entity data writes on `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_monster_room_feature(
+            context.level,
+            context.random,
+            context.origin,
+        )
+    })
 }
 
-fn place_freeze_top_layer(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_freeze_top_layer<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::FreezeTopLayer = kind else {
         panic!("freeze_top_layer placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_freeze_top_layer_feature(
-        context.region,
-        context.registry,
-        context.origin,
-        context.biome_zoom_seed,
-    )
+    // TODO: needs block light on `WorldGenLevel`; the freeze checks are still region-typed.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_freeze_top_layer_feature(
+            context.level,
+            context.registry,
+            context.origin,
+            context.biome_zoom_seed,
+        )
+    })
 }
 
-fn place_multiface_growth(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_multiface_growth<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::MultifaceGrowth(config) = kind else {
         panic!("multiface_growth placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_multiface_growth_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: needs postprocessing marks on `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_multiface_growth_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_sea_pickle(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_sea_pickle<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::SeaPickle(config) = kind else {
         panic!("sea_pickle placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_sea_pickle_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_sea_pickle_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_seagrass(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_seagrass<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Seagrass(config) = kind else {
         panic!("seagrass placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_seagrass_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_seagrass_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_underwater_magma(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_underwater_magma<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::UnderwaterMagma(config) = kind else {
         panic!("underwater_magma placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_underwater_magma_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_underwater_magma_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_pointed_dripstone(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_pointed_dripstone<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::PointedDripstone(config) = kind else {
         panic!("pointed_dripstone placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_pointed_dripstone_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_pointed_dripstone_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_dripstone_cluster(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_dripstone_cluster<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::DripstoneCluster(config) = kind else {
         panic!("dripstone_cluster placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_dripstone_cluster_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_dripstone_cluster_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_speleothem(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_speleothem<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Speleothem(config) = kind else {
         panic!("speleothem placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_speleothem_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_speleothem_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_speleothem_cluster(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_speleothem_cluster<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::SpeleothemCluster(config) = kind else {
         panic!("speleothem_cluster placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_speleothem_cluster_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_speleothem_cluster_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_large_dripstone(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_large_dripstone<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::LargeDripstone(config) = kind else {
         panic!("large_dripstone placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_large_dripstone_feature(
-        context.region,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_large_dripstone_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_spike(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_spike<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Spike(config) = kind else {
         panic!("spike placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_spike_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_spike_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_ore(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_ore<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Ore(config) = kind else {
         panic!("ore placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_ore_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: needs `WorldGenBulkSectionAccess` over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_ore_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_scattered_ore(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_scattered_ore<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::ScatteredOre(config) = kind else {
         panic!("scattered_ore placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_scattered_ore_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: shares the region-typed ore placement helpers.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_scattered_ore_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_sculk_patch(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_sculk_patch<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::SculkPatch(config) = kind else {
         panic!("sculk_patch placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_sculk_patch_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: needs postprocessing marks on `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_sculk_patch_feature(
+            context.level,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_tree(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_tree<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Tree(config) = kind else {
         panic!("tree placer received wrong configured feature kind");
     };
     FeatureDecorationRunner::place_tree_feature(
-        context.region,
+        context.level,
         context.registry,
         context.random,
         config,
@@ -1262,54 +1462,63 @@ fn place_tree(
     )
 }
 
-fn place_fallen_tree(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_fallen_tree<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::FallenTree(config) = kind else {
         panic!("fallen_tree placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_fallen_tree_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-        context.biome_zoom_seed,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_fallen_tree_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+            context.biome_zoom_seed,
+        )
+    })
 }
 
-fn place_fossil(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_fossil<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::Fossil(config) = kind else {
         panic!("fossil placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_fossil_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-    )
+    // TODO: needs structure template placement over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_fossil_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+        )
+    })
 }
 
-fn place_root_system(
-    context: &mut ConfiguredFeaturePlaceContext<'_, '_>,
+fn place_root_system<L: WorldGenLevel>(
+    context: &mut ConfiguredFeaturePlaceContext<'_, L>,
     kind: &ConfiguredFeatureKind,
 ) -> bool {
     let ConfiguredFeatureKind::RootSystem(config) = kind else {
         panic!("root_system placer received wrong configured feature kind");
     };
-    FeatureDecorationRunner::place_root_system_feature(
-        context.region,
-        context.registry,
-        context.random,
-        config,
-        context.origin,
-        context.biome_zoom_seed,
-    )
+    // TODO: not yet generic over `WorldGenLevel`.
+    context.place_in_region(|context| {
+        FeatureDecorationRunner::place_root_system_feature(
+            context.level,
+            context.registry,
+            context.random,
+            config,
+            context.origin,
+            context.biome_zoom_seed,
+        )
+    })
 }
 
 #[cfg(test)]

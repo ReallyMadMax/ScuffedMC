@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use item_in_use::EnchantedItemInUse;
 use steel_math::round_f32;
-use steel_utils::TICKS_PER_SECOND;
+use steel_utils::{Identifier, TICKS_PER_SECOND};
 
 use steel_registry::enchantment_effect::{
-    DamageSourcePredicate, EnchantmentEffectComponent, EnchantmentEffectRequirements,
-    EnchantmentEntityEffect, EnchantmentEntityTarget, EnchantmentTarget, EntityPredicate,
-    EntityTypePredicate, EntityTypeSpecificPredicate, EntityVehiclePredicate, MobEffectSelection,
+    CrossbowChargingSounds, DamageSourcePredicate, EnchantmentEffectComponent,
+    EnchantmentEffectRequirements, EnchantmentEntityEffect, EnchantmentEntityTarget,
+    EnchantmentTarget, EntityPredicate, EntityTypePredicate, EntityTypeSpecificPredicate,
+    EntityVehiclePredicate, MobEffectSelection,
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
@@ -22,14 +23,20 @@ use crate::world::World;
 
 mod selection;
 
-pub(crate) use selection::{EnchantmentInstance, get_enchantment_cost, select_enchantment};
+pub(crate) use selection::{
+    EnchantmentInstance, enchant, enchant_item, enchant_item_from_provider, get_enchantment_cost,
+    select_enchantment,
+};
 
+/// The entities (and damage) an enchantment effect's requirements can test. Damage
+/// effects fill every field; vanilla's `ENCHANTED_ENTITY` effects, such as loyalty's
+/// return acceleration, only know the enchanted entity, see [`Self::for_entity`].
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct EnchantmentDamageContext<'a> {
     this_entity_type: EntityTypeRef,
     attacker_entity_type: Option<EntityTypeRef>,
     direct_attacker_entity_type: Option<EntityTypeRef>,
-    damage_source: &'a DamageSource,
+    damage_source: Option<&'a DamageSource>,
 }
 
 impl<'a> EnchantmentDamageContext<'a> {
@@ -44,7 +51,19 @@ impl<'a> EnchantmentDamageContext<'a> {
             this_entity_type,
             attacker_entity_type,
             direct_attacker_entity_type,
-            damage_source,
+            damage_source: Some(damage_source),
+        }
+    }
+
+    /// Vanilla's `ENCHANTED_ENTITY` context: only the enchanted entity, so damage-source
+    /// requirements never match.
+    #[must_use]
+    pub(crate) const fn for_entity(this_entity_type: EntityTypeRef) -> Self {
+        Self {
+            this_entity_type,
+            attacker_entity_type: None,
+            direct_attacker_entity_type: None,
+            damage_source: None,
         }
     }
 
@@ -112,12 +131,143 @@ impl<'a> EnchantmentPostAttackContext<'a> {
     }
 }
 
+/// Vanilla `EnchantmentHelper.hasTag`: whether any enchantment on `item` is in `tag`.
+pub(crate) fn has_tag(item: &ItemStack, tag: &Identifier) -> bool {
+    item.get_enchantments().is_some_and(|enchantments| {
+        enchantments.iter().any(|(key, _)| {
+            REGISTRY
+                .enchantments
+                .by_key(key)
+                .is_some_and(|enchantment| REGISTRY.enchantments.is_in_tag(enchantment, tag))
+        })
+    })
+}
+
 pub(crate) fn modify_damage(
     item: &ItemStack,
     context: &EnchantmentDamageContext<'_>,
     damage: f32,
 ) -> f32 {
     apply_value_effects(item, EnchantmentEffectComponent::Damage, context, damage)
+}
+
+/// Vanilla `EnchantmentHelper.getTridentReturnToOwnerAcceleration`: the loyalty pull
+/// of `weapon` thrown as `trident_type`, never negative.
+#[must_use]
+pub(crate) fn trident_return_to_owner_acceleration(
+    weapon: &ItemStack,
+    trident_type: EntityTypeRef,
+) -> i32 {
+    let acceleration = apply_value_effects(
+        weapon,
+        EnchantmentEffectComponent::TridentReturnAcceleration,
+        &EnchantmentDamageContext::for_entity(trident_type),
+        0.0,
+    );
+    // Vanilla `MutableFloat.intValue` truncates.
+    (acceleration as i32).max(0)
+}
+
+/// Vanilla `EnchantmentHelper.processProjectileCount`: how many projectiles `weapon`
+/// fires at once (multishot), never negative.
+#[must_use]
+pub(crate) fn process_projectile_count(
+    weapon: &ItemStack,
+    shooter: EntityTypeRef,
+    count: i32,
+) -> i32 {
+    let count = apply_value_effects(
+        weapon,
+        EnchantmentEffectComponent::ProjectileCount,
+        &EnchantmentDamageContext::for_entity(shooter),
+        count as f32,
+    );
+    // Vanilla `MutableFloat.intValue` truncates.
+    (count as i32).max(0)
+}
+
+/// Vanilla `EnchantmentHelper.processProjectileSpread`: the spread, in degrees, of the
+/// projectiles `weapon` fires at once, never negative.
+#[must_use]
+pub(crate) fn process_projectile_spread(
+    weapon: &ItemStack,
+    shooter: EntityTypeRef,
+    angle: f32,
+) -> f32 {
+    apply_value_effects(
+        weapon,
+        EnchantmentEffectComponent::ProjectileSpread,
+        &EnchantmentDamageContext::for_entity(shooter),
+        angle,
+    )
+    .max(0.0)
+}
+
+/// Vanilla `EnchantmentHelper.processAmmoUse`: how much ammo one shot of `weapon` uses.
+#[must_use]
+pub(crate) fn process_ammo_use(weapon: &ItemStack, shooter: EntityTypeRef, count: i32) -> i32 {
+    let count = apply_value_effects(
+        weapon,
+        EnchantmentEffectComponent::AmmoUse,
+        &EnchantmentDamageContext::for_entity(shooter),
+        count as f32,
+    );
+    (count as i32).max(0)
+}
+
+/// Vanilla `EnchantmentHelper.getPiercingCount`: how many entities an arrow from
+/// `weapon` passes through.
+#[must_use]
+pub(crate) fn piercing_count(weapon: &ItemStack, arrow: EntityTypeRef) -> i32 {
+    let count = apply_value_effects(
+        weapon,
+        EnchantmentEffectComponent::ProjectilePiercing,
+        &EnchantmentDamageContext::for_entity(arrow),
+        0.0,
+    );
+    (count as i32).max(0)
+}
+
+/// Vanilla `EnchantmentHelper.modifyCrossbowChargingTime`: quick charge's shorter load.
+#[must_use]
+pub(crate) fn modify_crossbow_charging_time(
+    crossbow: &ItemStack,
+    holder: EntityTypeRef,
+    time: f32,
+) -> f32 {
+    apply_value_effects(
+        crossbow,
+        EnchantmentEffectComponent::CrossbowChargeTime,
+        &EnchantmentDamageContext::for_entity(holder),
+        time,
+    )
+    .max(0.0)
+}
+
+/// Vanilla `EnchantmentHelper.pickHighestLevel(crossbow, CROSSBOW_CHARGING_SOUNDS)`: the
+/// charging sounds of the highest-level enchantment that has them.
+#[must_use]
+pub(crate) fn crossbow_charging_sounds(
+    crossbow: &ItemStack,
+) -> Option<&'static CrossbowChargingSounds> {
+    let enchantments = crossbow.get_enchantments()?;
+    let mut best: Option<(i32, &'static CrossbowChargingSounds)> = None;
+    for (key, level) in enchantments.iter() {
+        let level = *level as i32;
+        if level <= 0 {
+            continue;
+        }
+        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
+            continue;
+        };
+        let sounds = enchantment.effects.crossbow_charging_sounds;
+        if sounds.is_empty() || best.is_some_and(|(best_level, _)| best_level >= level) {
+            continue;
+        }
+        let index = (level as usize).min(sounds.len()) - 1;
+        best = Some((level, &sounds[index]));
+    }
+    best.map(|(_, sounds)| sounds)
 }
 
 pub(crate) fn modify_knockback(
@@ -530,6 +680,11 @@ fn apply_entity_effect(
 }
 
 fn entity_effect_is_supported(effect: &EnchantmentEntityEffect) -> bool {
+    // TODO: Channeling calls lightning down through vanilla `SummonEntityEffect`
+    // (`minecraft:summon_entity`), which is still `Unsupported`. Once the registry generates
+    // it and the trident entity exists, spawn the type through `ENTITIES` with
+    // `EntitySpawnReason::Triggered`, call `LightningBoltEntity::set_cause` when the item
+    // owner is a player, join the team when asked, and snap it to the hit position.
     match effect {
         EnchantmentEntityEffect::AllOf(effects) => effects
             .iter()
@@ -794,7 +949,9 @@ fn requirements_state(
             .entity_type(*entity)
             .and_then(|entity_type| entity_predicate_matches_type(predicate, entity_type)),
         EnchantmentEffectRequirements::DamageSourceProperties(predicate) => Some(
-            damage_source_predicate_matches(predicate, context.damage_source),
+            context
+                .damage_source
+                .is_some_and(|source| damage_source_predicate_matches(predicate, source)),
         ),
         EnchantmentEffectRequirements::RandomChance { .. }
         | EnchantmentEffectRequirements::MatchTool { .. }
@@ -837,7 +994,9 @@ fn requirements_state_with_random(
             .entity_type(*entity)
             .and_then(|entity_type| entity_predicate_matches_type(predicate, entity_type)),
         EnchantmentEffectRequirements::DamageSourceProperties(predicate) => Some(
-            damage_source_predicate_matches(predicate, context.damage_source),
+            context
+                .damage_source
+                .is_some_and(|source| damage_source_predicate_matches(predicate, source)),
         ),
         EnchantmentEffectRequirements::RandomChance { chance } => {
             Some(rand::random::<f32>() < chance.calculate(level))
@@ -1546,5 +1705,47 @@ mod tests {
         assert_eq!(slowness.duration(), 30);
         assert_eq!(slowness.amplifier(), 3);
         assert!(zombie.mob_effect(vanilla_mob_effects::SLOWNESS).is_none());
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use steel_registry::item_stack::ItemStack;
+    use steel_registry::{
+        init_vanilla_registry, vanilla_enchantment_providers, vanilla_enchantments, vanilla_items,
+    };
+    use steel_utils::types::Difficulty;
+
+    use super::enchant_item_from_provider;
+    use crate::test_support::{enchanted_item, legacy_random};
+    use crate::world::DifficultyInstance;
+
+    fn easy() -> DifficultyInstance {
+        DifficultyInstance::new(Difficulty::Easy, 0, 0, 0.0)
+    }
+
+    #[test]
+    fn single_provider_adds_its_level_but_keeps_a_higher_one() {
+        init_vanilla_registry();
+        let silk_touch = &vanilla_enchantments::SILK_TOUCH.key;
+
+        let mut pickaxe = ItemStack::new(&vanilla_items::IRON_PICKAXE);
+        enchant_item_from_provider(
+            &mut pickaxe,
+            &vanilla_enchantment_providers::ENDERMAN_LOOT_DROP,
+            easy(),
+            &mut legacy_random(0),
+        );
+        assert_eq!(pickaxe.get_enchantment_level(silk_touch), 1);
+
+        let sharpness = &vanilla_enchantments::SHARPNESS.key;
+        let mut sword = enchanted_item(&vanilla_items::IRON_SWORD, sharpness.clone(), 4);
+        enchant_item_from_provider(
+            &mut sword,
+            &vanilla_enchantment_providers::RAID_VINDICATOR_POST_WAVE_5,
+            easy(),
+            &mut legacy_random(0),
+        );
+        assert_eq!(sword.get_enchantment_level(sharpness), 4);
     }
 }

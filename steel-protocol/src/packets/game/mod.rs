@@ -6,6 +6,7 @@ mod c_block_destruction;
 mod c_block_entity_data;
 mod c_block_event;
 mod c_block_update;
+mod c_boss_event;
 mod c_bundle_delimiter;
 mod c_change_difficulty;
 mod c_clear_titles;
@@ -26,6 +27,9 @@ mod c_hurt_animation;
 mod c_level_event;
 mod c_level_particles;
 mod c_login;
+mod c_map_item_data;
+mod c_merchant_offers;
+mod c_mount_screen_open;
 mod c_move_entity;
 mod c_move_vehicle;
 mod c_open_screen;
@@ -73,6 +77,7 @@ mod c_ticking_step;
 mod c_update_advancement;
 mod c_update_attributes;
 mod c_update_mob_effect;
+mod c_update_recipes;
 mod chat;
 mod chunk;
 mod s_accept_teleportation;
@@ -98,6 +103,7 @@ mod s_player_load;
 mod s_punch;
 mod s_rename_item;
 mod s_seen_advancement;
+mod s_select_trade;
 mod s_set_beacon;
 mod s_set_carried_item;
 mod s_set_creative_mode_slot;
@@ -115,6 +121,9 @@ pub use c_block_destruction::CBlockDestruction;
 pub use c_block_entity_data::CBlockEntityData;
 pub use c_block_event::CBlockEvent;
 pub use c_block_update::CBlockUpdate;
+pub use c_boss_event::{
+    BossBarColor, BossBarOverlay, BossBarProperties, BossEventOperation, CBossEvent,
+};
 pub use c_bundle_delimiter::CBundleDelimiter;
 pub use c_change_difficulty::CChangeDifficulty;
 pub use c_clear_titles::CClearTitles;
@@ -142,6 +151,9 @@ pub use c_level_event::CLevelEvent;
 pub use c_level_particles::{CLevelParticles, RandomizationType};
 pub use c_login::CLogin;
 pub use c_login::CommonPlayerSpawnInfo;
+pub use c_map_item_data::{CMapItemData, MapColorPatch, MapDecorationData};
+pub use c_merchant_offers::CMerchantOffers;
+pub use c_mount_screen_open::CMountScreenOpen;
 pub use c_move_entity::{
     CMoveEntityPos, CMoveEntityPosRot, CMoveEntityRot, DeltaStep, PackedEntityDelta, VecDelta,
     calc_delta, to_angle_byte,
@@ -197,6 +209,7 @@ pub use c_update_attributes::{
     AttributeModifierData, AttributeModifierOperation, AttributeSnapshot, CUpdateAttributes,
 };
 pub use c_update_mob_effect::{CUpdateMobEffect, MobEffectPacketFlags};
+pub use c_update_recipes::CUpdateRecipes;
 pub use chat::{
     ArgumentSignature, CDisguisedChat, CPlayerChat, CSystemChat, ChatTypeBound, FilterType,
     LastSeenMessagesUpdate, MessageSignature, PreviousMessage, ProtocolRemoteChatSessionData,
@@ -232,6 +245,7 @@ pub use s_player_load::SPlayerLoad;
 pub use s_punch::SPunch;
 pub use s_rename_item::SRenameItem;
 pub use s_seen_advancement::SSeenAdvancement;
+pub use s_select_trade::SSelectTrade;
 pub use s_set_beacon::SSetBeacon;
 pub use s_set_carried_item::SSetCarriedItem;
 pub use s_set_creative_mode_slot::SSetCreativeModeSlot;

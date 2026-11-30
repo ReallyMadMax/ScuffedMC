@@ -78,6 +78,11 @@ impl ContainerProperties {
         });
     }
 
+    /// Whether a lock is set (vanilla `BaseContainerBlockEntity.isLocked`).
+    pub(crate) fn is_locked(&self) -> bool {
+        self.properties.read().lock != LockCode::NO_LOCK
+    }
+
     pub(crate) fn custom_name(&self) -> Option<TextComponent> {
         self.properties.read().name.clone()
     }

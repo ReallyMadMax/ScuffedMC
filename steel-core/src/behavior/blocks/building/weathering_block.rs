@@ -10,7 +10,7 @@ use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
 use crate::{
     behavior::{
         BlockBehavior, BlockPlaceContext,
-        weathering::{get_weather_state, next_copper_stage},
+        weathering::{get_weather_state, next_copper_stage, previous_copper_stage},
     },
     world::World,
 };
@@ -31,6 +31,64 @@ pub enum WeatherState {
     Oxidized = 3,
 }
 
+impl WeatherState {
+    /// Every state from least to most oxidized.
+    pub const ALL: [Self; 4] = [
+        Self::Unaffected,
+        Self::Exposed,
+        Self::Weathered,
+        Self::Oxidized,
+    ];
+
+    /// The state with ordinal `id`, clamped into range (vanilla `BY_ID` with `CLAMP`).
+    #[must_use]
+    pub const fn by_id(id: i32) -> Self {
+        match id {
+            i32::MIN..=0 => Self::Unaffected,
+            1 => Self::Exposed,
+            2 => Self::Weathered,
+            _ => Self::Oxidized,
+        }
+    }
+
+    /// The ordinal synced to clients and used for age comparisons.
+    #[must_use]
+    pub const fn id(self) -> i32 {
+        self as i32
+    }
+
+    /// One stage more oxidized, staying oxidized at the end.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self::by_id(self.id() + 1)
+    }
+
+    /// One stage less oxidized, staying unaffected at the start.
+    #[must_use]
+    pub const fn previous(self) -> Self {
+        Self::by_id(self.id() - 1)
+    }
+
+    /// The vanilla codec name.
+    #[must_use]
+    pub const fn serialized_name(self) -> &'static str {
+        match self {
+            Self::Unaffected => "unaffected",
+            Self::Exposed => "exposed",
+            Self::Weathered => "weathered",
+            Self::Oxidized => "oxidized",
+        }
+    }
+
+    /// The state with the vanilla codec name `name`.
+    #[must_use]
+    pub fn from_serialized_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|state| state.serialized_name() == name)
+    }
+}
+
 /// Scan radius for neighbor copper blocks (Manhattan distance).
 const SCAN_DISTANCE: i32 = 4;
 
@@ -43,7 +101,6 @@ const BASE_CHANCE: f32 = 0.056_888_89;
 /// Add this as a field to block implementations that should support weathering.
 ///
 /// In `YourBlock::random_tick` call [`WeatheringCopper::change_over_time`]
-// TODO: Add weathering support for lanterns, chests, golem statues, and lightning rods.
 pub struct WeatheringCopper {
     weather_state: WeatherState,
 }
@@ -53,6 +110,32 @@ impl WeatheringCopper {
     #[must_use]
     pub const fn new(weather_state: WeatherState) -> Self {
         Self { weather_state }
+    }
+
+    /// Whether `block` is one of vanilla's unwaxed weathering copper blocks, which all
+    /// implement `WeatheringCopper`.
+    #[must_use]
+    pub fn is_weathering_copper(block: BlockRef) -> bool {
+        get_weather_state(block).is_some()
+    }
+
+    /// `state` one oxidation stage younger, or `None` when it is unaffected or not
+    /// weathering copper (vanilla `WeatheringCopper.getPrevious`).
+    #[must_use]
+    pub fn get_previous(state: BlockStateId) -> Option<BlockStateId> {
+        let previous = previous_copper_stage(state.get_block())?;
+        Some(REGISTRY.blocks.copy_matching_properties(state, previous))
+    }
+
+    /// `state` scraped back to its unaffected stage; other blocks are returned unchanged
+    /// (vanilla `WeatheringCopper.getFirst`).
+    #[must_use]
+    pub fn get_first(state: BlockStateId) -> BlockStateId {
+        let mut first = state.get_block();
+        while let Some(previous) = previous_copper_stage(first) {
+            first = previous;
+        }
+        REGISTRY.blocks.copy_matching_properties(state, first)
     }
 
     /// Advances the weathering state and replaces the block, with a 5.7% chance.

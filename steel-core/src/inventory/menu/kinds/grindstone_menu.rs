@@ -1,5 +1,6 @@
 //! Grindstone menu.
 use crate::player::player_inventory::Prediction;
+use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
 
 use steel_registry::data_components::vanilla_components::MAX_DAMAGE;
@@ -262,13 +263,20 @@ impl MenuKind for GrindstoneKind {
         )
     }
 
+    fn listened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+        smallvec![ContainerId::from_arc(&self.input_container)]
+    }
+
     fn slots_changed(
         &mut self,
         behavior: &mut MenuBehavior,
         guard: &mut ContainerLockGuard,
+        container: ContainerId,
         player: &Player,
     ) {
-        self.create_result(behavior, guard, player);
+        if container == ContainerId::from_arc(&self.input_container) {
+            self.create_result(behavior, guard, player);
+        }
     }
 
     /// Clears the virtual result on close. Inputs are drained by [`Menu::removed`].
@@ -323,9 +331,13 @@ impl MenuKind for GrindstoneKind {
         if remaining.count() == clicked.count() {
             return Some(ItemStack::empty());
         }
-        if let Some(remainder) = behavior.slots()[slot_index].on_take(guard, &remaining, player) {
+        if let Some(remainder) = behavior.slots()[slot_index].on_take(guard, &mut remaining, player)
+        {
             player.add_item_or_drop_with_guard(guard, remainder, Prediction::Predicted);
         }
         Some(clicked)
     }
 }
+
+#[cfg(test)]
+mod tests;

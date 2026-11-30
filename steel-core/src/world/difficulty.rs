@@ -77,6 +77,12 @@ impl DifficultyInstance {
         self.effective_difficulty
     }
 
+    /// Vanilla `isHarderThan`: whether the effective difficulty exceeds `requirement`.
+    #[must_use]
+    pub fn is_harder_than(self, requirement: f32) -> bool {
+        self.effective_difficulty > requirement
+    }
+
     /// Returns whether the effective difficulty reached vanilla hard.
     #[must_use]
     pub fn is_hard(self) -> bool {
@@ -125,6 +131,32 @@ impl World {
             base,
             total_game_time,
             local_game_time.unwrap_or(0),
+            moon_brightness,
+        )
+    }
+
+    /// The moon's brightness tonight (vanilla `DimensionType.MOON_BRIGHTNESS_PER_PHASE` of
+    /// the `MOON_PHASE` environment attribute).
+    #[must_use]
+    pub fn moon_brightness(&self) -> f32 {
+        environment::moon_brightness(self.dimension_type, self.level_data.read().world_clocks())
+    }
+
+    /// Vanilla `WorldGenRegion.getCurrentDifficultyAt`: the moon brightness always counts,
+    /// and a chunk still generating has no inhabited time.
+    #[must_use]
+    pub(crate) fn generating_chunk_difficulty(&self) -> DifficultyInstance {
+        let level_data = self.level_data.read();
+        let total_game_time = level_data
+            .world_clocks()
+            .total_ticks(&vanilla_world_clocks::OVERWORLD)
+            .unwrap_or(0);
+        let moon_brightness =
+            environment::moon_brightness(self.dimension_type, level_data.world_clocks());
+        DifficultyInstance::new(
+            level_data.data().difficulty,
+            total_game_time,
+            0,
             moon_brightness,
         )
     }

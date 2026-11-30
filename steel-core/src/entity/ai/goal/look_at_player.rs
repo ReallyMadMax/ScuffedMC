@@ -108,6 +108,13 @@ impl LookAtPlayerGoal {
     }
 }
 
+impl LookAtPlayerGoal {
+    /// Sets the entity to look at, as vanilla subclasses assign `lookAt` in `canUse`.
+    pub(super) fn set_look_at(&mut self, look_at: Option<SharedEntity>) {
+        self.look_at = look_at;
+    }
+}
+
 impl Goal for LookAtPlayerGoal {
     fn controls(&self) -> GoalControls {
         self.controls

@@ -243,10 +243,7 @@ impl Player {
         });
 
         drop(inventory);
-        self.inventory_menu
-            .lock()
-            .behavior_mut()
-            .broadcast_changes(&self.connection);
+        self.inventory_menu.lock().broadcast_changes(self);
     }
 
     /// Handles a sign update packet from the client.

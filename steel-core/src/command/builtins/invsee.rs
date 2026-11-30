@@ -4,6 +4,8 @@ use std::{
     sync::{Arc, Weak},
 };
 
+use smallvec::{SmallVec, smallvec};
+
 use steel_registry::vanilla_menu_types;
 use steel_utils::Identifier;
 use text_components::TextComponent;
@@ -192,18 +194,32 @@ impl MenuKind for InvseeMenuKind {
         &mut self,
         _behavior: &mut MenuBehavior,
         guard: &mut ContainerLockGuard,
-        _player: &Player,
+        player: &Player,
     ) {
-        self.crafting_handler.update_result(guard);
+        self.crafting_handler.update_result(guard, player);
+    }
+
+    /// The target's 2x2 grid, whose result this menu sets up when it takes from it.
+    fn listened_containers(&self) -> SmallVec<[ContainerId; 2]> {
+        smallvec![self.crafting_handler.crafting_id()]
     }
 
     fn slots_changed(
         &mut self,
         _behavior: &mut MenuBehavior,
         guard: &mut ContainerLockGuard,
+        _container: ContainerId,
+        player: &Player,
+    ) {
+        self.crafting_handler.update_result(guard, player);
+    }
+
+    fn after_click(
+        &mut self,
+        _behavior: &mut MenuBehavior,
+        guard: &mut ContainerLockGuard,
         _player: &Player,
     ) {
-        self.crafting_handler.update_result(guard);
         self.queue_changed_target_inventory(guard);
     }
 

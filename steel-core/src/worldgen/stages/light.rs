@@ -12,6 +12,7 @@ use crate::chunk::{
     },
     status::ChunkStatus,
 };
+use crate::world::World;
 use crate::worldgen::generator::context::WorldGenContext;
 use steel_utils::SectionPos;
 
@@ -30,34 +31,34 @@ pub(crate) fn initialize(
     chunk.initialize_light_sources();
 }
 
+/// Lights the chunk, or gives up with `None` if its world is gone.
 pub(crate) fn generate(
     context: Arc<WorldGenContext>,
     _step: &ChunkStep,
     cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
     holder: Arc<ChunkHolder>,
-) {
-    let (sky_updates, block_updates) = run_light_stage(
-        cache,
-        holder.as_ref(),
-        context.world().dimension_type.has_skylight,
-    );
-    publish_light_updates(&context, LightLayer::Sky, sky_updates);
-    publish_light_updates(&context, LightLayer::Block, block_updates);
+) -> Option<()> {
+    let world = context.world()?;
+    let (sky_updates, block_updates) =
+        run_light_stage(cache, holder.as_ref(), world.dimension_type.has_skylight);
+    publish_light_updates(&world, LightLayer::Sky, sky_updates);
+    publish_light_updates(&world, LightLayer::Block, block_updates);
+    Some(())
 }
 
+/// Relights a loaded chunk, or gives up with `None` if its world is gone.
 pub(crate) fn load(
     context: Arc<WorldGenContext>,
     _step: &ChunkStep,
     cache: &Arc<StaticCache2D<Arc<ChunkHolder>>>,
     holder: Arc<ChunkHolder>,
-) {
-    let (sky_updates, block_updates) = run_loaded_light_stage(
-        cache,
-        holder.as_ref(),
-        context.world().dimension_type.has_skylight,
-    );
-    publish_light_updates(&context, LightLayer::Sky, sky_updates);
-    publish_light_updates(&context, LightLayer::Block, block_updates);
+) -> Option<()> {
+    let world = context.world()?;
+    let (sky_updates, block_updates) =
+        run_loaded_light_stage(cache, holder.as_ref(), world.dimension_type.has_skylight);
+    publish_light_updates(&world, LightLayer::Sky, sky_updates);
+    publish_light_updates(&world, LightLayer::Block, block_updates);
+    Some(())
 }
 
 fn run_light_stage(
@@ -173,16 +174,11 @@ fn run_loaded_light_stage(
     (sky_updates, block_updates)
 }
 
-fn publish_light_updates(
-    context: &WorldGenContext,
-    layer: LightLayer,
-    updated_sections: Vec<SectionPos>,
-) {
+fn publish_light_updates(world: &World, layer: LightLayer, updated_sections: Vec<SectionPos>) {
     if updated_sections.is_empty() {
         return;
     }
 
-    let world = context.world();
     for section_pos in updated_sections {
         world.chunk_map.light_changed(layer, section_pos);
     }

@@ -112,6 +112,7 @@ fn partial_composites_keep_modifier_scopes_and_continue_with_siblings() {
 
 #[test]
 fn expanded_tag_items_each_receive_their_own_weight() {
+    init_vanilla_registry();
     let members = REGISTRY
         .items
         .get_tag(&Identifier::vanilla_static("creeper_drop_music_discs"))
@@ -152,7 +153,7 @@ fn unsupported_operations_are_errors_only_when_executed() {
         .get_random_items(&mut ctx)
         .expect_err("unsupported function");
     assert!(
-        matches!(error,LootError::Unsupported{table:Some(key),operation:"minecraft:enchant_randomly"} if key == fixtures::UNSUPPORTED_AFTER_OUTPUT.key)
+        matches!(error,LootError::Unsupported{table:Some(key),operation:"minecraft:set_name"} if key == fixtures::UNSUPPORTED_AFTER_OUTPUT.key)
     );
     assert_eq!(ctx.visited, []);
     assert_eq!(generate(&fixtures::CONDITIONAL_UNSUPPORTED, 12345).len(), 1);
@@ -382,6 +383,40 @@ fn fishing_hook_predicates_distinguish_non_hooks_closed_water_and_open_water() {
 }
 
 #[test]
+fn cube_mob_predicates_match_the_live_cube_size() {
+    use crate::entity::entities::{PigEntity, SlimeEntity};
+    use crate::entity::{AbstractCubeMob, Entity, entity_loot_ref};
+    use std::sync::Weak;
+    use steel_registry::vanilla_entities;
+
+    let tables = tables();
+    let roll = |this: &dyn Entity| {
+        let mut rng = random(0);
+        let mut context = LootContext::new(&mut rng).with_this_entity(entity_loot_ref(this, None));
+        context.tables = Some(&tables);
+        fixtures::CUBE_MOB_SIZES
+            .get_random_items(&mut context)
+            .expect("cube mob predicates")
+    };
+    let stone = ItemStack::new(&vanilla_items::STONE);
+    let gold = ItemStack::new(&vanilla_items::GOLD_INGOT);
+    let diamond = ItemStack::new(&vanilla_items::DIAMOND);
+    let emerald = ItemStack::new(&vanilla_items::EMERALD);
+    for (size, expected) in [
+        (1, vec![stone.clone(), gold.clone()]),
+        (2, vec![stone.clone(), gold, diamond.clone()]),
+        (3, vec![stone.clone(), diamond]),
+        (4, vec![stone, emerald]),
+    ] {
+        let slime = SlimeEntity::new(&vanilla_entities::SLIME, 1, DVec3::ZERO, Weak::new());
+        slime.set_size(size, true);
+        assert_eq!(roll(&slime), expected, "size {size}");
+    }
+    let pig = PigEntity::new(&vanilla_entities::PIG, 2, DVec3::ZERO, Weak::new());
+    assert_eq!(roll(&pig), [], "only cube mobs match, even with any size");
+}
+
+#[test]
 fn sheep_shearing_uses_color_and_sheared_predicates() {
     init_vanilla_registry();
     for sheared in [false, true] {
@@ -488,4 +523,96 @@ fn missing_enchantment_component_skips_provider_and_component_creation() {
     assert_eq!(items.len(), 1);
     assert!(!items[0].has(ENCHANTMENTS));
     assert_eq!(rng.next_i64(), random(12345).next_i64());
+}
+
+#[test]
+fn enchant_randomly_turns_a_book_into_one_stored_loot_enchantment() {
+    use steel_registry::data_components::vanilla_components::STORED_ENCHANTMENTS;
+    use steel_registry::vanilla_enchantment_tags::EnchantmentTag;
+    use steel_registry::{RegistryExt as _, TaggedRegistryExt as _};
+
+    init_vanilla_registry();
+    for seed in 0..16 {
+        let items = generate(&fixtures::ENCHANT_RANDOMLY_BOOK, seed);
+        assert_eq!(items.len(), 1);
+        let book = &items[0];
+        assert!(book.is(&vanilla_items::ENCHANTED_BOOK));
+        let Some(stored) = book.get(STORED_ENCHANTMENTS) else {
+            panic!("enchanted books store their enchantment");
+        };
+        assert_eq!(stored.len(), 1);
+        for (key, level) in stored.iter() {
+            let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
+                panic!("{key} is a vanilla enchantment");
+            };
+            assert!(
+                REGISTRY
+                    .enchantments
+                    .is_in_tag(enchantment, &EnchantmentTag::ON_RANDOM_LOOT)
+            );
+            assert!((1..=enchantment.max_level).contains(level));
+        }
+    }
+}
+
+#[test]
+fn enchant_with_levels_only_adds_enchantments_the_item_supports() {
+    use steel_registry::RegistryExt as _;
+    use steel_registry::data_components::vanilla_components::ENCHANTMENTS;
+
+    init_vanilla_registry();
+    let mut enchanted = 0;
+    for seed in 0..16 {
+        let items = generate(&fixtures::ENCHANT_WITH_LEVELS_SWORD, seed);
+        assert_eq!(items.len(), 1);
+        let sword = &items[0];
+        assert!(sword.is(&vanilla_items::IRON_SWORD));
+        let Some(enchantments) = sword.get(ENCHANTMENTS) else {
+            continue;
+        };
+        enchanted += usize::from(!enchantments.is_empty());
+        for (key, _) in enchantments.iter() {
+            let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
+                panic!("{key} is a vanilla enchantment");
+            };
+            assert!(enchantment.can_enchant(&vanilla_items::IRON_SWORD));
+        }
+    }
+    assert!(enchanted > 0, "30 levels should enchant an iron sword");
+}
+
+#[test]
+fn fishing_junk_only_yields_bamboo_in_jungles() {
+    use crate::loot::vanilla_loot_tables;
+    use crate::test_support::{fresh_test_world, insert_ready_full_chunk_with_biome};
+    use steel_registry::vanilla_biomes;
+    use steel_utils::ChunkPos;
+
+    const ROLLS: u64 = 200;
+    let tables = tables();
+    let bamboo_rolls = |name: &'static str, biome| {
+        let fixture = fresh_test_world(name);
+        let world = &fixture.world;
+        insert_ready_full_chunk_with_biome(world, ChunkPos::new(0, 0), biome);
+        (0..ROLLS)
+            .filter(|seed| {
+                let mut rng = random(*seed);
+                let mut context = LootContext::new(&mut rng)
+                    .with_world(world)
+                    .with_origin(DVec3::new(8.5, 64.5, 8.5));
+                context.tables = Some(&tables);
+                vanilla_loot_tables::GAMEPLAY_FISHING_JUNK
+                    .get_random_items(&mut context)
+                    .expect("fishing junk evaluates its location check")
+                    .iter()
+                    .any(|item| item.is(&vanilla_items::BAMBOO))
+            })
+            .count()
+    };
+
+    assert!(bamboo_rolls("fishing_junk_jungle", &*vanilla_biomes::JUNGLE) > 0);
+    assert_eq!(
+        bamboo_rolls("fishing_junk_plains", &*vanilla_biomes::PLAINS),
+        0
+    );
 }

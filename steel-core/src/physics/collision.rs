@@ -13,7 +13,7 @@ use crate::behavior::{
 use crate::entity::{Entity, EntityCollisionCandidates};
 use crate::physics::shapes::join_is_not_empty;
 use crate::physics::{COLLISION_EPSILON, block_state_may_expand_collision_cursor};
-use crate::world::{BlockRegionBounds, World};
+use crate::world::{BlockRegionBounds, LevelReader, World};
 
 const BLOCK_COLLISION_EPSILON: f64 = 1.0e-7;
 const ENTITY_COLLISION_EPSILON: f64 = 1.0e-7;
@@ -282,6 +282,40 @@ fn should_resolve_collision_shape(
 
 fn translate_collision_shape(shape: &BlockLocalAabb, block_pos: BlockPos) -> WorldAabb {
     shape.at_block(block_pos)
+}
+
+/// Returns whether any block collision shape in `level` intersects `aabb`, with an empty
+/// collision context.
+///
+/// This is the block half of vanilla `noCollision(box)` for level views without a live world
+/// behind them, such as a worldgen region.
+#[must_use]
+pub(crate) fn has_level_block_collision(level: &dyn LevelReader, aabb: WorldAabb) -> bool {
+    let aabb = aabb.deflate(COLLISION_EPSILON);
+    BlockCollisionSearchBounds::from_aabb(&aabb)
+        .try_for_each_candidate(|block_pos, cursor_type| {
+            let block_state = level.get_block_state(block_pos);
+            if block_state.is_air() || !should_resolve_collision_shape(block_state, cursor_type) {
+                return ControlFlow::Continue(());
+            }
+            let boxes = BLOCK_BEHAVIORS
+                .get_behavior(block_state.get_block())
+                .get_collision_boxes(
+                    block_state,
+                    level,
+                    block_pos,
+                    BlockCollisionContext::empty(),
+                );
+            if boxes
+                .iter()
+                .any(|shape| aabb.intersects(translate_collision_shape(shape, block_pos)))
+            {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .is_break()
 }
 
 impl<'a> WorldCollisionProvider<'a> {

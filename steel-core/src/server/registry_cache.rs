@@ -19,9 +19,10 @@ use steel_registry::{
     DECORATED_POT_PATTERN_REGISTRY, DIALOG_REGISTRY, DIMENSION_TYPE_REGISTRY, ENCHANTMENT_REGISTRY,
     ENTITY_TYPE_REGISTRY, FLUID_REGISTRY, FROG_VARIANT_REGISTRY, INSTRUMENT_REGISTRY,
     ITEMS_REGISTRY, JUKEBOX_SONG_REGISTRY, PAINTING_VARIANT_REGISTRY, PIG_SOUND_VARIANT_REGISTRY,
-    PIG_VARIANT_REGISTRY, REGISTRY, Registry, RegistryEntry as _, TIMELINE_REGISTRY,
-    TRIM_MATERIAL_REGISTRY, TRIM_PATTERN_REGISTRY, TaggedRegistryExt, WOLF_SOUND_VARIANT_REGISTRY,
-    WOLF_VARIANT_REGISTRY, WORLD_CLOCK_REGISTRY, ZOMBIE_NAUTILUS_VARIANT_REGISTRY,
+    PIG_VARIANT_REGISTRY, REGISTRY, Registry, RegistryEntry as _, SULFUR_CUBE_ARCHETYPE_REGISTRY,
+    TIMELINE_REGISTRY, TRIM_MATERIAL_REGISTRY, TRIM_PATTERN_REGISTRY, TaggedRegistryExt,
+    WOLF_SOUND_VARIANT_REGISTRY, WOLF_VARIANT_REGISTRY, WORLD_CLOCK_REGISTRY,
+    ZOMBIE_NAUTILUS_VARIANT_REGISTRY,
 };
 use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
@@ -93,6 +94,7 @@ impl RegistryCache {
         add_registry!(DAMAGE_TYPE_REGISTRY, damage_types);
         add_registry!(BANNER_PATTERN_REGISTRY, banner_patterns);
         add_registry!(ZOMBIE_NAUTILUS_VARIANT_REGISTRY, zombie_nautilus_variants);
+        add_registry!(SULFUR_CUBE_ARCHETYPE_REGISTRY, sulfur_cube_archetypes);
 
         add_registry!(ENCHANTMENT_REGISTRY, enchantments);
 
@@ -188,4 +190,30 @@ pub fn build_compressed_packets(
         compress_packet(tags_packet, compression).expect("Failed to compress tags packet");
 
     (compressed_packets.into(), compressed_tags_packet)
+}
+
+#[cfg(test)]
+mod tests {
+    use steel_registry::{
+        REGISTRY, RegistryExt as _, SULFUR_CUBE_ARCHETYPE_REGISTRY, init_vanilla_registry,
+    };
+
+    use super::RegistryCache;
+
+    #[test]
+    fn the_registry_sync_sends_every_sulfur_cube_archetype_with_its_data() {
+        init_vanilla_registry();
+
+        let packets = RegistryCache::build_registry_packets(&REGISTRY);
+
+        let archetypes = packets
+            .iter()
+            .find(|packet| packet.registry == SULFUR_CUBE_ARCHETYPE_REGISTRY)
+            .expect("vanilla syncs the sulfur cube archetype registry");
+        assert_eq!(
+            archetypes.entries.len(),
+            REGISTRY.sulfur_cube_archetypes.len()
+        );
+        assert!(archetypes.entries.iter().all(|entry| entry.data.is_some()));
+    }
 }

@@ -1,11 +1,13 @@
 //! Core chunk adapter for the worldgen structure engine.
 
 pub(crate) mod piece_placer;
+mod search;
 
 use crate::chunk::Chunk;
 use steel_utils::Identifier;
 use steel_worldgen::structure::StructureGenerationContext;
 
+pub use search::{LocatedStructure, StructureSearch, StructureSearchPoll};
 pub use steel_worldgen::structure::{
     StructureGenerator, StructureLocateCandidate, StructureLocatePlan, squared_distance,
 };

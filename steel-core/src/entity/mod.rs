@@ -74,7 +74,7 @@ use crate::behavior::{
 };
 use crate::chunk_saver::ChunkStorage;
 use crate::entity::attribute::{AttributeMap, AttributeModifier, AttributeModifierOperation};
-use crate::fluid::{LavaFluid, get_fluid_state, get_height};
+use crate::fluid::{LavaFluid, get_fluid_state, get_fluid_state_from_block, get_height};
 use crate::inventory::equipment::EquipmentSlot;
 use crate::physics::{
     COLLISION_EPSILON, CollisionWorld, EntityPhysicsState, MoveResult, MoverType,
@@ -299,11 +299,13 @@ pub(crate) fn equipment_items_to_packet_items(
         .collect()
 }
 
-pub(crate) fn aabb_contains_any_liquid(world: &Arc<World>, aabb: WorldAabb) -> bool {
+pub(crate) fn aabb_contains_any_liquid(level: &dyn LevelReader, aabb: WorldAabb) -> bool {
     (aabb.min_x().floor() as i32..aabb.max_x().ceil() as i32).any(|x| {
         (aabb.min_y().floor() as i32..aabb.max_y().ceil() as i32).any(|y| {
-            (aabb.min_z().floor() as i32..aabb.max_z().ceil() as i32)
-                .any(|z| !get_fluid_state(world, BlockPos::new(x, y, z)).is_empty())
+            (aabb.min_z().floor() as i32..aabb.max_z().ceil() as i32).any(|z| {
+                !get_fluid_state_from_block(level.get_block_state(BlockPos::new(x, y, z)))
+                    .is_empty()
+            })
         })
     })
 }
@@ -802,18 +804,25 @@ fn apply_effects_from_block_movements(entity: &dyn Entity, movements: &[EntityMo
     finish_inside_block_effects(entity, &mut effect_collector, before_effects);
 }
 
+mod abstract_fish;
+pub(crate) mod abstract_horse;
 mod ageable;
 pub(crate) mod ai;
 mod animal;
+pub(crate) mod attack_range;
 pub mod attribute;
 mod base;
 mod block_attached_entity;
 mod block_effects;
 pub(crate) mod blocks_attacks;
+mod bucketable;
 mod callback;
 mod combat_rules;
 pub mod consume_effect;
 mod conversion;
+pub(crate) mod conversion_tracker;
+mod crackiness;
+mod cube_mob;
 pub mod damage;
 pub(crate) mod dismount_helper;
 pub mod entities;
@@ -824,14 +833,17 @@ pub mod entities;
 mod entity;
 pub mod entity_selector;
 mod fluid_contact;
+mod has_custom_inventory_screen;
 #[expect(warnings)]
 #[rustfmt::skip]
 #[path = "generated/entities.rs"]
 mod generated_entities;
 mod identity;
 mod inside_block_effects;
+mod inventory_carrier;
 mod item_based_steering;
 mod item_frame;
+pub(crate) mod kinetic_weapon;
 mod leash;
 mod living_base;
 mod living_entity;
@@ -839,28 +851,44 @@ mod living_reference;
 mod manager;
 mod mob;
 pub mod mob_effect;
+pub(crate) mod mob_item_use;
 mod monster;
 mod movement_sync;
+mod neutral_mob;
+mod ownable_entity;
 mod part;
+pub mod piglin;
+mod player_rideable_jumping;
 mod potion_contents;
 pub mod projectile;
 pub(crate) mod pushing;
+pub mod raid;
 mod reference;
 mod registry;
+pub(crate) mod schooling_fish;
 pub(crate) mod selector;
+mod shoulder_riding_entity;
+pub(crate) mod skeleton;
 mod spawn;
 mod spawn_placements;
+mod spawn_util;
 mod storage;
 mod synced_data;
+mod tamable_animal;
 mod ticking;
 mod tracker;
+mod water_animal;
+pub(crate) mod zombie;
 
 use crate::portal::{
     PortalKind, PortalProcessResult, PortalProcessor, PortalTicketTarget, TeleportPostAction,
     TeleportTransition, WorldChangeRequest, portal_shape::PortalShape,
 };
+pub(crate) use abstract_fish::AbstractFish;
+pub(crate) use abstract_horse::{AbstractChestedHorse, AbstractHorse, AbstractHorseBase};
 pub(crate) use ageable::{AgeableMob, AgeableMobBase};
 pub(crate) use animal::{Animal, AnimalBase};
+pub use attack_range::StabAttack;
 pub use base::{
     DEFAULT_MAX_AIR_SUPPLY, DEFAULT_TICKS_REQUIRED_TO_FREEZE, EntityAmethystStepSound, EntityBase,
     EntityBaseLoad, EntityBaseSaveData, EntityBaseState, EntityFireFreezeState,
@@ -868,11 +896,17 @@ pub use base::{
     EntityMovementProgress, EntityVerticalMovementStateUpdate, MAX_ENTITY_TAGS,
     PendingWorldChangeToken,
 };
+pub(crate) use bucketable::{
+    Bucketable, bucket_mob_pickup, load_default_data_from_bucket_tag,
+    save_default_data_to_bucket_tag, update_bucket_entity_data,
+};
 pub use callback::{
     EntityChunkCallback, EntityLevelCallback, InactiveEntityCallback, NullEntityCallback,
     PlayerEntityCallback, RemovalReason,
 };
 pub use conversion::{AfterConversion, ConversionParams, ConversionType};
+pub use crackiness::{Crackiness, CrackinessLevel};
+pub(crate) use cube_mob::{AbstractCubeMob, CubeMobBase};
 pub(crate) use entity::apply_entity_look_at;
 pub(crate) use entity::nbt_dvec3;
 pub(crate) use entity::position_rider_default;
@@ -880,10 +914,12 @@ pub use entity::{
     AcceptedClientMovement, AcceptedClientMovementOutcome, Entity, EntityEventSource, RiderMove,
 };
 pub use fluid_contact::EntityFluidContact;
+pub(crate) use has_custom_inventory_screen::HasCustomInventoryScreen;
 pub use identity::EntityGeneration;
 pub use inside_block_effects::{
     InsideBlockEffectCallback, InsideBlockEffectCollector, InsideBlockEffectType,
 };
+pub(crate) use inventory_carrier::InventoryCarrier;
 pub(crate) use item_based_steering::{ItemBasedSteering, ItemSteerable};
 pub use item_frame::ItemFrame;
 pub use living_base::{
@@ -901,7 +937,10 @@ pub use manager::{
     EntityMoveUpdate, EntityOwnership, EntityVisibility, WorldEntityManager,
 };
 pub(crate) use mob::{Mob, MobBase, PathfinderMob};
-pub(crate) use monster::{Enemy, Monster};
+pub use monster::warden;
+pub(crate) use monster::{
+    CrossbowAttackMob, Enemy, Monster, RangedAttackMob, is_dark_enough_to_spawn,
+};
 pub use movement_sync::{
     EntityMovementSyncPacket, EntityMovementSyncPackets, EntityMovementSyncState,
     EntityMovementSyncUpdate, EntityPositionRotSyncPacket, EntityPositionSyncDecision,
@@ -909,30 +948,53 @@ pub use movement_sync::{
     EntityRotationSyncState, EntityVelocitySyncState, POSITION_SYNC_THRESHOLD,
     PackedEntityRotation, ServerEntityMovementSyncState, ServerEntityMovementSyncUpdate,
 };
+pub use neutral_mob::{NO_ANGER_END_TIME, PersistentAnger};
+pub(crate) use neutral_mob::{NeutralMob, tell_neutral_mobs_that_player_died};
+pub(crate) use ownable_entity::OwnableEntity;
 pub use part::{PartEntity, PartEntityBase};
+pub use piglin::AbstractPiglin;
+pub use player_rideable_jumping::PlayerRideableJumping;
 pub(crate) use potion_contents::apply_potion_contents;
+pub(crate) use projectile::apply_on_projectile_spawned;
 pub use projectile::{
-    AbstractHurtingProjectile, AbstractThrownPotion, AbstractWindCharge, EntityHitResult, Fireball,
-    HurtingProjectileBase, INITIAL_ACCELERATION_POWER, Projectile, ProjectileBase,
-    ProjectileDeflection, ProjectileEventSource, ProjectileHit, SPLASH_HORIZONTAL_REACH,
-    SPLASH_RANGE_SQ, SPLASH_VERTICAL_REACH, ThrowableItemProjectile, ThrowableProjectile,
-    ViewVectorHitResult, compute_margin, get_hit_result_on_view_vector,
+    ARROW_BASE_DAMAGE, AbstractArrow, AbstractArrowSyncedData, AbstractHurtingProjectile,
+    AbstractThrownPotion, AbstractWindCharge, ArrowBase, ArrowPickup, DEFAULT_INERTIA,
+    EntityHitResult, Fireball, HasAbstractArrowData, HurtingProjectileBase,
+    INITIAL_ACCELERATION_POWER, Projectile, ProjectileBase, ProjectileDeflection,
+    ProjectileEventSource, ProjectileHit, SPLASH_HORIZONTAL_REACH, SPLASH_RANGE_SQ,
+    SPLASH_VERTICAL_REACH, ThrowableItemProjectile, ThrowableProjectile, ViewVectorHitResult,
+    compute_margin, get_hit_result_on_view_vector, get_mob_arrow, get_weapon_holding_hand,
     spawn_projectile_from_rotation, spawn_throwable_item_projectile,
 };
 pub use pushing::{DefaultEntityPush, EntityPushSnapshot};
+pub use raid::{Raid, Raider, RaiderBase, Raids};
 pub use reference::EntityReference;
 pub(crate) use registry::SpawnRule;
 pub use registry::{ENTITIES, EntityLoadRequest, EntityRegistry, init_entities};
+pub(crate) use schooling_fish::{AbstractSchoolingFish, SchoolSpawnGroupData, SchoolingFishBase};
+pub use shoulder_riding_entity::ShoulderRidingBase;
+pub(crate) use shoulder_riding_entity::ShoulderRidingEntity;
+pub use skeleton::{AbstractSkeleton, SkeletonBase};
 pub(crate) use spawn::{
     AgeableMobGroupData, EntitySpawnError, EntitySpawnPlacement, EntitySpawnReason,
-    EntitySpawnRequest, SpawnGroupData, add_spawned_entity, apply_implicit_item_stack_components,
-    apply_item_stack_components, create_entity_instance, load_entity_recursive_owned, spawn_entity,
+    EntitySpawnRequest, SpawnGroupData, SpiderEffectsGroupData, ZombieGroupData,
+    add_spawned_entity, apply_implicit_item_stack_components, apply_item_stack_components,
+    create_entity_instance, create_spawned_entity, load_display_entity_recursive_owned,
+    load_entity_recursive_owned, spawn_entity,
 };
 pub(crate) use spawn_placements::SpawnPlacements;
+pub(crate) use spawn_util::{SpawnStrategy, SpawnUtil};
 pub(crate) use storage::{EntityStorage, EntityStorageAddResult};
 pub use synced_data::{EntitySyncedData, LivingEntitySyncedData};
+pub use tamable_animal::TamableAnimalBase;
+pub(crate) use tamable_animal::{TELEPORT_WHEN_DISTANCE_IS_SQ, TamableAnimal, runtime_random};
 pub(crate) use ticking::{snapshot_old_pos_and_rot_for_tick, tick_vehicle_passengers_if};
 pub use tracker::{EntityChangeSenders, EntityTracker};
+pub(crate) use water_animal::{
+    AgeableWaterCreature, WATER_ANIMAL_AMBIENT_SOUND_INTERVAL, WaterAnimal,
+    check_surface_water_spawn, water_creature_experience_reward,
+};
+pub use zombie::{Zombie, ZombieBase};
 
 #[cfg(test)]
 macro_rules! impl_test_downcast_type {
@@ -984,6 +1046,18 @@ pub(crate) fn start_riding_entities(
     passenger: &SharedEntity,
     entity_to_ride: &SharedEntity,
 ) -> bool {
+    start_riding_entities_with_force(passenger, entity_to_ride, false)
+}
+
+/// Starts `passenger` riding `entity_to_ride`; `force` skips the passenger's `can_ride` and the
+/// vehicle's `can_add_passenger` checks.
+pub(crate) fn start_riding_entities_with_force(
+    passenger: &SharedEntity,
+    entity_to_ride: &SharedEntity,
+    force: bool,
+) -> bool {
+    passenger.before_start_riding();
+    let entity_to_ride = &passenger.ride_target_for(entity_to_ride);
     if !entity_to_ride.could_accept_passenger() {
         return false;
     }
@@ -1004,8 +1078,9 @@ pub(crate) fn start_riding_entities(
         vehicle_entity = vehicle.vehicle();
     }
 
-    if !passenger.can_ride(entity_to_ride.as_ref())
-        || !entity_to_ride.can_add_passenger(passenger.as_ref())
+    if !force
+        && (!passenger.can_ride(entity_to_ride.as_ref())
+            || !entity_to_ride.can_add_passenger(passenger.as_ref()))
     {
         return false;
     }
@@ -1033,6 +1108,7 @@ pub(crate) fn change_entity_world(
         return None;
     }
 
+    let entity_id = entity.id();
     let source_world = entity.level()?;
     if source_world.domain() != teleport_transition.target_world.domain() {
         tracing::error!(
@@ -1043,6 +1119,14 @@ pub(crate) fn change_entity_world(
         );
         return None;
     }
+
+    // Gathered while the entity is alive: a moved non-player entity is removed and dropped
+    // before the spectators are teleported, which would kill their weak camera reference.
+    let spectators = if Arc::ptr_eq(&source_world, &teleport_transition.target_world) {
+        Vec::new()
+    } else {
+        spectators_of(entity_id, &source_world)
+    };
 
     let changed = if entity.as_player().is_some() {
         let Some(player) = source_world.players.get_by_entity_id(entity.id()) else {
@@ -1061,8 +1145,39 @@ pub(crate) fn change_entity_world(
     } else {
         change_non_player_entity_world(entity, teleport_transition)?
     };
+    teleport_spectators(spectators, &source_world, teleport_transition);
     changed.on_teleported();
     Some(changed)
+}
+
+/// Players of `world` whose camera is the entity `camera_id`.
+fn spectators_of(camera_id: i32, world: &Arc<World>) -> Vec<Arc<Player>> {
+    let mut spectators = Vec::new();
+    world.players.iter_players(|_, player| {
+        if player
+            .camera()
+            .is_some_and(|camera| camera.id() == camera_id)
+        {
+            spectators.push(Arc::clone(player));
+        }
+        true
+    });
+    spectators
+}
+
+/// Brings `spectators` along to the world their camera entity just changed to, then
+/// resets their cameras (vanilla `Entity.teleportSpectators`).
+fn teleport_spectators(
+    spectators: Vec<Arc<Player>>,
+    source_world: &Arc<World>,
+    teleport_transition: &TeleportTransition,
+) {
+    for spectator in spectators {
+        if let Some(entity) = source_world.get_entity_by_id(spectator.id()) {
+            change_entity_world(entity, teleport_transition);
+        }
+        spectator.set_camera(None);
+    }
 }
 
 fn change_non_player_entity_world(
@@ -1475,7 +1590,9 @@ pub(crate) fn entity_loot_ref<'a>(
         sheep_sheared: sheep.map(|(_, sheared)| sheared),
         fishing_hook_open_water: entity.fishing_hook_open_water(),
         chicken_variant: living_entity.and_then(LivingEntity::chicken_loot_variant),
+        frog_variant: living_entity.and_then(LivingEntity::frog_loot_variant),
         mooshroom_variant: living_entity.and_then(LivingEntity::mooshroom_loot_variant),
+        villager_variant: living_entity.and_then(LivingEntity::villager_loot_variant),
     }
 }
 

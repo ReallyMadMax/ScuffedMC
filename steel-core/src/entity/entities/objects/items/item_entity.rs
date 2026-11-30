@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::entity::damage::DamageSource;
 use crate::entity::{
     DEFAULT_AIR_DRAG, DefaultEntityPush, Entity, EntityBase, EntityBaseLoad, EntityBaseState,
-    EntityMovementEmission, EntitySyncedData, RemovalReason,
+    EntityMovementEmission, EntityReference, EntitySyncedData, RemovalReason, SharedEntity,
 };
 use crate::inventory::container::Container;
 use crate::physics::MoverType;
@@ -285,6 +285,14 @@ impl ItemEntity {
         self.item_state.lock().thrower
     }
 
+    /// Vanilla `ItemEntity.getOwner`: the live thrower, resolved in this item's domain.
+    #[must_use]
+    pub fn thrower_entity(&self) -> Option<SharedEntity> {
+        let thrower = self.get_thrower()?;
+        let world = self.level()?;
+        EntityReference::from_uuid(thrower).get_entity(&world)
+    }
+
     /// Sets the owner (the only entity that can pick up this item).
     ///
     /// Pass `None` to allow any player to pick it up.
@@ -530,6 +538,15 @@ impl DefaultEntityPush for ItemEntity {}
 impl Entity for ItemEntity {
     fn is_hard_collision_relevant(&self) -> bool {
         false
+    }
+
+    fn dampens_vibrations(&self) -> bool {
+        self.entity_data
+            .lock()
+            .item
+            .get()
+            .item()
+            .has_tag(&ItemTag::DAMPENS_VIBRATIONS)
     }
 
     fn as_default_entity_push(&self) -> Option<&dyn DefaultEntityPush> {

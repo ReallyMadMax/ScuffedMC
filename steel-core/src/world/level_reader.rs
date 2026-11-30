@@ -11,7 +11,7 @@ use steel_registry::blocks::shapes::SupportType;
 use steel_registry::fluid::FluidRef;
 use steel_registry::game_events::GameEventRef;
 use steel_registry::sound_event::SoundEventRef;
-use steel_utils::{BlockPos, BlockStateId, types::UpdateFlags};
+use steel_utils::{BlockPos, BlockStateId, SectionPos, types::UpdateFlags};
 
 use crate::block_entity::SharedBlockEntity;
 use crate::chunk::heightmap::HeightmapType;
@@ -32,6 +32,36 @@ pub trait LevelReader {
     )]
     fn get_block_entity(&self, pos: BlockPos) -> Option<SharedBlockEntity> {
         None
+    }
+
+    /// Whether the chunk holding `pos` is loaded (vanilla `LevelReader.hasChunkAt`).
+    ///
+    /// Views that only ever cover readable chunks keep the default.
+    #[expect(
+        unused_variables,
+        reason = "default trait implementation ignores position"
+    )]
+    fn has_chunk_at(&self, pos: BlockPos) -> bool {
+        true
+    }
+
+    /// Whether every chunk overlapping the block columns from `x0`, `z0` to `x1`, `z1`
+    /// is loaded (vanilla `LevelReader.hasChunksAt(int, int, int, int)`).
+    fn has_chunks_at(&self, x0: i32, z0: i32, x1: i32, z1: i32) -> bool {
+        let y = self.min_y();
+        let chunk_xs =
+            SectionPos::block_to_section_coord(x0)..=SectionPos::block_to_section_coord(x1);
+        chunk_xs.into_iter().all(|chunk_x| {
+            let chunk_zs =
+                SectionPos::block_to_section_coord(z0)..=SectionPos::block_to_section_coord(z1);
+            chunk_zs.into_iter().all(|chunk_z| {
+                self.has_chunk_at(BlockPos::new(
+                    SectionPos::section_to_block_coord(chunk_x, 0),
+                    y,
+                    SectionPos::section_to_block_coord(chunk_z, 0),
+                ))
+            })
+        })
     }
 
     /// Mirrors vanilla `BlockState.isFaceSturdy` with full-face support.
@@ -120,6 +150,23 @@ pub trait LevelReader {
     /// from the light-curved brightness at a position.
     fn pathfinding_cost_from_light_levels(&self, pos: BlockPos) -> f32 {
         self.light_level_dependent_magic_value(pos) - 0.5
+    }
+
+    /// Whether the sky is visible from `pos`, with the water above it up to sea level
+    /// counting as open: only light-blocking solids between break the view.
+    fn can_see_sky_from_below_water(&self, pos: BlockPos) -> bool {
+        let sea_level = self.sea_level();
+        if pos.y() >= sea_level {
+            return self.can_see_sky(pos);
+        }
+        let scan_point = BlockPos::new(pos.x(), sea_level, pos.z());
+        if !self.can_see_sky(scan_point) {
+            return false;
+        }
+        ((pos.y() + 1)..sea_level).all(|y| {
+            let state = self.get_block_state(BlockPos::new(pos.x(), y, pos.z()));
+            state.get_light_dampening() == 0 || state.get_block().config.liquid
+        })
     }
 }
 

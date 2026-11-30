@@ -31,6 +31,7 @@ fn cached_owner_pearl_impact_between_dimensions() {
 }
 
 fn assert_pearl_impact(owner_in_nether: bool, pearl_in_nether: bool, cached: bool) {
+    init_vanilla_registry();
     init_behaviors();
     init_entities();
     let overworld_fixture = fresh_test_world_in_domain("pearl_impact", "overworld");

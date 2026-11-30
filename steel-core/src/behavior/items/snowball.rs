@@ -6,6 +6,14 @@
 
 use std::sync::Arc;
 
+use glam::DVec3;
+use steel_registry::item_stack::ItemStack;
+use steel_utils::Direction;
+
+use super::{ProjectileItem, throwable_item_projectile};
+use crate::entity::SharedEntity;
+use crate::world::World;
+
 use steel_macros::item_behavior;
 use steel_protocol::packets::game::SoundSource;
 use steel_registry::{sound_events, vanilla_entities};
@@ -31,6 +39,10 @@ const THROW: ThrowParams = ThrowParams {
 pub struct SnowballItem;
 
 impl ItemBehavior for SnowballItem {
+    fn as_projectile_item(&self) -> Option<&dyn ProjectileItem> {
+        Some(self)
+    }
+
     fn use_item(&self, context: &mut UseItemContext) -> InteractionResult {
         let world = context.world;
         throw_item_projectile(context, &THROW, |spawn_pos| {
@@ -42,5 +54,25 @@ impl ItemBehavior for SnowballItem {
             )
         });
         InteractionResult::Success
+    }
+}
+
+impl ProjectileItem for SnowballItem {
+    fn as_projectile(
+        &self,
+        world: &Arc<World>,
+        position: DVec3,
+        stack: &ItemStack,
+        _direction: Direction,
+    ) -> SharedEntity {
+        throwable_item_projectile(
+            SnowballEntity::new(
+                &vanilla_entities::SNOWBALL,
+                next_entity_id(),
+                position,
+                Arc::downgrade(world),
+            ),
+            stack,
+        )
     }
 }

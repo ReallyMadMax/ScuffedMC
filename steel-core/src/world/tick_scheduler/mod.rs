@@ -345,6 +345,15 @@ impl ChunkTickContainer {
             .then(|| state.lists.block().has_tick(pos, block))
     }
 
+    pub(crate) fn live_block_ticks_matching(
+        &self,
+        predicate: impl FnMut(&BlockTick) -> bool,
+    ) -> Option<Vec<BlockTick>> {
+        let state = self.state.lock();
+        (state.lifecycle != ChunkTickContainerLifecycle::Finalized)
+            .then(|| state.lists.block().live_ticks_matching(predicate))
+    }
+
     pub(crate) fn has_fluid(&self, pos: BlockPos, fluid: FluidRef) -> Option<bool> {
         let state = self.state.lock();
         (state.lifecycle != ChunkTickContainerLifecycle::Finalized)

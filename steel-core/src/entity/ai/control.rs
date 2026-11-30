@@ -1,5 +1,20 @@
 //! Mob control state.
 
+mod cube_mob;
+mod fish;
+mod flying;
+mod ghast;
+mod smooth_swimming;
+#[cfg(test)]
+mod test_flyer;
+
+pub use cube_mob::CubeMobMoveControl;
+pub use fish::FishMoveControl;
+pub use flying::FlyingMoveControl;
+pub use ghast::GhastMoveControl;
+pub(crate) use ghast::face_movement_direction;
+pub use smooth_swimming::{SmoothSwimmingLookControl, SmoothSwimmingMoveControl};
+
 use glam::DVec3;
 use steel_math::wrap_degrees;
 
@@ -83,6 +98,13 @@ impl MoveControl {
         }
     }
 
+    /// Moves at `speed_modifier` without a new wanted position (vanilla
+    /// `CubeMobMoveControl.setWantedMovement`).
+    pub const fn set_wanted_movement(&mut self, speed_modifier: f64) {
+        self.speed_modifier = speed_modifier;
+        self.operation = MoveControlOperation::MoveTo;
+    }
+
     pub const fn strafe(&mut self, forward: f32, right: f32) {
         self.operation = MoveControlOperation::Strafe;
         self.strafe_forward = forward;
@@ -118,6 +140,12 @@ impl JumpControl {
 
     pub const fn jump(&mut self) {
         self.jump = true;
+    }
+
+    /// Whether a jump was asked for since the last tick (vanilla `RabbitJumpControl.wantJump`).
+    #[must_use]
+    pub const fn wants_jump(self) -> bool {
+        self.jump
     }
 
     pub const fn tick(&mut self) -> bool {

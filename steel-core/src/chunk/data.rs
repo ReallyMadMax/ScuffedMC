@@ -1543,6 +1543,7 @@ mod tests {
     fn dummy_factory_outcomes_keep_proto_and_full_stage_semantics() {
         init_vanilla_registry();
         init_behaviors();
+        init_block_entities();
         let proto = Chunk::new(
             Sections::from_owned(vec![ChunkSection::new_empty()].into_boxed_slice()),
             ChunkPos::new(0, 0),
@@ -1578,7 +1579,7 @@ mod tests {
                 .set_block_state_for_generation(
                     ChunkStatus::Empty,
                     unimplemented_pos,
-                    vanilla_blocks::COPPER_CHEST.default_state(),
+                    vanilla_blocks::COMMAND_BLOCK.default_state(),
                     UpdateFlags::UPDATE_NONE,
                 )
                 .is_some()

@@ -2,6 +2,7 @@ use super::super::{
     Compiler, TokenStream, ident, identifier,
     model::{
         CompileModifier, Condition, ContextFloatProvider, ContextIntProvider, Holder, HolderSet,
+        StewEffect,
     },
     quote,
 };
@@ -116,6 +117,30 @@ impl CompileModifier for SetEnchantments {
     }
 }
 
+/// Vanilla `CopyBlockState`: copies the named properties of the context block state
+/// into the item's `block_state` component.
+///
+/// Vanilla resolves the names against `block`'s state definition; vanilla data only
+/// names properties every block using the table shares, so Steel matches by name.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CopyState {
+    #[expect(
+        dead_code,
+        reason = "properties are matched by name on the context state"
+    )]
+    pub block: String,
+    pub properties: Vec<String>,
+    pub condition: Option<Holder<Condition>>,
+}
+
+impl CompileModifier for CopyState {
+    fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
+        let properties = &self.properties;
+        quote! { crate::loot::modifiers::copy_block_state(ctx, item, &[#(#properties),*]); }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CopyComponents {
@@ -127,27 +152,155 @@ pub struct CopyComponents {
 
 impl CompileModifier for CopyComponents {
     fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
+        const CUSTOM_NAME: &str = "minecraft:custom_name";
         let Self {
             source,
             include,
             exclude,
             ..
         } = self;
-        let only_name = include
+        if source != "block_entity" {
+            // TODO: Copy from entity sources (`this`, `attacking_entity`, ...) once loot
+            // contexts carry their collected components.
+            return Compiler::unsupported_modifier("minecraft:copy_components");
+        }
+        let exclude = exclude.as_deref().unwrap_or_default();
+        let copies_name = include
             .as_ref()
-            .is_some_and(|values| values.iter().all(|value| value == "minecraft:custom_name"));
-        if source != "block_entity" || !only_name {
-            // TODO: Collect and copy all supported source components with vanilla
-            // include/exclude filtering, including decorated-pot decorations.
-            Compiler::unsupported_modifier("minecraft:copy_components")
-        } else if include.as_ref().is_some_and(Vec::is_empty)
-            || exclude
-                .as_ref()
-                .is_some_and(|values| values.iter().any(|value| value == "minecraft:custom_name"))
-        {
-            quote! {}
+            .is_none_or(|values| values.iter().any(|value| value == CUSTOM_NAME))
+            && !exclude.iter().any(|value| value == CUSTOM_NAME);
+        let name = if copies_name {
+            quote! { crate::loot::modifiers::copy_block_entity_name(ctx, item); }
         } else {
-            quote! { crate::loot::modifiers::copy_block_entity_name(ctx, item)?; }
+            quote! {}
+        };
+        let others: Option<Vec<&String>> = include.as_ref().map(|values| {
+            values
+                .iter()
+                .filter(|value| *value != CUSTOM_NAME)
+                .collect()
+        });
+        if others.as_ref().is_some_and(Vec::is_empty) {
+            return name;
+        }
+        let identifiers = |values: &[&String]| {
+            values
+                .iter()
+                .map(|value| identifier(value))
+                .collect::<Vec<_>>()
+        };
+        let include = others.map_or_else(
+            || quote! { None },
+            |values| {
+                let values = identifiers(&values);
+                quote! { Some(&[#(#values),*]) }
+            },
+        );
+        let exclude = identifiers(&exclude.iter().collect::<Vec<_>>());
+        quote! {
+            #name
+            crate::loot::modifiers::copy_block_entity_components(ctx, item, #include, &[#(#exclude),*]);
+        }
+    }
+}
+
+/// Vanilla `minecraft:set_random_dyes`: blends this many random dye colors into the item.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetRandomDyes {
+    pub number_of_dyes: ContextIntProvider,
+    pub condition: Option<Holder<Condition>>,
+}
+
+impl CompileModifier for SetRandomDyes {
+    fn compile(&self, compiler: &mut Compiler) -> TokenStream {
+        let rolls = compiler.int_provider(&self.number_of_dyes);
+        quote! {
+            let rolls = #rolls;
+            crate::loot::modifiers::set_random_dyes(item, ctx.rng, rolls);
+        }
+    }
+}
+
+/// Vanilla `minecraft:set_random_potion`: a random potion from `options`, or from every
+/// registered potion.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetRandomPotion {
+    pub options: Option<HolderSet>,
+    pub condition: Option<Holder<Condition>>,
+}
+
+impl CompileModifier for SetRandomPotion {
+    fn compile(&self, _compiler: &mut Compiler) -> TokenStream {
+        let options = match &self.options {
+            None => {
+                quote! { REGISTRY.potions.iter().map(|(_, potion)| potion).collect::<Vec<_>>() }
+            }
+            Some(HolderSet::Single(key)) if key.starts_with('#') => {
+                let tag = identifier(&key[1..]);
+                quote! { REGISTRY.potions.get_tag(&#tag).unwrap_or_default() }
+            }
+            Some(HolderSet::Single(key)) => {
+                let key = ident(key);
+                quote! { vec![&steel_registry::vanilla_potions::#key] }
+            }
+            Some(HolderSet::List(keys)) => {
+                let keys = keys.iter().map(|key| {
+                    let key = ident(key);
+                    quote! { &steel_registry::vanilla_potions::#key }
+                });
+                quote! { vec![#(#keys),*] }
+            }
+        };
+        quote! {
+            let options = #options;
+            crate::loot::modifiers::set_random_potion(item, ctx.rng, &options);
+        }
+    }
+}
+
+/// Vanilla `minecraft:set_stew_effect`: adds one of the effects to a suspicious stew.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetStewEffect {
+    #[serde(default)]
+    pub effects: Vec<StewEffect>,
+    pub condition: Option<Holder<Condition>>,
+}
+
+impl CompileModifier for SetStewEffect {
+    fn compile(&self, compiler: &mut Compiler) -> TokenStream {
+        if self.effects.is_empty() {
+            return TokenStream::new();
+        }
+        let count = self.effects.len() as i32;
+        let last = self.effects.len() - 1;
+        let arms = self
+            .effects
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let effect = ident(&entry.effect);
+                let duration = compiler.int_provider(&entry.duration);
+                // Only the picked entry's duration is evaluated, as in vanilla.
+                let pattern = if index == last {
+                    quote! { _ }
+                } else {
+                    let index = index as i32;
+                    quote! { #index }
+                };
+                quote! { #pattern => (&steel_registry::vanilla_mob_effects::#effect, #duration) }
+            })
+            .collect::<Vec<_>>();
+        quote! {
+            if item.is(&vanilla_items::SUSPICIOUS_STEW) {
+                let index = ctx.rng.next_i32_bounded(#count);
+                let (effect, duration) = match index {
+                    #(#arms,)*
+                };
+                crate::loot::modifiers::add_stew_effect(item, effect, duration);
+            }
         }
     }
 }

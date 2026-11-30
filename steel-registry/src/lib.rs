@@ -41,6 +41,7 @@ pub mod dialog;
 pub mod dimension_type;
 pub mod dye_color;
 pub mod enchantment;
+pub mod enchantment_provider;
 pub use enchantment::effect as enchantment_effect;
 pub mod entity_data;
 pub mod entity_type;
@@ -60,9 +61,11 @@ pub mod item_stack_template;
 pub mod items;
 pub mod jukebox_song;
 mod macros;
+pub mod map_color;
 pub mod map_decoration_type;
 pub mod menu_type;
 pub mod mob_effect;
+pub mod mob_spawn_settings;
 pub use mob_effect::instance as mob_effect_instance;
 pub mod painting_variant;
 pub mod particle_type;
@@ -79,6 +82,7 @@ pub use registry::reference as registry_reference;
 pub use registry::*;
 pub mod resolvable_profile;
 pub mod sound_event;
+pub mod spawn_data;
 pub mod stat;
 pub mod steel_ticket_types;
 pub mod structure;
@@ -86,8 +90,11 @@ pub use structure::processor as structure_processor;
 pub use structure::set as structure_set;
 pub use structure::template_pool;
 pub mod advancement;
+pub mod sulfur_cube_archetype;
 pub mod ticket_type;
 pub mod timeline;
+pub mod trading;
+pub mod trial_spawner;
 pub mod trim_material;
 pub mod trim_pattern;
 pub mod vanilla_ticket_types;
@@ -244,6 +251,11 @@ pub mod vanilla_position_source_types;
 
 #[expect(warnings)]
 #[rustfmt::skip]
+#[path = "generated/vanilla_slot_display_types.rs"]
+pub mod vanilla_slot_display_types;
+
+#[expect(warnings)]
+#[rustfmt::skip]
 #[path = "generated/vanilla_villager_types.rs"]
 pub mod vanilla_villager_types;
 
@@ -276,6 +288,11 @@ pub mod vanilla_damage_type_tags;
 #[rustfmt::skip]
 #[path = "generated/vanilla_jukebox_songs.rs"]
 pub mod vanilla_jukebox_songs;
+
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/vanilla_trial_spawner_configs.rs"]
+pub mod vanilla_trial_spawner_configs;
 
 #[expect(warnings)]
 #[rustfmt::skip]
@@ -316,6 +333,11 @@ pub mod vanilla_potions;
 #[rustfmt::skip]
 #[path = "generated/vanilla_zombie_nautilus_variants.rs"]
 pub mod vanilla_zombie_nautilus_variants;
+
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/vanilla_sulfur_cube_archetypes.rs"]
+pub mod vanilla_sulfur_cube_archetypes;
 
 #[expect(warnings)]
 #[rustfmt::skip]
@@ -376,6 +398,11 @@ pub mod vanilla_potion_tags;
 #[path = "generated/vanilla_enchantments.rs"]
 pub mod vanilla_enchantments;
 
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/vanilla_enchantment_providers.rs"]
+pub mod vanilla_enchantment_providers;
+
 #[allow(warnings)]
 #[rustfmt::skip]
 #[path = "generated/vanilla_instrument_tags.rs"]
@@ -413,6 +440,11 @@ pub mod vanilla_game_events;
 
 #[expect(warnings)]
 #[rustfmt::skip]
+#[path = "generated/vanilla_game_event_tags.rs"]
+pub mod vanilla_game_event_tags;
+
+#[expect(warnings)]
+#[rustfmt::skip]
 #[path = "generated/vanilla_level_events.rs"]
 pub mod level_events;
 
@@ -435,6 +467,11 @@ pub mod vanilla_structures;
 #[rustfmt::skip]
 #[path = "generated/vanilla_structure_tags.rs"]
 pub mod vanilla_structure_tags;
+
+#[expect(warnings)]
+#[rustfmt::skip]
+#[path = "generated/vanilla_feature_tags.rs"]
+pub mod vanilla_feature_tags;
 
 #[expect(warnings)]
 #[rustfmt::skip]

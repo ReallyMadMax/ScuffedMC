@@ -14,7 +14,19 @@ use steel_registry::{
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, BlockStateId};
 
-use crate::entity::Entity;
+use std::sync::Arc;
+
+use glam::DVec3;
+use steel_math::vector;
+use steel_registry::{level_events, vanilla_entities};
+use steel_utils::Direction;
+
+use super::{DispenseConfig, ProjectileItem, charge_direction, charge_dispense_config};
+use crate::entity::entities::SmallFireballEntity;
+use crate::entity::{
+    AbstractHurtingProjectile as _, Entity, Fireball as _, SharedEntity, next_entity_id,
+};
+use crate::world::World;
 use crate::world::game_event::GameEventContext;
 
 /// Behavior for flint and steel items.
@@ -79,6 +91,10 @@ impl ItemBehavior for FlintAndSteelItem {
 pub struct FireChargeItem;
 
 impl ItemBehavior for FireChargeItem {
+    fn as_projectile_item(&self) -> Option<&dyn ProjectileItem> {
+        Some(self)
+    }
+
     fn use_on(&self, context: &mut UseOnContext) -> InteractionResult {
         let click_pos = context.hit_result.block_pos;
         let clicked_state = context.world.get_block_state(click_pos);
@@ -122,6 +138,34 @@ impl ItemBehavior for FireChargeItem {
         context.inv.with_item(ItemStack::shrink_one);
 
         InteractionResult::Success
+    }
+}
+
+impl ProjectileItem for FireChargeItem {
+    fn as_projectile(
+        &self,
+        world: &Arc<World>,
+        position: DVec3,
+        stack: &ItemStack,
+        direction: Direction,
+    ) -> SharedEntity {
+        let fireball = SmallFireballEntity::new(
+            &vanilla_entities::SMALL_FIREBALL,
+            next_entity_id(),
+            position,
+            Arc::downgrade(world),
+        );
+        // Vanilla `AbstractHurtingProjectile.assignDirectionalMovement`.
+        fireball.set_velocity(
+            vector::normalize(charge_direction(direction)) * fireball.acceleration_power(),
+        );
+        fireball.mark_velocity_sync();
+        fireball.set_item_clamped(stack.clone());
+        Arc::new(fireball)
+    }
+
+    fn dispense_config(&self) -> DispenseConfig {
+        charge_dispense_config(level_events::SOUND_BLAZE_FIREBALL)
     }
 }
 
