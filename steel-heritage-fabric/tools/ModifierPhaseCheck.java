@@ -12,6 +12,16 @@ public final class ModifierPhaseCheck {
     public static void main(String[] args){
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
+        for(int duration:new int[]{80,120,800}){
+            double previous=0;
+            for(int frame=0;frame<=duration;frame++){
+                double t=WandVolume.sustainedTime(frame,duration);
+                if(t<previous || t>1 || (frame>=9 && frame<=duration-9 && (t<.35 || t>.65)))
+                    throw new AssertionError("Lingering formation phase "+frame+" / "+duration);
+                previous=t;
+            }
+            if(previous!=1)throw new AssertionError("Lingering expiration");
+        }
         for(var rune:Rune.values()){
             var spell=new SpellMotion(2.5f,1,1.25f,1,1,Set.of(rune.name()));
             for(var phase:new Phase[]{Phase.CAST,Phase.SELF,Phase.HIT,Phase.BURST}){
@@ -24,6 +34,12 @@ public final class ModifierPhaseCheck {
                 if((layer.ticks>0)!=visible)throw new AssertionError(rune+" "+phase);
             }
         }
+        var shield=new SpellMotion(3.75f,1,1,1,1,Set.of("Barrier","Size","Power"));
+        var support=new SpellMotion(2.5f,1,1,1,1,Set.of("Mend","Wall"));
+        if(new ModifierMotion(shield,Phase.UTILITY).ticks!=0 ||
+                new ModifierMotion(shield,Phase.BURST).ticks==0 ||
+                new ModifierMotion(support,Phase.UTILITY).ticks==0)
+            throw new AssertionError("Utility glyphs and damaging bursts must stay separate");
         for(String event:new String[]{"trail","bounce","power","pierce","relay","split","echo"}){
             for(Vec3 axis:new Vec3[]{new Vec3(0,1,0),new Vec3(0,0,1),new Vec3(-1,0,0)}){
                 var frame=new ElementFusionCheck.Sample();

@@ -14,10 +14,30 @@ import steel.heritage.WandEffects.Tone;
 final class WandSound {
     private static final Map<String,SoundEvent> events=new HashMap<>();
 
-    private static void play(Vec3 at,String key,float gain,float pitch){
-        var event=events.computeIfAbsent(key,k->SoundEvent.createVariableRangeEvent(
+    private static SoundEvent event(String key){
+        return events.computeIfAbsent(key,k->SoundEvent.createVariableRangeEvent(
                 Identifier.parse("steel_heritage:wand."+k)));
-        AbilitySound.play(at,2,event,SoundSource.PLAYERS,gain,pitch);
+    }
+
+    static AbilitySound fieldBed(Vec3 at){
+        return AbilitySound.loop(at,event("field.bed"),.115f);
+    }
+
+    static void pulse(Vec3 at){
+        play(at,"field.pulse",.25f,1);
+    }
+
+    static void release(Vec3 at){
+        play(at,"field.release",.26f,1);
+    }
+
+    // One second of ambience per server pulse. These spells have no client expiry packet.
+    static void beat(Vec3 at){
+        play(at,"field.beat",.23f,1);
+    }
+
+    private static void play(Vec3 at,String key,float gain,float pitch){
+        AbilitySound.play(at,2,event(key),SoundSource.PLAYERS,gain,pitch);
     }
 
     private static void elements(Vec3 at,Tone[] tones,String stage,float gain,float pitch){
@@ -28,7 +48,7 @@ final class WandSound {
     }
 
     static void launch(Vec3 at,Tone[] tones,SpellMotion spell){
-        elements(at,tones,"launch.",spell.has("Channel")?.16f:.57f,Math.clamp(.9f+.09f*spell.speed(),.85f,1.35f));
+        elements(at,tones,"launch.",spell.has("Channel")?.16f:spell.has("Excavation")?.38f:.57f,Math.clamp(.9f+.09f*spell.speed(),.85f,1.35f));
     }
 
     static void trigger(Vec3 at,String event){
@@ -38,6 +58,8 @@ final class WandSound {
     static void impact(Vec3 at,Tone[] tones,SpellMotion spell,ElementFusion fusion){
         float pitch=(fusion==null?1:fusion.pitch())*Math.clamp(1.12f-.048f*spell.radius(),.72f,1.08f);
         float gain=fusion==null?.83f*Math.min(1,spell.force()):fusion.gain();
+        // Keep the actual block material audible underneath the spell.
+        if(spell.has("Excavation"))gain*=.18f;
         elements(at,tones,"impact.",gain,pitch);
         // Play at most one accent. Excavation's server cue depends on actual block breaks.
         String accent=accent(spell);

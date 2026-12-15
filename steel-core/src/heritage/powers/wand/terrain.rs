@@ -23,6 +23,12 @@ const MAX_ACTIVE: usize = 1024;
 const MAX_RADIUS: f64 = 8.;
 const MAX_SPAN: i32 = 48;
 
+enum Placement {
+    SelfCast,
+    Impact,
+    Escort,
+}
+
 struct Tile {
     world: Weak<World>,
     owner: Uuid,
@@ -36,7 +42,32 @@ struct Cover {
     deadline: u64,
 }
 #[derive(Default)]
-pub(super) struct Terrain(SyncMutex<Vec<Tile>>);
+pub(super) struct Terrain(SyncMutex<Vec<Tile>>, SyncMutex<Vec<Crack>>);
+struct Crack {
+    world: Weak<World>,
+    pos: BlockPos,
+    state: BlockStateId,
+    id: i32,
+    damage: f32,
+    until: u64,
+}
+const GLASS_HP: f32 = 9.;
+const REPAIR_DELAY: u64 = 10 * SECOND;
+const MAX_CRACKS: usize = 2048;
+
+fn cover_edge(spell: &Spell, defense: &[Element]) -> f64 {
+    // Ice panels temper fire even though Fire beats Ice in direct duels.
+    let mut edge = spell.edge(defense);
+    for &a in &spell.elements {
+        for &b in defense {
+            if a == Element::Fire && b == Element::Ice {
+                edge -= 2. * f64::from(a.matchup(b))
+                    / (100. * (spell.elements.len() * defense.len()) as f64);
+            }
+        }
+    }
+    edge
+}
 
 fn permitted(p: &Player, w: &World, pos: BlockPos) -> bool {
     w.is_in_world_bounds(pos)
@@ -51,7 +82,7 @@ fn set(w: &Arc<World>, pos: BlockPos, old: BlockStateId, state: BlockStateId) ->
     w.set_block_if_unchanged(pos, old, state, UpdateFlags::UPDATE_ALL)
         == ConditionalBlockSetResult::Changed
 }
-fn glass(e: Element) -> BlockRef {
+fn glass(e: Element, partner: Element) -> BlockRef {
     use Element::*;
     match e {
         Fire => &b::ORANGE_STAINED_GLASS,
@@ -59,13 +90,15 @@ fn glass(e: Element) -> BlockRef {
         Ice => &b::LIGHT_BLUE_STAINED_GLASS,
         Earth => &b::BROWN_STAINED_GLASS,
         Lightning => &b::YELLOW_STAINED_GLASS,
-        Air => &b::WHITE_STAINED_GLASS,
-        Nature => &b::GREEN_STAINED_GLASS,
-        Venom => &b::LIME_STAINED_GLASS,
-        Void => &b::PURPLE_STAINED_GLASS,
-        Cosmic => &b::MAGENTA_STAINED_GLASS,
-        Dark => &b::BLACK_STAINED_GLASS,
-        Divine | Light => &b::GLASS,
+        // Keep close hues distinct when two crystals would share a dye.
+        Air if partner == Light => &b::LIGHT_BLUE_STAINED_GLASS,
+        Nature if partner == Venom => &b::GREEN_STAINED_GLASS,
+        Dark if partner == Cosmic => &b::BLACK_STAINED_GLASS,
+        Air | Light => &b::WHITE_STAINED_GLASS,
+        Nature | Venom => &b::LIME_STAINED_GLASS,
+        Void => &b::MAGENTA_STAINED_GLASS,
+        Cosmic | Dark => &b::PURPLE_STAINED_GLASS,
+        Divine => &b::YELLOW_STAINED_GLASS,
     }
 }
 pub(super) fn smelt(stack: &mut ItemStack) -> bool {
@@ -121,24 +154,149 @@ impl super::Wands {
 }
 const COVER_TICKS: u64 = 12 * SECOND;
 impl Terrain {
-    // Only temporary Wall/Dome panels have elemental durability. The current
-    // bolt always collides, even when it expends the last tick of a panel.
-    pub(super) fn strike(&self, world: &Arc<World>, pos: BlockPos, spell: &Spell, now: u64) {
-        let mut tiles = self.0.lock();
-        let Some(tile) = tiles
-            .iter_mut()
-            .find(|t| t.pos == pos && t.world.ptr_eq(&Arc::downgrade(world)))
-        else {
+    pub(super) fn strike(
+        &self,
+        caster: &Player,
+        world: &Arc<World>,
+        (center, impact): (BlockPos, DVec3),
+        spell: &Spell,
+        strength: f32,
+        now: u64,
+    ) {
+        use rustc_hash::FxHashSet;
+        use steel_registry::{TaggedRegistryExt, vanilla_block_tags::BlockTag};
+        let damage = spell.damage() * strength;
+        if spell.has(Mercy) || damage <= 0. {
+            return;
+        }
+        let glass = |pos| {
+            if !world.is_loaded(pos) {
+                return None;
+            }
+            let state = world.get_block_state(pos);
+            let block = state.get_block();
+            ([BlockTag::C_GLASS_BLOCKS, BlockTag::C_GLASS_PANES]
+                .iter()
+                .any(|tag| REGISTRY.blocks.is_in_tag(block, tag))
+                && permitted(caster, world, pos))
+            .then_some(state)
+        };
+        let Some(state) = glass(center) else {
             return;
         };
-        if let Some(cover) = &tile.cover
+        // Traverse the connected surface before breaking any of it. Edge
+        // neighbors let the wave follow a stair-stepped dome without jumping
+        // a gap into a separate window. Each panel is charged just once.
+        let radius = spell.radius().min(MAX_RADIUS);
+        let mut seen = FxHashSet::default();
+        seen.insert(center);
+        let mut panels = vec![(center, state, 1.)];
+        let mut cursor = 0;
+        'spread: while cursor < panels.len() {
+            let origin = panels[cursor].0;
+            cursor += 1;
+            for x in -1i32..=1 {
+                for y in -1i32..=1 {
+                    for z in -1i32..=1 {
+                        if x.abs() + y.abs() + z.abs() > 2 {
+                            continue;
+                        }
+                        let pos = origin.offset(x, y, z);
+                        if !seen.insert(pos) {
+                            continue;
+                        }
+                        let distance = impact.distance(pos.get_center());
+                        if distance < radius
+                            && let Some(state) = glass(pos)
+                        {
+                            panels.push((pos, state, 1. - distance / radius));
+                            if panels.len() == MAX_EDITS {
+                                break 'spread;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (pos, state, weight) in panels {
+            self.damage_glass(world, (pos, state), spell, damage, weight, now);
+        }
+    }
+
+    fn damage_glass(
+        &self,
+        world: &Arc<World>,
+        (pos, state): (BlockPos, BlockStateId),
+        spell: &Spell,
+        base: f32,
+        weight: f64,
+        now: u64,
+    ) {
+        let key = Arc::downgrade(world);
+        let mut edge = 0.;
+        if let Some(tile) = self
+            .0
+            .lock()
+            .iter_mut()
+            .find(|t| t.pos == pos && t.state == state && t.world.ptr_eq(&key))
+            && let Some(cover) = &tile.cover
             && tile.until > now
         {
-            let change = (-spell.edge(&cover.elements) * COVER_TICKS as f64).round() as i64;
+            edge = cover_edge(spell, &cover.elements);
+            let change = (-edge * weight * COVER_TICKS as f64).round() as i64;
             tile.until = tile
                 .until
                 .saturating_add_signed(change)
                 .clamp(now, cover.deadline);
+        }
+        let damage = base * weight as f32 * (1. + edge as f32);
+        if damage <= 0. {
+            return;
+        }
+        let mut cracks = self.1.lock();
+        let index = if let Some(i) = cracks
+            .iter()
+            .position(|c| c.pos == pos && c.world.ptr_eq(&key))
+        {
+            i
+        } else {
+            if cracks.len() >= MAX_CRACKS {
+                return;
+            }
+            cracks.push(Crack {
+                world: key,
+                pos,
+                state,
+                id: crate::entity::next_entity_id(),
+                damage: 0.,
+                until: now,
+            });
+            cracks.len() - 1
+        };
+        let crack = &mut cracks[index];
+        if crack.state != state || crack.until <= now {
+            crack.damage = 0.;
+            crack.state = state;
+        }
+        crack.damage += damage;
+        crack.until = now + REPAIR_DELAY;
+        let id = crack.id;
+        let progress = crack.damage / GLASS_HP;
+        if progress >= 1. {
+            cracks.swap_remove(index);
+        }
+        drop(cracks);
+        if progress < 1. {
+            world.broadcast_block_destruction(id, pos, (progress * 10.) as i32);
+        } else {
+            world.broadcast_block_destruction(id, pos, -1);
+            let replacement = crate::fluid::fluid_state_to_block(state.get_fluid_state());
+            if set(world, pos, state, replacement) {
+                self.0
+                    .lock()
+                    .retain(|t| t.pos != pos || !t.world.ptr_eq(&Arc::downgrade(world)));
+                world.destroy_block_effect(pos, u32::from(state.0), None);
+            }
         }
     }
 
@@ -165,6 +323,18 @@ impl Terrain {
             false
         });
         self.0.lock().append(&mut tiles);
+        let mut cracks = std::mem::take(&mut *self.1.lock());
+        cracks.retain(|c| {
+            let Some(world) = c.world.upgrade() else {
+                return false;
+            };
+            if c.until > now && world.is_loaded(c.pos) && world.get_block_state(c.pos) == c.state {
+                return true;
+            }
+            world.broadcast_block_destruction(c.id, c.pos, -1);
+            false
+        });
+        self.1.lock().append(&mut cracks);
     }
     pub(super) fn apply(
         &self,
@@ -188,7 +358,9 @@ impl Terrain {
         if !permitted(p, w, center) {
             return;
         }
-        // One spatial cue per impact, even if an entire vein breaks at once.
+        // Area is nearest-first. Keep the central break and one outer crunch for large hits.
+        let mut first_break = None;
+        let mut last_break = None;
         let mut broken = 0_u32;
         let mut terrain_sound = None;
         let mut smelted = false;
@@ -284,8 +456,16 @@ impl Terrain {
                             }
                         },
                     );
-                    broken += u32::from(mined);
-                    (mined, &sounds::ENTITY_GENERIC_EXPLODE)
+                    if mined {
+                        left -= 1;
+                        if block != &b::FIRE && block != &b::SOUL_FIRE {
+                            broken += 1;
+                            let sample = (pos, block.config.sound_type);
+                            first_break.get_or_insert(sample);
+                            last_break = Some(sample);
+                        }
+                    }
+                    continue;
                 } else {
                     continue;
                 };
@@ -316,27 +496,52 @@ impl Terrain {
                 }
             }
         }
-        if broken > 0 {
+        if let Some((pos, material)) = first_break {
             let weight = (broken as f32).log2().min(6.) / 6.;
+            let volume = (material.volume + 1.) * 0.5;
             w.play_block_sound(
-                &sounds::ENTITY_GENERIC_EXPLODE,
-                center,
-                0.55 + weight * 0.4,
-                1.25 - weight * 0.45,
+                material.break_sound,
+                pos,
+                volume * (0.8 + 0.65 * weight),
+                material.pitch * (0.8 - 0.22 * weight),
                 None,
             );
+            if broken >= 5
+                && let Some((edge, outer)) = last_break
+            {
+                w.play_block_sound(
+                    outer.break_sound,
+                    edge,
+                    (outer.volume + 1.) * 0.4 * weight,
+                    outer.pitch,
+                    None,
+                );
+            }
         } else if let Some(sound) = terrain_sound {
             w.play_block_sound(sound, center, 0.75, 1.05, None);
         }
         if smelted {
             w.play_block_sound(&sounds::BLOCK_FIRE_EXTINGUISH, center, 0.38, 1.35, None);
         }
-        self.construct(p, w, s, (at, dir), now, left, false);
+        let source = if impact.self_cast {
+            Placement::SelfCast
+        } else {
+            Placement::Impact
+        };
+        self.construct(p, w, s, (at, dir), now, left, source);
     }
 
     pub(super) fn deploy(&self, p: &Arc<Player>, w: &Arc<World>, s: &Spell, dir: DVec3, now: u64) {
         if p.get_abilities().may_build {
-            self.construct(p, w, s, (p.position(), dir), now, MAX_EDITS, true);
+            self.construct(
+                p,
+                w,
+                s,
+                (p.position(), dir),
+                now,
+                MAX_EDITS,
+                Placement::Escort,
+            );
         }
     }
 
@@ -348,8 +553,9 @@ impl Terrain {
         placement: (DVec3, DVec3),
         now: u64,
         mut left: usize,
-        escort: bool,
+        source: Placement,
     ) {
+        let escort = matches!(source, Placement::Escort);
         let (at, dir) = placement;
         let facing = if dir.x.abs().max(dir.z.abs()) < 1e-8 {
             p.direction_yaw()
@@ -371,7 +577,17 @@ impl Terrain {
                 deadline: now + COVER_TICKS + COVER_TICKS * super::affinity::MAJOR as u64 / 100,
             })
         });
-        let mut build = |r: Rune, pos: BlockPos, seconds: f64| {
+        // Use local coordinates so holes, terrain and rotation never shift
+        // the two-color pattern. Both colors retain the full cover affinity.
+        let slot = s.left_target();
+        let primary = s.elements[slot];
+        let secondary = if s.elements.len() == 2 {
+            s.elements[1 - slot]
+        } else {
+            primary
+        };
+        let palette = [glass(primary, secondary), glass(secondary, primary)];
+        let mut build = |r: Rune, pos: BlockPos, seconds: f64, alternate: bool| {
             if left == 0 || !permitted(p, w, pos) {
                 return;
             }
@@ -398,7 +614,7 @@ impl Terrain {
                     .default_state()
                     .set_value(&BlockStateProperties::HORIZONTAL_FACING, facing)
             } else {
-                glass(s.elements[s.left_target()]).default_state()
+                palette[usize::from(alternate)].default_state()
             };
             let payment = if permanent && !p.has_infinite_materials() {
                 let mut inv = p.inventory.lock();
@@ -444,14 +660,15 @@ impl Terrain {
             {
                 continue;
             }
-            // Keep a defender's panel ahead of its hitbox and leave the rear open.
-            let origin = if escort && r == Wall {
-                origin.offset(dx * 5, 0, dz * 5)
-            } else {
-                origin
+            // Anchor at the feet even when the cast effect is half a block higher.
+            let origin = match (&source, r) {
+                (Placement::SelfCast, Wall) => p.block_position().offset(dx, 0, dz),
+                (Placement::SelfCast, Dome) => p.block_position(),
+                (Placement::Escort, Wall) => origin.offset(dx * 5, 0, dz * 5),
+                _ => origin,
             };
             if r == Illumination {
-                build(r, origin, s.stat(r));
+                build(r, origin, s.stat(r), false);
                 continue;
             }
             let size = (s.stat(r).round() as i32).clamp(1, MAX_SPAN);
@@ -461,7 +678,12 @@ impl Terrain {
                 COVER_TICKS as f64 / SECOND as f64
             };
             let mut place = |x: i32, y: i32, z: i32| {
-                build(r, origin.offset(x * dz + z * dx, y, z * dz - x * dx), life)
+                build(
+                    r,
+                    origin.offset(x * dz + z * dx, y, z * dz - x * dx),
+                    life,
+                    (x + y + z) & 1 != 0,
+                )
             };
             match r {
                 Wall => {

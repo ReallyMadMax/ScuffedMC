@@ -10,6 +10,14 @@ use Element::{
 pub(super) const BUFF_TICKS: i32 = 160;
 pub(super) const DEBUFF_TICKS: i32 = 60;
 
+#[derive(Clone, Copy)]
+pub(super) enum ImpactMode {
+    Normal,
+    DamageOnly,
+    Pulse,
+    Lingering { id: u64, ticks: u64 },
+}
+
 impl Spell {
     pub(super) fn duration(&self, base: i32) -> i32 {
         let extra =
@@ -116,12 +124,30 @@ impl Spell {
         strength: f32,
         direct: Option<i32>,
     ) {
+        self.impact_fx(w, at, hit, strength, direct, ImpactMode::Normal);
+    }
+
+    fn impact_fx(
+        &self,
+        w: &World,
+        at: DVec3,
+        hit: ImpactDirection,
+        strength: f32,
+        direct: Option<i32>,
+        mode: ImpactMode,
+    ) {
         let mut cue = self.visual_cue("burst", at, hit.travel, strength);
         if let Some(id) = direct {
             // Player hits are paired with a mitigation cue instead of a block face.
             cue.push_str(&format!(" {id}"));
         } else if let Some(face) = hit.face {
             cue.push_str(&format!(" face={}", face.as_str()));
+        }
+        if let ImpactMode::Lingering { id, ticks } = mode {
+            if direct.is_none() && hit.face.is_none() {
+                cue.push_str(" -");
+            }
+            cue.push_str(&format!(" {id} {ticks}"));
         }
         for viewer in allies(w, at, super::FX_RADIUS) {
             viewer.send_packet(super::message(&cue));
@@ -136,7 +162,7 @@ impl Spell {
         strength: f32,
         dir: ImpactDirection,
     ) {
-        self.apply_impact(p, w, at, strength, dir, None, true);
+        self.apply_impact(p, w, at, strength, dir, None, ImpactMode::Pulse);
     }
 
     pub(super) fn impact(
@@ -148,10 +174,58 @@ impl Spell {
         hit_dir: ImpactDirection,
         direct: Option<i32>,
     ) {
-        self.apply_impact(p, w, at, strength, hit_dir, direct, false);
+        self.apply_impact(p, w, at, strength, hit_dir, direct, ImpactMode::Normal);
     }
 
-    fn apply_impact(
+    fn utility_cast(&self, hit: ImpactDirection) -> bool {
+        use Rune::*;
+        self.has(Mercy)
+            || hit.self_cast
+                && (self.personal_guard()
+                    || self.runes.iter().any(|r| {
+                        matches!(
+                            r,
+                            Sanctuary
+                                | Purification
+                                | Ward
+                                | Magnet
+                                | Cleanse
+                                | Mend
+                                | Harvest
+                                | Dash
+                                | Blink
+                                | Ascension
+                                | Glide
+                                | Grapple
+                                | Recoil
+                                | Exchange
+                                | Recall
+                                | Excavation
+                                | Cultivation
+                                | Irrigation
+                                | Transmutation
+                                | Smelting
+                                | Illumination
+                                | Absorption
+                                | Familiar
+                                | Sentinel
+                                | Swarm
+                                | Decoy
+                                | Possession
+                                | Resurrection
+                                | Totem
+                                | Wall
+                                | Bridge
+                                | Pillar
+                                | Dome
+                                | Staircase
+                                | Platform
+                                | Cage
+                        )
+                    }))
+    }
+
+    pub(super) fn apply_impact(
         &self,
         p: &Arc<Player>,
         w: &World,
@@ -159,9 +233,12 @@ impl Spell {
         strength: f32,
         hit_dir: ImpactDirection,
         direct: Option<i32>,
-        pulse: bool,
+        mode: ImpactMode,
     ) {
-        self.burst_fx(w, at, hit_dir, strength, direct);
+        let utility = self.utility_cast(hit_dir);
+        if !utility {
+            self.impact_fx(w, at, hit_dir, strength, direct, mode);
+        }
         let r = self.radius();
         if self.has(Rune::Magnet) {
             shared::magnet(p, w, at, self.magnet_radius());
@@ -174,10 +251,37 @@ impl Spell {
                 self.bless(&ally, strength, ally.position().distance(at));
             }
         }
+        // Self-casts still apply ordinary elemental splash. Use the actual
+        // hit result, including PvP, visibility and immunity checks.
+        let damaged = self.damage_area(p, w, at, strength, direct, mode);
+        if utility {
+            if damaged {
+                self.impact_fx(w, at, hit_dir, strength, direct, mode);
+            } else {
+                self.fx(w, "utility", at, hit_dir.travel, strength);
+            }
+        }
+    }
+
+    // Lingering rechecks occupants without replaying the impact or applying
+    // launch impulses, buffs, status timers or terrain changes every half second.
+    pub(super) fn damage_area(
+        &self,
+        p: &Arc<Player>,
+        w: &World,
+        at: DVec3,
+        strength: f32,
+        direct: Option<i32>,
+        mode: ImpactMode,
+    ) -> bool {
+        let r = self.radius();
+        let damage_only = matches!(mode, ImpactMode::DamageOnly);
+        let pulse = damage_only || matches!(mode, ImpactMode::Pulse);
         if self.has(Rune::Mercy) {
-            return;
+            return false;
         }
 
+        let mut damaged = false;
         let storm = self.contains(Water) && self.contains(Lightning);
         let reach = if storm { r * 1.75 } else { r };
         for enemy in spell_targets(w, p, at, reach + 2.) {
@@ -193,7 +297,7 @@ impl Spell {
                 continue;
             }
 
-            if storm {
+            if storm && !damage_only {
                 self.fx(w, "arc", at, center - at, strength);
             }
             let damage: f32 = (0..self.elements.len())
@@ -203,8 +307,13 @@ impl Spell {
             if !self.spell_hit(p, w, enemy.as_ref(), damage * strength, pulse) {
                 continue;
             }
+            damaged = true;
+            if damage_only {
+                continue;
+            }
             self.on_hit(enemy.as_ref(), local, center - at);
         }
+        damaged
     }
 
     pub(super) fn on_hit(&self, enemy: &dyn Entity, local: f64, offset: DVec3) {

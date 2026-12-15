@@ -42,7 +42,16 @@ final class WandEffects {
     }
 
     static void receive(String[] fields) {
-        if ((fields.length != 10 && fields.length != 15 && !(fields.length==16 && (fields[1].equals("guard")||fields[1].equals("raise")||fields[1].equals("burst"))) && !(fields.length==12 && (fields[1].equals("trail")||fields[1].equals("reflect")||fields[1].equals("beam")))) || Minecraft.getInstance().level == null) return;
+        if(fields.length<10 || Minecraft.getInstance().level==null)return;
+        boolean valid=switch(fields[1]){
+            case "aura" -> fields.length==17 || fields.length==18;
+            case "circle" -> fields.length==13;
+            case "panel","guard","raise" -> fields.length==16;
+            case "burst" -> fields.length==15 || fields.length==16 || fields.length==18;
+            case "trail","reflect","mirror","beam" -> fields.length==10 || fields.length==12 || fields.length==15;
+            default -> fields.length==10 || fields.length==15;
+        };
+        if(!valid)return;
         String[] names = fields[2].split(",");
         if (names.length < 1 || names.length > 2) return;
         Tone[] tones = new Tone[names.length];
@@ -52,13 +61,17 @@ final class WandEffects {
             java.util.Arrays.sort(tones);
             Vec3 at = vector(fields,3), delta = vector(fields,6);
             if(!Double.isFinite(at.lengthSqr()) || !Double.isFinite(delta.lengthSqr()))return;
-            if(fields[1].equals("reflect")){
-                if(fields.length==12 && delta.lengthSqr()<=256*256)
-                    ReflectionMotion.receive(Integer.parseInt(fields[10]),Integer.parseInt(fields[11]),tones,at,delta);
+            if(fields[1].equals("aura")||fields[1].equals("circle")){
+                GuardAura.receive(fields,tones,at,delta);
                 return;
             }
-            if(fields[1].equals("guard")||fields[1].equals("raise")){
-                if(fields.length==16)GuardMotion.receive(fields,tones,at,delta);
+            if(fields[1].equals("reflect")||fields[1].equals("mirror")){
+                if(fields.length==12 && delta.lengthSqr()<=256*256)
+                    ReflectionMotion.receive(Integer.parseInt(fields[10]),Integer.parseInt(fields[11]),tones,at,delta,fields[1].equals("mirror"));
+                return;
+            }
+            if(fields[1].equals("panel")||fields[1].equals("guard")||fields[1].equals("raise")){
+                GuardMotion.receive(fields,tones,at,delta);
                 return;
             }
             SpellMotion spell=SpellMotion.read(fields);
@@ -88,15 +101,33 @@ final class WandEffects {
                     WandSound.trigger(at,fields[1]);
                     WandVolume.path(at,new PathMotion(fields[1],delta,0,""));
                 }
+                case "utility" -> {
+                    if(spell.has("Totem") && spell.strength()==.4f && delta.lengthSqr()==0)WandSound.beat(at);
+                    var marks=new ModifierMotion(spell,Phase.UTILITY);
+                    if(marks.ticks>0)WandVolume.path(at,new WandVolume.Motion(){
+                        public int ticks(){return marks.ticks;}
+                        public void draw(ElementMotion.Plot plot,double t,float partial){
+                            marks.draw(plot,t*marks.ticks);
+                        }
+                    });
+                }
                 case "burst" -> {
+                    long field=0;
+                    int duration=0;
+                    if(fields.length==18){
+                        field=Long.parseLong(fields[16]);
+                        duration=Integer.parseInt(fields[17]);
+                        if(!spell.has("Lingering")||field<=0||duration<1||duration>20000)return;
+                        if(WandVolume.refresh(field,duration))return;
+                    }
                     ImpactFace facing=ImpactFace.UP;
-                    if(fields.length==16 && fields[15].startsWith("face=")){
+                    if(fields.length>=16 && fields[15].startsWith("face=")){
                         facing=ImpactFace.valueOf(fields[15].substring(5).toUpperCase(java.util.Locale.ROOT));
-                    } else if(fields.length==16){
+                    } else if(fields.length>=16 && !fields[15].equals("-")){
                         int id=Integer.parseInt(fields[15]);
                         boolean guarded=GuardMotion.contact(id,tones,at,delta);
                         boolean reflected=ReflectionMotion.contact(id,tones,at);
-                        if((guarded||reflected)&&!spell.has("Ward"))return;
+                        if(field==0 && (guarded||reflected)&&!spell.has("Ward"))return;
                     }
                     if(facing==ImpactFace.UP && spell.has("Ward") && Minecraft.getInstance().level.getChunkSource().getChunk((int)Math.floor(at.x)>>4,(int)Math.floor(at.z)>>4,net.minecraft.world.level.chunk.status.ChunkStatus.FULL,false)!=null){
                         var mc=Minecraft.getInstance();
@@ -104,8 +135,8 @@ final class WandEffects {
                             ClipContext.Block.COLLIDER,ClipContext.Fluid.NONE,mc.player));
                         if(hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK)at=hit.getLocation();
                     }
-                    if(spell.has("Power"))WandVolume.path(at,new PathMotion("power",fields.length==16&&fields[15].startsWith("face=")?facing.normal:delta,0,""));
-                    flare(at,tones,spell,delta.lengthSqr()>.001?Phase.HIT:Phase.BURST,facing);
+                    if(spell.has("Power"))WandVolume.path(at,new PathMotion("power",fields.length>=16&&fields[15].startsWith("face=")?facing.normal:delta,0,""));
+                    flare(at,tones,spell,delta.lengthSqr()>.001?Phase.HIT:Phase.BURST,facing,field,duration);
                 }
             }
         } catch (IllegalArgumentException invalid) {
@@ -192,14 +223,15 @@ final class WandEffects {
         }
     }
 
-    private static void flare(Vec3 at,Tone[] tones,SpellMotion spell,Phase phase,ImpactFace facing) {
-        if(spell.has("Channel") && !spell.has("Ward") && !spell.has("Familiar") && phase==Phase.HIT){
+    private static void flare(Vec3 at,Tone[] tones,SpellMotion spell,Phase phase,ImpactFace facing,long field,int duration) {
+        if(field==0 && spell.has("Weathercall") && spell.strength()==.4f && phase==Phase.HIT)WandSound.beat(at);
+        if(field==0 && spell.has("Channel") && !spell.has("Ward") && !spell.has("Familiar") && phase==Phase.HIT){
             // A short contact flare replaces stacks of overlapping full-duration bursts.
             if(tones.length==2 && channelContact(at,tones,spell,facing))return;
             for(var tone:tones)accent(at,tone,Math.min(1,spell.size()),facing);
             return;
         }
-        var fusion=WandVolume.emit(tones,at,spell,phase,facing);
+        var fusion=WandVolume.emit(tones,at,spell,phase,facing,field,duration);
         WandSound.impact(at,tones,spell,fusion);
         if(tones.length==1 && tones[0]==Tone.Void)return;
         if(tones.length==1&&!spell.has("Ward"))accent(at,tones[0],spell.size(),facing);

@@ -48,6 +48,7 @@ public record ModifierHelp(WandSocket rune, int rank, boolean sigil) {
     private String detail(){
         double k=Math.pow(10,rank/7.0);
         return switch(rune){
+            case Lingering -> n(4*k)+" s · 25% damage every 0.5 s · Link Lasting before it";
             case Channel -> "5 pulses/s · Mana paid per pulse · Familiar and timed triggers keep normal recovery";
             case Homing -> "8-block search · "+n(Math.min(100,22*k))+"% steering per tick";
             case Bounce -> "+1 ricochet per bolt";
@@ -111,7 +112,7 @@ public record ModifierHelp(WandSocket rune, int rank, boolean sigil) {
             case Cage -> "Traps for "+n(6*k)+" s";
             case Permanence -> "Survival cost · 1 glass per block";
             case Barrier -> n(6*k)+" damage shield";
-            case Reflection -> n(25*k)+"% of ranged damage reflected";
+            case Reflection -> n(25*(rank+1))+"% of ranged damage reflected";
             case Fortification -> n(Math.min(90,15*k))+"% damage reduction";
             case Thorns -> n(20*k)+"% damage returned to attackers";
             case Sanctuary -> "Heals every second for "+n(6*k)+" s";
@@ -142,10 +143,11 @@ public record ModifierHelp(WandSocket rune, int rank, boolean sigil) {
 
     static String effect(WandSocket rune) {
         return switch(rune) {
+            case Lingering -> "Leaves a damaging area where the spell hits.";
             case Channel -> "Hold use or the wand key to sustain an elemental beam.";
             case Homing -> "Steers bolts toward visible enemies ahead.";
             case Bounce -> "Lets bolts ricochet off a surface.";
-            case Size -> "Widens the blast and all compatible areas in any order.";
+            case Size -> "Widens the blast, Barrier, Reflection and other areas in any order.";
             case Swift -> "Makes bolts travel faster.";
             case Reach -> "Extends the linked effect’s range.";
             case Power -> "Boosts linked damage, healing or strength.";
@@ -196,18 +198,18 @@ public record ModifierHelp(WandSocket rune, int rank, boolean sigil) {
             case Resurrection -> "Raises a slain enemy as an ally.";
             case Totem -> "Pulses elemental blessings around a totem.";
             case Inheritance -> "Lets summons use your elemental burst.";
-            case Wall -> "Raises a temporary wall of glass.";
+            case Wall -> "Raises a temporary glass wall. Spell hits can break it.";
             case Bridge -> "Builds a temporary glass bridge.";
             case Pillar -> "Raises a temporary glass pillar.";
-            case Dome -> "Creates a temporary protective dome.";
+            case Dome -> "Creates a glass dome. Spell hits can break it.";
             case Staircase -> "Raises stone stairs. Crouch-cast to start at your feet.";
             case Platform -> "Creates a temporary glass platform.";
             case Cage -> "Traps the target in a temporary cage.";
             case Permanence -> "Makes structures last. Costs glass in survival.";
-            case Barrier -> "Raises a hex shield on cast. Absorbs damage until depleted.";
-            case Reflection -> "Returns part of a ranged hit to the attacker.";
-            case Fortification -> "Reduces incoming damage.";
-            case Thorns -> "Hurts hostile mobs that attack you.";
+            case Barrier -> "Fixed shield. Size adds cells, Power strengthens each. Dim cells are damaged.";
+            case Reflection -> "Returns one frontal shot or one continuous channel. Size widens the mirror.";
+            case Fortification -> "Armor follows you and reduces incoming damage.";
+            case Thorns -> "Returns damage to hostile mobs and opposing players.";
             case Sanctuary -> "Periodically heals nearby players.";
             case Purification -> "Repeatedly cleanses nearby players.";
             case Interception -> "Spends a charge to stop an incoming projectile.";

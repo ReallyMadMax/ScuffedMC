@@ -85,7 +85,8 @@ public enum WandSocket {
     Periodic(null,CHARM,14,17,22,16,14),
     Reservoir(null,CHARM,14,4,17,31,14),
     Wellspring(null,CHARM,4,14,21,4,14),
-    Channel("end_rod",FACE,4,14,4,4,14);
+    Channel("end_rod",FACE,4,14,4,4,14),
+    Lingering("dragon_breath",CHARM,4,10,4,17,14);
 
     enum Mount { CHARM, FACE, SIDE, DUST, CRYSTAL, ORBIT, BOUNCE, LOOP }
     final Mount mount;

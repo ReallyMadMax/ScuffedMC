@@ -74,7 +74,7 @@ final class ModifierMotion {
         DelayedCast(40,0xfd628b,0xfff68e),
         Periodic(42,0xfd628b,0xfff68e),
         Reservoir(28,0x364bfa,0x61e8ff), Wellspring(26,0x00b9aa,0xaeffca),
-        Channel(5,0x4dc8ff,0xfffce9);
+        Channel(5,0x4dc8ff,0xfffce9), Lingering(20,0x9659fc,0xfcc0ff);
         final int ticks,ink,shine;
         Rune(int ticks,int ink,int shine){this.ticks=ticks;this.ink=ink;this.shine=shine;}
     }
@@ -83,8 +83,16 @@ final class ModifierMotion {
     private final int[] lengths;
     final int ticks;
 
-    enum Phase { CAST, SELF, HIT, BURST, FLIGHT, TRIGGER }
+    enum Phase { CAST, SELF, UTILITY, HIT, BURST, FLIGHT, TRIGGER }
     static boolean active(Rune rune,Phase phase){
+        // Guards, circles, summoned creatures and structures show themselves.
+        // Retain a glyph for actions that otherwise have little visual feedback.
+        if(phase==Phase.UTILITY)return switch(rune){
+            case Magnet,Mercy,Cleanse,Ward,Mend,Harvest,Dash,Blink,Ascension,Glide,
+                Grapple,Recoil,Exchange,Recall,Excavation,Cultivation,Irrigation,
+                Transmutation,Smelting,Illumination,Absorption,Totem -> true;
+            default -> false;
+        };
         return switch(rune){
             case Channel,Reach,Homing,Swift,Sight,Focus -> phase==Phase.FLIGHT;
             case Bounce,Pierce,Relay,Split,Echo -> phase==Phase.TRIGGER;
@@ -268,7 +276,7 @@ final class ModifierMotion {
                     if(rune==Rune.Surge)ring(48,r,.02,0,6);
                     else for(int j=-1;j<=1;j+=2)line(j*.65,.55,j*.85,-.55,13,.25*j);
                 }
-                case Lasting,Stasis,OnImpact,OnKill,OnDamage,CriticalHealth,OnExpiration,Proximity,DelayedCast,Periodic -> {
+                case Lingering,Lasting,Stasis,OnImpact,OnKill,OnDamage,CriticalHealth,OnExpiration,Proximity,DelayedCast,Periodic -> {
                     ring(52,.95*r,0,0,0);
                     if(rune==Rune.Lasting)stamp(CLOCK,.02,.14);
                     else {

@@ -151,7 +151,7 @@ ingredients!(Rune {
  Proximity=>SCULK_SENSOR:"Proximity",
  DelayedCast=>REDSTONE_TORCH:"Delayed Cast",
  Periodic:"Periodic", Reservoir:"Mana Reservoir", Wellspring:"Mana Wellspring",
- Channel=>END_ROD:"Channel"
+ Channel=>END_ROD:"Channel", Lingering=>DRAGON_BREATH:"Lingering"
 });
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -179,6 +179,19 @@ pub(super) struct Spell {
 }
 
 impl Spell {
+    pub(super) fn personal_guard(&self) -> bool {
+        [
+            Rune::Barrier,
+            Rune::Fortification,
+            Rune::Thorns,
+            Rune::Reflection,
+            Rune::Interception,
+            Rune::SecondWind,
+        ]
+        .into_iter()
+        .any(|r| self.has(r))
+    }
+
     // Match the first Unique crystal used by GemFinish on the client.
     pub(super) fn familiar_model(&self) -> Option<&'static str> {
         let unique = self
@@ -272,7 +285,13 @@ impl Spell {
         }
     }
     fn modifier_scale(&self, i: usize) -> f64 {
-        self.scale(self.tiers[i]) * self.synergy(self.runes[i])
+        // Reflection adds 25 percentage points per tier, up to 200% at Unique.
+        let scale = if self.runes[i] == Rune::Reflection {
+            1. + f64::from(self.tiers[i].steps())
+        } else {
+            self.scale(self.tiers[i])
+        };
+        scale * self.synergy(self.runes[i])
     }
     pub fn bonus(&self, r: Rune) -> f64 {
         if self.directed && r.boost().is_some() {

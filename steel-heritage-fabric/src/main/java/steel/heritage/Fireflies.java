@@ -70,7 +70,9 @@ public final class Fireflies {
         while (iterator.hasNext()) {
             var entry = iterator.next();
             Impact impact = entry.getValue();
-            int light = entry.getKey().isAlive() ? brightness(tick - impact.start, impact.duration) : 0;
+            var owner=entry.getKey();
+            long age=tick-impact.start;
+            int light = !owner.isAlive()?0:owner.lingering()?(int)Math.round(15*owner.fieldLight(age)):brightness(age,impact.duration);
             if (light == impact.brightness) continue;
             if (light == 0) iterator.remove();
             else entry.setValue(new Impact(impact.pos, impact.start, impact.duration, light));

@@ -52,7 +52,34 @@ final class WandVolume extends SingleQuadParticle {
     private final int elementTicks;
     private final long visualSeed;
 
+    private static final java.util.LinkedHashMap<String,WandVolume> auras=new java.util.LinkedHashMap<>();
+    static boolean active(String key){
+        var v=auras.get(key);
+        return v!=null && v.isAlive() && v.level==Minecraft.getInstance().level;
+    }
+    static void cancel(String key){
+        var old=auras.remove(key);
+        if(old!=null)old.remove();
+    }
+    static void renew(String key,Vec3 at,GuardAura motion){
+        var mc=Minecraft.getInstance();
+        // Circle lease renewals continue the same sound and animation clock.
+        if(motion.circle() && active(key)){
+            var circle=auras.get(key);
+            circle.lifetime=circle.age+motion.ticks();
+            return;
+        }
+        cancel(key);
+        auras.values().removeIf(v->!v.isAlive()||v.level!=mc.level);
+        while(auras.size()>=96)auras.pollFirstEntry().getValue().remove();
+        var volume=new WandVolume(mc.level,at,motion);
+        if(motion.circle())volume.startField();
+        auras.put(key,volume);
+        mc.particleEngine.add(volume);
+    }
     static void clear() {
+        auras.values().forEach(WandVolume::remove);
+        auras.clear();
         live.forEach(WandVolume::remove);
         live.clear();
         GuardMotion.clear();
@@ -85,16 +112,41 @@ final class WandVolume extends SingleQuadParticle {
         modifiers=null;
         radius=weight=1;
         elementTicks=motion.ticks();
-        lifetime=motion instanceof SolarMotion?1:SpellMotion.visualTicks(elementTicks);
+        lifetime=motion instanceof GuardAura?elementTicks:motion instanceof SolarMotion?1:SpellMotion.visualTicks(elementTicks);
         setSize(4,4);
     }
 
-    static ElementFusion emit(Tone[] tones,Vec3 at,SpellMotion spell,ModifierMotion.Phase phase,ImpactFace facing) {
+    private long fieldId;
+    static boolean refresh(long field,int ticks){
+        for(var v:live)if(v.fieldId==field && v.isAlive() && v.level==Minecraft.getInstance().level){
+            v.lifetime=v.age+ticks;
+            return true;
+        }
+        return false;
+    }
+    boolean lingering(){return fieldId!=0;}
+    double fieldLight(long elapsed){
+        return Math.clamp(Math.min((elapsed+1)/5.,(lifetime-elapsed)/6.),0.,1.);
+    }
+    // Solid formations settle once and fracture only at expiry. Rain, bolts and
+    // other moving effects keep cycling at their original animation speed.
+    static double sustainedTime(double frame,int duration){
+        double ramp=Math.min(9,duration*.25);
+        if(frame<ramp)return .35*frame/ramp;
+        if(frame>duration-ramp)return 1-.35*(duration-frame)/ramp;
+        return .35+.30*(frame-ramp)/(duration-2*ramp);
+    }
+    static ElementFusion emit(Tone[] tones,Vec3 at,SpellMotion spell,ModifierMotion.Phase phase,ImpactFace facing,long field,int duration) {
         var mc=Minecraft.getInstance();
         if(mc.level==null || mc.gameRenderer.mainCamera().position().distanceToSqr(at)>VISIBILITY*VISIBILITY)return null;
         live.removeIf(v->!v.isAlive() || v.level!=mc.level);
         while(live.size()>=MAX_FORMATIONS)live.removeFirst().remove();
         var volume=new WandVolume(mc.level,at,tones,spell,phase,facing);
+        if(field!=0){
+            volume.fieldId=field;
+            volume.lifetime=duration;
+            volume.startField();
+        }
         live.addLast(volume);
         mc.particleEngine.add(volume);
         var elements=java.util.Arrays.asList(tones);
@@ -146,37 +198,81 @@ final class WandVolume extends SingleQuadParticle {
         setSize(radius*2.8f,radius*2.8f);
     }
     @Override protected Layer getLayer(){return Layer.TRANSLUCENT;}
+    private AbilitySound bed;
+    private int pulseTicks;
+    private boolean sustained(){
+        return lingering() && fusion==null && (tone==Tone.Ice || tone==Tone.Earth || tone==Tone.Nature || tone==Tone.Divine);
+    }
+    private void startField(){
+        pulseTicks=!lingering() || sustained()?20:SpellMotion.visualTicks(elementTicks);
+        updateField();
+    }
+    private void updateField(){
+        var mc=Minecraft.getInstance();
+        if(mc.gameRenderer.mainCamera().position().distanceToSqr(origin)>=48*48){
+            stopField();
+            return;
+        }
+        if(bed==null)bed=WandSound.fieldBed(origin);
+        if(age%pulseTicks==0 && (lingering() || lifetime-age>2))WandSound.pulse(origin);
+    }
+    private void stopField(){
+        if(bed!=null){
+            Minecraft.getInstance().getSoundManager().stop(bed);
+            bed=null;
+        }
+    }
+    @Override public void remove(){
+        stopField();
+        super.remove();
+    }
     @Override public void tick(){
-        if(++age>=lifetime){remove();return;}
+        if(++age>=lifetime){
+            if(bed!=null)WandSound.release(origin);
+            remove();
+            return;
+        }
+        if(pulseTicks>0)updateField();
         if(impact && fusion!=null && fusion.isPair(Tone.Water,Tone.Ice)){
             int duration=SpellMotion.visualTicks(elementTicks);
-            if(age==Math.round(duration*.29) || age==Math.round(duration*.57))
+            int cycle=fieldId==0?age:age%duration;
+            if(cycle==Math.round(duration*.29) || cycle==Math.round(duration*.57))
                 AbilitySound.play(origin,2,net.minecraft.sounds.SoundEvents.GLASS_BREAK,
-                        net.minecraft.sounds.SoundSource.PLAYERS,.67f,age<duration*.5?1.12f:.89f);
+                        net.minecraft.sounds.SoundSource.PLAYERS,.67f,cycle<duration*.5?1.12f:.89f);
         }
     }
 
     @Override public void extract(QuadParticleRenderState state,Camera camera,float partial) {
         var eye=camera.position();
-        double elapsed=(age+partial)/SpellMotion.VISUAL_DURATION;
+        // Keep the original motion speed even when Lasting extends the field.
+        double frame=age+partial;
+        double elapsed=(fieldId==0?frame:frame%SpellMotion.visualTicks(elementTicks))/SpellMotion.VISUAL_DURATION;
         double t=Math.clamp(elapsed/elementTicks,0,1);
+        if(sustained()){
+            t=sustainedTime(frame,lifetime);
+            elapsed=frame/SpellMotion.VISUAL_DURATION;
+        }
         float dx=(float)(x-eye.x),dy=(float)(y-eye.y),dz=(float)(z-eye.z);
+        if(path instanceof GuardAura){
+            path.draw(new Mesh(camera,state,dx,dy,dz,0),frame/elementTicks,partial);
+            return;
+        }
         if(path!=null){
             if(t<1)path.draw(new Mesh(camera,state,dx,dy,dz,t),path instanceof SolarMotion?partial:t,partial);
             return;
         }
         boolean grounded=impact && (facing!=ImpactFace.UP || surface.grounded(origin));
-        if(grounded&&elapsed<14&&(!rift() || ward)){
-            var edge=conform(new Mesh(camera,state,dx,dy,dz,elapsed/14),true);
+        if(fieldId!=0 || (grounded&&elapsed<14&&(!rift() || ward))){
+            var edge=conform(new Mesh(camera,state,dx,dy,dz,fieldId==0?elapsed/14:0),true);
             edge.beginStroke();
             int steps=Math.clamp((int)(perimeter*23),48,200);
-            double size=.034*Math.min(1,elapsed*.65);
+            double size=fieldId==0?.034*Math.min(1,elapsed*.65):.022+.024*Math.pow(1-frame%10/10,3);
             for(int i=0;i<steps;i++){
                 double a=Math.PI*2*i/steps;
                 double r=perimeter/radius;
                 if(ward)r*=Math.cos(Math.PI/6)/Math.cos((a+Math.PI/6)%(Math.PI/3)-Math.PI/6);
                 double x=r*Math.cos(a),z=r*Math.sin(a);
-                edge.block(x,.035,z,size,a,rim);
+                edge.block(x,.035,z,size,a,fieldId==0?rim:ElementFusion.mix(rim,0xffffff,.55*Math.pow(1-frame%10/10,3)));
             }
             edge.endStroke(true);
         }

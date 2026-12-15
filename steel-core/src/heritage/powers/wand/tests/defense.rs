@@ -73,13 +73,52 @@ fn wand_duel_respects_cover_pvp_and_interception() {
     fire(640, &[Rune::Swift, Rune::Echo, Rune::Split]);
     assert_eq!(defender.get_health(), health);
     assert_eq!(book.defend(&defender, 4., true, None, 660), 4.);
+    defender.set_rotation((180., 0.));
     book.launch(&defender, ice(&[Rune::Reflection]), 661, true);
     book.launch(&caster, ice(&[Rune::Reflection]), 661, true);
     assert!(opponents(&caster, &defender));
     let damage = ice(&[]).damage();
     fire(662, &[]);
+    assert_eq!(defender.get_health(), health);
+    assert_eq!(caster.get_health(), health - damage * 0.25);
+    fire(684, &[]);
     assert_eq!(defender.get_health(), health - damage);
     assert_eq!(caster.get_health(), health - damage * 0.25);
+    let side = dir.cross(DVec3::Y).normalize();
+    let middle = defender.position() + DVec3::Y;
+    let players = std::slice::from_ref(&defender);
+    let crosses = |offset: f64, now| {
+        book.mirror_hit(
+            players,
+            middle + side * offset - dir * 3.,
+            middle + side * offset,
+            now,
+            None,
+        )
+        .is_some()
+    };
+    book.launch(
+        &defender,
+        wand(&[Element::Ice], &[Rune::Reflection]),
+        710,
+        true,
+    );
+    assert!(!crosses(1.25, 710));
+    assert!(crosses(0., 710));
+    for runes in [
+        [Rune::Reflection, Rune::Size],
+        [Rune::Size, Rune::Reflection],
+    ] {
+        book.launch(&defender, wand(&[Element::Ice], &runes), 720, true);
+        assert!(crosses(1.25, 720));
+        assert!(!crosses(1.55, 720));
+        assert!(
+            book.mirror_hit(players, middle, middle - dir * 3., 720, None)
+                .is_none()
+        );
+    }
+    defender.set_rotation((0., 0.));
+    assert!(!crosses(0., 720));
 }
 
 #[test]
@@ -223,9 +262,14 @@ fn elemental_cover_and_interception_follow_the_same_matchup() {
         book.resolve(&defender, &wand(&[Fire], &[kind]), pos, None, DVec3::Z, now);
         let wall = w.clip(start, center, ClipBlockShape::Collider, ClipFluid::None);
         assert!(!wall.miss);
-        book.effects
-            .terrain
-            .strike(w, wall.block_pos, &wand(&[element], &[]), now + 1);
+        book.effects.terrain.strike(
+            &defender,
+            w,
+            (wall.block_pos, wall.location),
+            &wand(&[element], &[]),
+            1.,
+            now + 1,
+        );
         book.tick(now + lifetime - 1);
         assert!(!visible(w, start, center));
         book.tick(now + lifetime);
@@ -274,7 +318,10 @@ fn escort_must_reach_each_lane_before_it_can_guard() {
         )
         .pop()
         .unwrap();
-    let shot = |dir, now| book.screen(owner.as_ref(), rival.as_ref(), dir, 10., true, None, now);
+    let shot = |dir, now| {
+        book.screen(owner.as_ref(), rival.as_ref(), dir, 10., true, None, now)
+            .0
+    };
     assert_eq!(book.defend(&owner, 10., true, None, 0), 10.);
     assert_eq!(shot(DVec3::Z, 0), 10.);
     let mut last = body.position();
@@ -491,4 +538,334 @@ fn twin_familiars_share_a_cast_and_recovery_across_wands() {
     assert_eq!(count(), 2);
     book.tick(90 * SECOND);
     assert_eq!(count(), 0);
+}
+
+#[test]
+fn panel_stays_put_and_thorns_respects_pvp() {
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("fixed_panel");
+    let w = &fixture.world;
+    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
+    let join = |name, pos| {
+        let p = TestPlayerBuilder::new(Arc::clone(w), name, next_entity_id()).build();
+        assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
+        let _ = p.mark_joined_world();
+        p.teleport_to(pos).unwrap();
+        p.set_client_loaded(true);
+        p
+    };
+    let origin = DVec3::new(7., 64., 7.);
+    let defender = join("Guard", origin);
+    let dir = defender.look_angle();
+    let attacker = join("Bolt", origin + dir * 6.);
+    let book = Wands::default();
+    book.launch(&defender, ice(&[Rune::Barrier]), 0, true);
+    let start = attacker.bounding_box().center();
+    let end = defender.bounding_box().center();
+    let offset = dir.cross(DVec3::Y).normalize();
+    let intersects = |x: f64| {
+        book.panel_hit(&attacker, w, start + offset * x, end + offset * x, 1)
+            .is_some()
+    };
+    assert!(intersects(0.99));
+    assert!(!intersects(1.25));
+    for runes in [[Rune::Size, Rune::Barrier], [Rune::Barrier, Rune::Size]] {
+        let spell = wand(&[Element::Ice], &runes);
+        for phase in ["panel", "aura"] {
+            let cue = spell.visual_cue(phase, end, dir, 1.);
+            assert_eq!(cue.split_whitespace().nth(9), Some("1.50"));
+        }
+        assert_eq!(spell.stat(Rune::Barrier), 6.);
+        book.launch(&defender, spell, 0, true);
+        assert!(intersects(1.49));
+        assert!(!intersects(1.51));
+    }
+    let stacked = wand(
+        &[Element::Ice],
+        &[Rune::Size, Rune::Size, Rune::Power, Rune::Barrier],
+    );
+    assert_eq!(stacked.barrier_radius(), 1.75);
+    assert!((stacked.stat(Rune::Barrier) - 8.1).abs() < 1e-6);
+    book.launch(&defender, ice(&[Rune::Barrier]), 0, true);
+    let before = book.panel_hit(&attacker, w, start, end, 1).unwrap();
+    assert_eq!(
+        book.screen_panel(&defender, attacker.as_ref(), -dir, 3., 1),
+        3.
+    );
+    assert_eq!(
+        book.screen_panel(&defender, attacker.as_ref(), dir, 3., 1),
+        0.
+    );
+    book.launch(&defender, ice(&[Rune::Barrier]), 1, true);
+    defender.teleport_to(origin + DVec3::X * 4.).unwrap();
+    assert_eq!(book.panel_hit(&attacker, w, start, end, 2), Some(before));
+    assert_eq!(book.defend(&defender, 4., false, None, 2), 4.);
+    assert_eq!(
+        book.absorb_panel(before.0, before.1, Some(&ice(&[])), 4., 2),
+        0.
+    );
+    assert_eq!(
+        book.absorb_panel(before.0, before.1, Some(&ice(&[])), 4., 3),
+        0.5
+    );
+    assert!(book.panel_hit(&attacker, w, start, end, 4).is_none());
+    // Center is open. A neighbor has lost 25% of the six points absorbed.
+    let adjacent = book
+        .panel_hit(&attacker, w, start + offset * 0.57, end + offset * 0.57, 4)
+        .unwrap();
+    assert_eq!(book.absorb_panel(adjacent.0, adjacent.1, None, 6., 4), 0.25);
+    assert!(!intersects(0.57));
+    assert!(intersects(-0.57));
+    book.launch(&defender, ice(&[Rune::Thorns]), 5, true);
+    let hp = attacker.get_health();
+    for (now, pvp) in [(6, false), (8, true)] {
+        assert!(w.set_game_rule(&PVP, pvp));
+        book.defend(&defender, 5., false, Some(attacker.id()), now);
+        book.tick(now + 1);
+        assert_eq!(attacker.get_health(), if pvp { hp - 1. } else { hp });
+    }
+}
+
+#[test]
+fn self_cast_wall_clears_the_caster_and_dome_stays_centered() {
+    use steel_registry::vanilla_blocks as b;
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("wand_self_cover");
+    let w = &fixture.world;
+    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
+    let p = TestPlayerBuilder::new(Arc::clone(w), "Caster", next_entity_id()).build();
+    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
+    let _ = p.mark_joined_world();
+    p.teleport_to(DVec3::new(7.5, 64.75, 7.5)).unwrap();
+    p.set_client_loaded(true);
+    let feet = p.block_position();
+    let book = Wands::default();
+    let glass = b::LIGHT_BLUE_STAINED_GLASS.default_state();
+    for (yaw, dx, dz) in [(0., 0, 1), (90., -1, 0), (180., 0, -1), (-90., 1, 0)] {
+        p.set_rotation((yaw, 65.));
+        book.launch(&p, ice(&[Rune::Wall]), 0, true);
+        for y in 0..3 {
+            for side in -2..=2 {
+                let pos = feet.offset(dx + side * dz, y, dz - side * dx);
+                assert_eq!(
+                    w.get_block_state(pos),
+                    glass,
+                    "wall at {pos:?} for yaw {yaw}"
+                );
+            }
+            assert_eq!(
+                w.get_block_state(feet.offset(0, y, 0)),
+                b::AIR.default_state()
+            );
+        }
+        book.clear_tiles();
+    }
+    book.launch(&p, ice(&[Rune::Dome]), 1, true);
+    for (x, y, z) in [(0, 3, 0), (3, 0, 0), (-3, 0, 0), (0, 0, 3), (0, 0, -3)] {
+        assert_eq!(w.get_block_state(feet.offset(x, y, z)), glass);
+    }
+}
+
+#[test]
+fn glass_cracks_repair_and_ice_cover_resists_fire() {
+    use steel_registry::blocks::block_state_ext::BlockStateExt;
+    use steel_registry::vanilla_blocks as b;
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("wand_glass");
+    let w = &fixture.world;
+    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
+    let p = TestPlayerBuilder::new(Arc::clone(w), "Caster", next_entity_id()).build();
+    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
+    let _ = p.mark_joined_world();
+    let origin = DVec3::new(7.5, 64., 4.5);
+    p.teleport_to(origin).unwrap();
+    p.set_client_loaded(true);
+    let book = Wands::default();
+    let fire = wand(&[Element::Fire], &[]);
+    let strike = |pos: BlockPos, now| {
+        book.effects.terrain.strike(
+            &p,
+            w,
+            (pos, pos.get_center()),
+            &fire,
+            4.5 / fire.damage(),
+            now,
+        )
+    };
+    let pos = BlockPos::from(origin + DVec3::Z * 4.);
+    for glass in [&b::GLASS, &b::TINTED_GLASS, &b::RED_STAINED_GLASS_PANE] {
+        assert!(w.set_block(
+            pos,
+            glass.default_state(),
+            steel_utils::types::UpdateFlags::UPDATE_ALL
+        ));
+        strike(pos, 0);
+        book.tick(220);
+        strike(pos, 221);
+        assert_eq!(w.get_block_state(pos).get_block(), glass);
+        strike(pos, 222);
+        assert!(w.get_block_state(pos).is_air());
+    }
+    book.resolve(
+        &p,
+        &ice(&[Rune::Wall]),
+        pos.get_center(),
+        None,
+        DVec3::Z,
+        300,
+    );
+    assert_eq!(
+        w.get_block_state(pos).get_block(),
+        &b::LIGHT_BLUE_STAINED_GLASS
+    );
+    strike(pos, 301);
+    strike(pos, 302);
+    assert!(!w.get_block_state(pos).is_air());
+    strike(pos, 303);
+    assert!(w.get_block_state(pos).is_air());
+    book.clear_tiles();
+    let mixed = wand(&[Element::Ice, Element::Fire], &[Rune::Wall]);
+    book.resolve(&p, &mixed, pos.get_center(), None, DVec3::Z, 310);
+    let column = [pos, pos.above(), pos.above().above()].map(|p| w.get_block_state(p).get_block());
+    assert!(column.contains(&&b::LIGHT_BLUE_STAINED_GLASS));
+    assert!(column.contains(&&b::ORANGE_STAINED_GLASS));
+    assert_eq!(column[0], column[2]);
+}
+
+#[test]
+fn off_center_hits_accumulate_across_connected_glass() {
+    use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks as b};
+    use steel_utils::types::UpdateFlags;
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("wand_glass_spread");
+    let w = &fixture.world;
+    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
+    let caster = TestPlayerBuilder::new(Arc::clone(w), "Caster", next_entity_id()).build();
+    assert!(w.add_player(Arc::clone(&caster), ResetReason::InitialJoin));
+    let _ = caster.mark_joined_world();
+    let book = Wands::default();
+    let center = BlockPos::new(7, 64, 7);
+    let left = center.west();
+    let right = center.east();
+    let outer = right.east();
+    let separate = center.north().north();
+    for pos in [left, center, right, outer, separate] {
+        assert!(w.set_block(pos, b::GLASS.default_state(), UpdateFlags::UPDATE_ALL));
+    }
+    let bolt = wand(&[Element::Ice], &[]);
+    let shoot = |pos: BlockPos, tick| {
+        book.effects.terrain.strike(
+            &caster,
+            w,
+            (pos, pos.get_center() - DVec3::Z * 0.5),
+            &bolt,
+            1.,
+            tick,
+        );
+    };
+    shoot(left, 1);
+    shoot(right, 2);
+    assert!(!w.get_block_state(center).is_air());
+    shoot(center, 3);
+    assert!(w.get_block_state(center).is_air());
+    assert!(!w.get_block_state(left).is_air());
+    assert!(!w.get_block_state(outer).is_air());
+    // Inside the radius but disconnected. Even a nearly lethal hit should
+    // leave this window intact if no damage jumped across the gap.
+    book.effects.terrain.strike(
+        &caster,
+        w,
+        (separate, separate.get_center()),
+        &bolt,
+        1.99,
+        4,
+    );
+    assert!(!w.get_block_state(separate).is_air());
+    // Right already took a direct hit and splash from center. A hit on
+    // the outer block shatters right, while outer itself is still intact.
+    assert!(!w.get_block_state(right).is_air());
+    shoot(outer, 5);
+    assert!(w.get_block_state(right).is_air());
+    assert!(!w.get_block_state(outer).is_air());
+}
+#[test]
+fn mirror_returns_modified_bolts_and_only_one_continuous_channel() {
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("wand_reflection");
+    let w = &fixture.world;
+    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
+    let join = |name, pos, yaw| {
+        let p = TestPlayerBuilder::new(Arc::clone(w), name, next_entity_id()).build();
+        assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
+        let _ = p.mark_joined_world();
+        p.teleport_to(pos).unwrap();
+        p.set_rotation((yaw, 0.));
+        p.set_client_loaded(true);
+        p
+    };
+    let caster = join("Shooter", DVec3::new(7.5, 64., 3.5), 0.);
+    let defender = join("Mirror", DVec3::new(7.5, 64., 12.5), 180.);
+    let book = Wands::default();
+    let health = caster.get_health();
+    book.launch(&defender, ice(&[Rune::Reflection]), 0, true);
+    let swift = ice(&[Rune::Swift, Rune::Echo]);
+    book.launch(&caster, Arc::clone(&swift), 1, false);
+    for tick in 2..=10 {
+        book.tick(tick);
+        let flight = book.flight.lock();
+        if let Some(bolt) = flight.first()
+            && matches!(bolt.reflection, Flight::Returning(_))
+        {
+            assert_eq!(caster.get_health(), health);
+            assert!(Arc::ptr_eq(&bolt.spell, &swift));
+            let at = bolt.pos;
+            drop(flight);
+            book.tick(tick + 1);
+            assert!((book.flight.lock()[0].pos.distance(at) - swift.speed()).abs() < 1e-6);
+            break;
+        }
+    }
+    for tick in 12..=20 {
+        book.tick(tick);
+    }
+    assert_eq!(caster.get_health(), health - swift.damage() * 0.25);
+    assert!(
+        book.flight
+            .lock()
+            .iter()
+            .any(|b| matches!(b.stage, Stage::Aftershock(..)))
+    );
+    for tick in 21..40 {
+        book.tick(tick);
+    }
+    let mut input = grid();
+    input[5] = ItemStack::new(&i::END_ROD);
+    caster
+        .inventory
+        .lock()
+        .set_selected_item(craft(&input).unwrap());
+    book.launch(&defender, ice(&[Rune::Reflection]), 40, true);
+    for tick in (42..=82).step_by(4) {
+        caster.set_damage_cooldown_time(0);
+        let before = caster.get_health();
+        book.cast_input(&caster, tick, tick != 42);
+        book.tick(tick);
+        assert!(caster.get_health() < before, "pulse {tick}");
+        assert_eq!(defender.get_health(), health);
+    }
+    let before = caster.get_health();
+    book.cast_input(&caster, 86, false);
+    book.tick(86);
+    assert_eq!(caster.get_health(), before);
+    assert!(defender.get_health() < health);
 }

@@ -60,6 +60,7 @@ struct Pool {
     barrier: f32,
     charges: u32,
     wind: bool,
+    mirror: bool,
     warning: Option<(DVec3, u64)>,
 }
 
@@ -95,6 +96,7 @@ impl Escorts {
                 barrier: s.stat(Barrier) as f32,
                 charges: s.stat(Interception).round() as u32,
                 wind: s.has(SecondWind),
+                mirror: s.has(Reflection),
                 warning: None,
             }),
         });
@@ -256,6 +258,12 @@ impl Post {
     }
 }
 
+pub(super) struct Rebound {
+    pub owner: Arc<Player>,
+    pub at: DVec3,
+    pub factor: f32,
+}
+
 impl Wands {
     pub(crate) fn screen_physical(
         &self,
@@ -265,6 +273,7 @@ impl Wands {
         now: u64,
     ) -> f32 {
         if source.bypasses_invulnerability()
+            || source.damage_type == &vanilla_damage_types::THORNS
             || std::ptr::eq(source.damage_type, &vanilla_damage_types::MAGIC)
         {
             return damage;
@@ -283,7 +292,34 @@ impl Wands {
         let dir = ray.unwrap_or_else(|| {
             (attacker.bounding_box().center() - victim.bounding_box().center()).normalize_or_zero()
         });
-        self.screen(victim, attacker.as_ref(), dir, damage, ranged, None, now)
+        let (left, _) = self.screen(victim, attacker.as_ref(), dir, damage, ranged, None, now);
+        if left > 0.
+            && let Some(player) = victim.as_player()
+        {
+            let left = self.screen_panel(player, attacker.as_ref(), dir, left, now);
+            if left > 0.
+                && ranged
+                && let Some(owner) = player.get_world().players.get_by_entity_id(player.id())
+            {
+                let end = player.bounding_box().center();
+                let start = end + dir * attacker.bounding_box().center().distance(end);
+                if let Some((_, at)) =
+                    self.mirror_hit(std::slice::from_ref(&owner), start, end, now, None)
+                    && let Some(factor) =
+                        self.reflect_hit(&owner, attacker.as_ref(), at, None, None, now)
+                {
+                    hit(
+                        &owner,
+                        &player.get_world(),
+                        attacker.as_ref(),
+                        left * factor,
+                    );
+                    return 0.;
+                }
+            }
+            return left;
+        }
+        left
     }
 
     pub(super) fn screen(
@@ -293,15 +329,15 @@ impl Wands {
         dir: DVec3,
         damage: f32,
         ranged: bool,
-        attack: Option<&Spell>,
+        attack: Option<&super::Bolt>,
         now: u64,
-    ) -> f32 {
+    ) -> (f32, Option<Rebound>) {
         let owner = victim.base().familiar_owner.get().and_then(Weak::upgrade);
         let Some(p) = owner.as_deref().or_else(|| victim.as_player()) else {
-            return damage;
+            return (damage, None);
         };
         if p.id() == attacker.id() || damage <= 0. {
-            return damage;
+            return (damage, None);
         }
         let world = p.get_world();
         let center = p.bounding_box().center();
@@ -327,22 +363,62 @@ impl Wands {
                 continue;
             }
             let s = &post.spell;
+            let hostile =
+                barrage::hostile(attacker) || attacker.as_player().is_some_and(|a| opponents(p, a));
             let mut pool = post.pool.lock();
             if ranged && pool.charges > 0 {
                 pool.charges -= 1;
                 drop(pool);
                 s.fx(&world, "bounce", pos, dir, 1.);
-                return 0.;
+                return (0., None);
             }
-            let edge = attack.map_or(0., |a| a.edge(&s.elements)) as f32;
+            let edge = attack.map_or(0., |a| a.spell.edge(&s.elements)) as f32;
             let reduction = (s.stat(Fortification) as f32 / 100.).min(0.9);
-            let reflection = if ranged {
-                s.stat(Reflection) as f32 / 100.
-            } else {
-                0.
-            };
+            let channel = attack.and_then(|b| b.channel.as_deref());
+            let continuation =
+                channel.and_then(|c| c.mirrors.lock().get(&body.uuid()).map(|v| v.1));
+            let eligible = ranged
+                && hostile
+                && attack.is_none_or(|b| matches!(b.reflection, super::Flight::Outbound));
+            let reflection =
+                if eligible && (continuation.is_some() || std::mem::take(&mut pool.mirror)) {
+                    s.stat(Reflection) as f32 / 100.
+                } else {
+                    0.
+                };
+            if reflection > 0.
+                && attack.is_some()
+                && let Some(owner) = body.base().familiar_owner.get().and_then(Weak::upgrade)
+            {
+                drop(pool);
+                let factor = continuation.unwrap_or(reflection * (1. - edge));
+                if continuation.is_none() {
+                    if let Some(c) = channel {
+                        c.mirrors
+                            .lock()
+                            .insert(body.uuid(), (s.barrier_radius(), factor));
+                    }
+                    let cue = format!(
+                        "{} {} {}",
+                        s.visual_cue("mirror", pos, attacker.bounding_box().center() - pos, 1.),
+                        body.id(),
+                        s.guard_tier(Reflection)
+                    );
+                    for viewer in super::allies(&world, pos, super::FX_RADIUS) {
+                        viewer.send_packet(super::message(&cue));
+                    }
+                }
+                return (
+                    0.,
+                    Some(Rebound {
+                        owner,
+                        at: pos,
+                        factor,
+                    }),
+                );
+            }
             let counter = reflection + s.stat(Thorns) as f32 / 100.;
-            let mut left = damage;
+            let mut left = if reflection > 0. { 0. } else { damage };
             if pool.barrier > 0. || reduction > 0. {
                 left *= (1. + edge) * (1. - reduction);
             }
@@ -373,10 +449,7 @@ impl Wands {
                     viewer.send_packet(super::message(&cue));
                 }
             }
-            if counter > 0.
-                && (barrage::hostile(attacker)
-                    || attacker.as_player().is_some_and(|a| opponents(p, a)))
-            {
+            if counter > 0. && hostile {
                 let cue = format!(
                     "{} {} {}",
                     s.visual_cue("reflect", pos, attacker.bounding_box().center() - pos, 1.),
@@ -390,8 +463,8 @@ impl Wands {
                     hit(&caster, &world, attacker, damage * counter * (1. - edge));
                 }
             }
-            return left;
+            return (left, None);
         }
-        damage
+        (damage, None)
     }
 }

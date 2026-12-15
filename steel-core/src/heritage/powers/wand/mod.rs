@@ -32,10 +32,12 @@ pub(crate) struct Wands {
     clock: mana::Clock,
     familiar_ready: SyncMutex<FxHashMap<Uuid, u64>>,
     flight: SyncMutex<Vec<Bolt>>,
+    channels: SyncMutex<FxHashMap<Uuid, (u64, Arc<Channel>)>>,
 }
 
 #[derive(Clone, Copy)]
 struct ImpactDirection {
+    self_cast: bool,
     travel: DVec3,
     face: Option<Direction>,
     // Segment origin and remaining path length before this beam contact.
@@ -45,6 +47,7 @@ struct ImpactDirection {
 impl From<DVec3> for ImpactDirection {
     fn from(travel: DVec3) -> Self {
         Self {
+            self_cast: false,
             travel,
             face: None,
             beam: None,
@@ -59,7 +62,23 @@ enum Stage {
     Aftershock(u64, Option<Direction>),
 }
 
+// A fresh press always starts a different channel, even for identical wands.
+// Only primary pulses from the same hold can reuse a spent mirror.
+struct Channel {
+    spell: Arc<Spell>,
+    mirrors: SyncMutex<FxHashMap<Uuid, (f64, f32)>>,
+}
+
+enum Flight {
+    Outbound,
+    Returning(Weak<Player>),
+    Returned,
+}
+
 struct Bolt {
+    channel: Option<Arc<Channel>>,
+    reflection: Flight,
+    transmission: f32,
     stage: Stage,
     inherited: Option<Weak<dyn Entity>>,
     visited: Vec<i32>,
@@ -75,11 +94,15 @@ struct Bolt {
     born: u64,
 }
 
+// Client sends one pulse every four ticks. Allow two ticks of network jitter.
+const CHANNEL_GAP: u64 = SECOND / 5 + 2;
+
 impl Wands {
     pub(super) fn sync(&self, p: &Player, now: u64) {
         self.clock.send(p, now);
     }
     pub(super) fn reset(&self, id: Uuid) {
+        self.channels.lock().remove(&id);
         self.effects.reset(id);
         self.escorts.clear(id);
         self.flight
@@ -117,6 +140,9 @@ impl Wands {
 
     pub(super) fn cast_input(&self, p: &Arc<Player>, now: u64, held: bool) {
         use crate::inventory::container::Container;
+        if !held {
+            self.channels.lock().remove(&p.uuid());
+        }
         let (spell, result) = {
             let mut inventory = p.inventory.lock();
             let item = inventory.get_selected_item_mut();
@@ -146,6 +172,17 @@ impl Wands {
             (spell, result)
         };
         if held && result.is_err() {
+            // A pulse arriving a tick early cannot fire, but the same key is
+            // still down. A failed payment after recovery ends the sequence.
+            let mut channels = self.channels.lock();
+            if let Some((last, channel)) = channels.get_mut(&p.uuid())
+                && *channel.spell == spell
+                && now.saturating_sub(*last) < spell.recovery()
+            {
+                *last = now;
+            } else {
+                channels.remove(&p.uuid());
+            }
             return;
         }
         self.sync(p, now);
@@ -153,8 +190,34 @@ impl Wands {
             shared::report(p, &error);
             return;
         }
-        let spell = Arc::new(spell);
-        self.begin(p, spell, now, p.is_crouching(), 0);
+        let self_cast = p.is_crouching();
+        let spell = if spell.channels() && !self_cast {
+            let mut channels = self.channels.lock();
+            let key = p.uuid();
+            if let Some((last, channel)) = channels.get_mut(&key)
+                && *channel.spell == spell
+                && now.saturating_sub(*last) <= CHANNEL_GAP
+            {
+                *last = now;
+                Arc::clone(&channel.spell)
+            } else {
+                let spell = Arc::new(spell);
+                channels.insert(
+                    key,
+                    (
+                        now,
+                        Arc::new(Channel {
+                            spell: Arc::clone(&spell),
+                            mirrors: SyncMutex::default(),
+                        }),
+                    ),
+                );
+                spell
+            }
+        } else {
+            Arc::new(spell)
+        };
+        self.begin(p, spell, now, self_cast, 0);
     }
     fn launch(&self, p: &Arc<Player>, spell: Arc<Spell>, now: u64, self_cast: bool) {
         let w = p.get_world();
@@ -167,7 +230,7 @@ impl Wands {
         let cast = if self_cast { "selfcast" } else { "cast" };
         spell.fx(&w, cast, eye, aim, 1.);
         if !spell.has(Rune::OnImpact) {
-            if spell.has(Rune::Barrier) && !spell.has(Rune::Familiar) {
+            if spell.personal_guard() && !spell.has(Rune::Familiar) {
                 self.arm_guard(p, &spell, now);
             }
             self.movement(p, &spell, aim, now);
@@ -178,7 +241,10 @@ impl Wands {
                 &spell,
                 p.position() + DVec3::Y * 0.5,
                 None,
-                DVec3::ZERO,
+                ImpactDirection {
+                    self_cast: true,
+                    ..ImpactDirection::from(DVec3::ZERO)
+                },
                 now,
             );
             return;
@@ -200,6 +266,15 @@ impl Wands {
         let spread = FAN_ANGLE * (if spell.has(Rune::Scatter) { 2. } else { 1. })
             / (1. + spell.bonus(Rune::Sight));
         let side = aim.cross(DVec3::Y).try_normalize().unwrap_or(DVec3::X);
+        let channel = if spell.channels() {
+            self.channels
+                .lock()
+                .get(&p.uuid())
+                .filter(|(_, c)| Arc::ptr_eq(&c.spell, spell))
+                .map(|(_, c)| Arc::clone(c))
+        } else {
+            None
+        };
         let mut flight = self.flight.lock();
         for n in 0..=forks {
             // Keep one inherited bolt on the chosen target even in a two-shot fan.
@@ -210,6 +285,9 @@ impl Wands {
             };
             let angle = (f64::from(n) - middle) * spread;
             flight.push(Bolt {
+                channel: channel.as_ref().map(Arc::clone),
+                reflection: Flight::Outbound,
+                transmission: 1.,
                 stage: Stage::Primary,
                 inherited: inherited.map(Arc::downgrade),
                 visited: Vec::new(),
@@ -227,6 +305,9 @@ impl Wands {
         }
     }
     pub(super) fn tick(&self, now: u64) {
+        self.channels
+            .lock()
+            .retain(|_, (last, _)| now.saturating_sub(*last) <= CHANNEL_GAP);
         self.update(now);
         // Effects may trigger another ability. Never hold the queue lock across world calls.
         let mut bolts = std::mem::take(&mut *self.flight.lock());
@@ -240,7 +321,8 @@ impl Wands {
             }
             // Each continuation consumes one bounce, pierce or relay. Resolve the
             // entire pulse this tick so a released beam never keeps travelling.
-            for _ in 0..=bolt.bounces + bolt.pierces + u32::from(bolt.relay) {
+            // A reflected beam also resolves its return leg in this tick.
+            for _ in 0..=bolt.bounces + bolt.pierces + u32::from(bolt.relay) + 1 {
                 if !bolt.advance(now, &mut children, self) {
                     break;
                 }
@@ -305,6 +387,27 @@ fn loaded_beam_length(w: &World, start: DVec3, dir: DVec3, range: f64) -> f64 {
 }
 
 impl Bolt {
+    fn rebound(
+        &mut self,
+        owner: &Arc<Player>,
+        shooter: &Arc<Player>,
+        at: DVec3,
+        factor: f32,
+        now: u64,
+    ) {
+        self.reflection = Flight::Returning(Arc::downgrade(shooter));
+        self.caster = Arc::downgrade(owner);
+        self.pos = at;
+        self.born = now;
+        self.left = match self.stage {
+            Stage::Spark => SPARK_RANGE * self.spell.factor(Rune::Split, Rune::Reach),
+            _ => self.spell.range(),
+        };
+        self.transmission *= factor;
+        self.visited.clear();
+        self.dir = (shooter.bounding_box().center() - at).normalize_or_zero();
+    }
+
     fn is_beam(&self) -> bool {
         self.spell.channels() && matches!(self.stage, Stage::Primary) && self.inherited.is_none()
     }
@@ -327,17 +430,18 @@ impl Bolt {
             return false;
         }
         let s = &self.spell;
-        let scale = if let Some(source) = &self.inherited {
-            if !source
-                .upgrade()
-                .is_some_and(|e| e.is_alive() && !e.is_removed())
-            {
-                return false;
-            }
-            s.stat(Rune::Familiar) as f32 / s.damage().max(1.)
-        } else {
-            1.
-        };
+        let mut scale = self.transmission
+            * if let Some(source) = &self.inherited {
+                if !source
+                    .upgrade()
+                    .is_some_and(|e| e.is_alive() && !e.is_removed())
+                {
+                    return false;
+                }
+                s.stat(Rune::Familiar) as f32 / s.damage().max(1.)
+            } else {
+                1.
+            };
         if let Stage::Aftershock(due, face) = self.stage {
             if now < due {
                 return true;
@@ -356,6 +460,7 @@ impl Bolt {
                     self.pos,
                     0.5 * scale * s.bonus(Rune::Echo) as f32,
                     ImpactDirection {
+                        self_cast: false,
                         travel: DVec3::ZERO,
                         face,
                         beam: None,
@@ -407,7 +512,20 @@ impl Bolt {
             spell_targets(&w, &p, start, scan)
         };
         targets.retain(|target| !self.visited.contains(&target.id()));
-        if seek > 0. {
+        if let Flight::Returning(original) = &self.reflection {
+            if let Some(target) = original.upgrade().filter(|a| {
+                a.has_joined_world()
+                    && Entity::is_alive(a.as_ref())
+                    && Arc::ptr_eq(&a.get_world(), &w)
+                    && opponents(&p, a)
+            }) {
+                self.dir = (target.bounding_box().center() - start)
+                    .try_normalize()
+                    .unwrap_or(self.dir);
+            } else {
+                self.reflection = Flight::Returned;
+            }
+        } else if seek > 0. {
             for target in &targets {
                 let center = target.bounding_box().center();
                 if center.distance_squared(start) > seek_range * seek_range {
@@ -466,18 +584,70 @@ impl Bolt {
             consider(target.as_ref());
         }
         // Interception can also catch a near miss outside the target hitbox.
+        let spark = matches!(self.stage, Stage::Spark);
+        let fraction = if spark {
+            0.3 * s.bonus(Rune::Split) as f32
+        } else {
+            1.
+        };
         let mut player_hit = None;
         if !s.has(Rune::Mercy) {
             let mut players = allies(
                 &w,
                 start,
-                speed.min(self.left) + weave::MAX_INTERCEPT_RADIUS + 1.,
+                speed.min(self.left)
+                    + weave::MAX_INTERCEPT_RADIUS.max(Spell::MAX_PANEL_RADIUS)
+                    + 2.,
             );
             players.retain(|other| opponents(&p, other));
-            if let Some(at) = book.intercept(&w, &players, s, start, stop, now) {
+            let panel = book.panel_hit(&p, &w, start, stop, now);
+            let mirror = if matches!(self.reflection, Flight::Outbound) {
+                book.mirror_hit(&players, start, stop, now, self.channel.as_deref())
+            } else {
+                None
+            };
+            let panel_first = panel.is_some_and(|(_, at)| {
+                mirror.is_none_or(|(_, m)| start.distance_squared(at) <= start.distance_squared(m))
+            });
+            let limit = if panel_first {
+                panel.map(|(_, at)| at)
+            } else {
+                mirror.map(|(_, at)| at)
+            };
+            if let Some(at) = book.intercept(&w, &players, s, start, limit.unwrap_or(stop), now) {
                 s.fx(&w, trail, start, at - start, traveled as f32);
                 s.fx(&w, "bounce", at, -self.dir, 1.);
                 return false;
+            }
+            for before in [true, false] {
+                if before == panel_first
+                    && let Some((id, at)) = panel
+                {
+                    let through =
+                        book.absorb_panel(id, at, Some(s), s.damage() * scale * fraction, now);
+                    if through <= 0. {
+                        s.fx(&w, trail, start, at - start, traveled as f32);
+                        s.fx(&w, "bounce", at, -self.dir, 1.);
+                        return false;
+                    }
+                    self.transmission *= through;
+                    scale *= through;
+                }
+                if before
+                    && let Some((owner, at)) = mirror
+                    && let Some(factor) = book.reflect_hit(
+                        owner,
+                        p.as_ref(),
+                        at,
+                        Some(s),
+                        self.channel.as_deref(),
+                        now,
+                    )
+                {
+                    s.fx(&w, trail, start, at - start, traveled as f32);
+                    self.rebound(owner, &p, at, factor, now);
+                    return true;
+                }
             }
             player_hit = players
                 .into_iter()
@@ -486,7 +656,11 @@ impl Bolt {
         self.left -= start.distance(stop);
         self.pos = stop;
         s.fx(&w, trail, start, stop - start, traveled as f32);
+        if matches!(self.reflection, Flight::Returning(_)) && (contact.is_some() || !wall.miss) {
+            self.reflection = Flight::Returned;
+        }
         let impact = ImpactDirection {
+            self_cast: false,
             travel: if sun || contact.is_some() || !wall.miss {
                 self.dir
             } else {
@@ -497,7 +671,14 @@ impl Bolt {
         };
         if contact.is_none() && !wall.miss {
             if !wall.world_border_hit && !s.has(Rune::Mercy) {
-                book.effects.terrain.strike(&w, wall.block_pos, s, now);
+                book.effects.terrain.strike(
+                    &p,
+                    &w,
+                    (wall.block_pos, wall.location),
+                    s,
+                    scale * fraction,
+                    now,
+                );
             }
             let normal = wall.direction.offset_vec().as_dvec3();
             self.pos += normal * WALL_GAP;
@@ -525,13 +706,7 @@ impl Bolt {
             return false;
         }
         let hit_dir = impact.travel;
-        let spark = matches!(self.stage, Stage::Spark);
-        let mut strength = scale
-            * if spark {
-                0.3 * s.bonus(Rune::Split) as f32
-            } else {
-                1.
-            };
+        let mut strength = scale * fraction;
         let victim = player_hit.as_deref().map(|p| p as &dyn Entity).or_else(|| {
             targets
                 .iter()
@@ -542,7 +717,12 @@ impl Bolt {
         if raw > 0.
             && let Some(victim) = victim
         {
-            let left = book.screen(victim, p.as_ref(), -self.dir, raw, true, Some(s), now);
+            let (left, returned) =
+                book.screen(victim, p.as_ref(), -self.dir, raw, true, Some(self), now);
+            if let Some(r) = returned {
+                self.rebound(&r.owner, &p, r.at, r.factor, now);
+                return true;
+            }
             if left <= 0. {
                 return false;
             }
@@ -611,6 +791,13 @@ impl Bolt {
     // multiply a second generation, even when all four slots are filled.
     fn finish(&self, now: u64, children: &mut Vec<Bolt>, face: Option<Direction>) {
         let child = |stage, dir, left| Bolt {
+            channel: None,
+            reflection: if matches!(self.reflection, Flight::Outbound) {
+                Flight::Outbound
+            } else {
+                Flight::Returned
+            },
+            transmission: self.transmission,
             stage,
             inherited: self.inherited.as_ref().map(Weak::clone),
             dir,
@@ -667,7 +854,11 @@ impl Spell {
             delta.x,
             delta.y,
             delta.z,
-            self.radius()
+            if matches!(phase, "panel" | "aura" | "mirror") {
+                self.barrier_radius()
+            } else {
+                self.radius()
+            }
         );
         if phase == "trail" {
             let mut marks = String::new();
@@ -687,7 +878,7 @@ impl Spell {
             }
         } else if phase == "beam" && strength_or_distance > 0. {
             text.push_str(" 0 continuation");
-        } else if matches!(phase, "cast" | "selfcast" | "burst" | "bounce") {
+        } else if matches!(phase, "cast" | "selfcast" | "utility" | "burst" | "bounce") {
             let runes = if self.runes.is_empty() {
                 String::from("-")
             } else {

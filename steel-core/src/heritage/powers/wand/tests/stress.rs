@@ -83,7 +83,7 @@ fn element_power_is_local_and_survives_rebinding() {
 }
 
 #[test]
-fn every_scaled_modifier_stat_uses_the_same_curve() {
+fn every_scaled_modifier_stat_uses_its_rank_curve() {
     init_vanilla_registry();
     for &r in Rune::ALL {
         let Some((_, base, _)) = r.stat() else {
@@ -93,10 +93,12 @@ fn every_scaled_modifier_stat_uses_the_same_curve() {
         for (n, rank) in RANKS.iter().enumerate() {
             input[5] = sigil("Rune", &format!("{r:?}"), rank);
             let s = Spell::read(&craft(&input).unwrap()).unwrap();
-            assert!(
-                (s.stat(r) - base * 10_f64.powf(n as f64 / 7.)).abs() < 1e-6,
-                "{r:?} {rank}"
-            );
+            let expected = if r == Rune::Reflection {
+                25. * (n + 1) as f64
+            } else {
+                base * 10_f64.powf(n as f64 / 7.)
+            };
+            assert!((s.stat(r) - expected).abs() < 1e-6, "{r:?} {rank}");
         }
     }
 }

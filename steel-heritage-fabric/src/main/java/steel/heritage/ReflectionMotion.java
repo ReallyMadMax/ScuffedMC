@@ -25,12 +25,16 @@ final class ReflectionMotion implements WandVolume.Motion {
 
     static void clear(){recent.clear();}
 
-    static void receive(int id,int tier,Tone[] tones,Vec3 at,Vec3 delta){
-        var motion=new ReflectionMotion(tier,tones,at,delta);
+    static void receive(int id,int tier,Tone[] tones,Vec3 at,Vec3 delta,boolean fromMirror){
+        var motion=new ReflectionMotion(tier,tones,at,delta,fromMirror);
         recent.values().removeIf(old->motion.tick-old.tick>2);
         if(recent.size()>=32)recent.pollFirstEntry();
-        recent.put(id,motion);
-        WandVolume.path(at,motion);
+        // A redirected spell emits its own flight and impact on the server.
+        // Keep the chime without drawing a second, fixed-speed return.
+        if(!fromMirror){
+            recent.put(id,motion);
+            WandVolume.path(at,motion);
+        }
         AbilitySound.play(at,1,RETURN,SoundSource.PLAYERS,.76f,1.06f-motion.tier*.016f);
     }
 
@@ -42,13 +46,13 @@ final class ReflectionMotion implements WandVolume.Motion {
         return true;
     }
 
-    private ReflectionMotion(int rank,Tone[] tones,Vec3 start,Vec3 delta){
+    private ReflectionMotion(int rank,Tone[] tones,Vec3 start,Vec3 delta,boolean fromMirror){
         at=start;
         tier=clamp(rank,0,7);
         guard=incoming=tones;
         tick=Minecraft.getInstance().level.getGameTime();
         distance=delta.length();
-        face=min(.92,distance*.3);
+        face=fromMirror?0:min(.92,distance*.3);
         axis=distance<.001?new Vec3(0,0,1):delta.normalize();
         right=axis.cross(abs(axis.y)>.95?new Vec3(0,0,1):new Vec3(0,1,0)).normalize();
         up=right.cross(axis);
@@ -62,7 +66,7 @@ final class ReflectionMotion implements WandVolume.Motion {
                 right.y*x+up.y*y+axis.y*z,
                 right.z*x+up.z*y+axis.z*z,h,a,c);
         double age=t*ticks(),arrival=5+.08*tier;
-        mirror(p,age,t);
+        if(face>0)mirror(p,age,t);
         if(distance>.1 && age<arrival+4)rebound(p,age,arrival);
         if(age>=arrival)impact(p,(age-arrival)/(ticks()-arrival));
     }

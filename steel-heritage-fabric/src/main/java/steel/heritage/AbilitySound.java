@@ -19,6 +19,13 @@ final class AbilitySound extends SimpleSoundInstance {
         this.range=range;
     }
 
+    static AbilitySound loop(Vec3 pos, SoundEvent event, float gain) {
+        var sound=new AbilitySound(event,SoundSource.PLAYERS,pos,48,gain,1);
+        sound.looping=true;
+        Minecraft.getInstance().getSoundManager().play(sound);
+        return sound;
+    }
+
     static void play(Vec3 pos, int tier, SoundEvent event, SoundSource category, float gain, float pitch) {
         var mc=Minecraft.getInstance();
         int range=24+12*tier;

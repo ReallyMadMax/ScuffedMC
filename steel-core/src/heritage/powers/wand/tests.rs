@@ -271,6 +271,9 @@ fn highest_cost_volley_fits_one_pool_and_children_are_terminal() {
         Err(mana::Failure::Insufficient)
     );
     let primary = Bolt {
+        channel: None,
+        reflection: Flight::Outbound,
+        transmission: 1.,
         inherited: None,
         stage: Stage::Primary,
         spell,
@@ -627,7 +630,7 @@ fn rune_sigil(r: Rune) -> ItemStack {
 #[test]
 fn all_ordered_modifier_pairs_bind_unpack_and_resolve() {
     init_vanilla_registry();
-    assert_eq!(Rune::ALL.len(), 80);
+    assert_eq!(Rune::ALL.len(), 81);
     assert_eq!(Wood::ALL.len(), 12);
     assert_eq!(Element::ALL.len(), 13);
     let mut input = grid();
@@ -819,7 +822,8 @@ fn custom_modifier_sigils_can_be_inscribed_and_upgraded() {
         input[5] = graded(paper, ItemStack::new(&i::NETHERITE_BLOCK));
         let upgraded = Spell::read(&craft(&input).unwrap()).unwrap();
         assert_eq!(base.runes, upgraded.runes);
-        assert!((upgraded.stat_at(0) - base.stat_at(0) * 10.).abs() < 1e-5);
+        let factor = if name == "Reflection" { 8. } else { 10. };
+        assert!((upgraded.stat_at(0) - base.stat_at(0) * factor).abs() < 1e-5);
     }
 }
 
@@ -1378,4 +1382,57 @@ fn solar_channel_advances_until_contact_or_range() {
     }
     book.tick(39);
     assert!(book.flight.lock().is_empty());
+}
+
+#[test]
+fn lingering_checks_occupants_and_expires_with_lasting() {
+    use steel_registry::vanilla_game_rules::PVP;
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("wand_lingering");
+    let w = &fixture.world;
+    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
+    assert!(w.set_game_rule(&PVP, true));
+    let outside = DVec3::new(8., 64., 3.);
+    let at = DVec3::new(8., 64., 9.);
+    let join = |name| {
+        let player = TestPlayerBuilder::new(Arc::clone(w), name, next_entity_id()).build();
+        assert!(w.add_player(Arc::clone(&player), ResetReason::InitialJoin));
+        let _ = player.mark_joined_world();
+        player.teleport_to(outside).unwrap();
+        player.set_client_loaded(true);
+        player
+    };
+    let p = join("Mage");
+    let q = join("Visitor");
+    let mut input = grid();
+    input[6] = ItemStack::new(&i::DRAGON_BREATH);
+    for (start, duration) in [(0, 80), (200, 120)] {
+        let wand = craft(&input).unwrap();
+        let s = Arc::new(Spell::read(&wand).unwrap());
+        assert_eq!(s.stat(Rune::Lingering) * 20., duration as f64);
+        let book = Wands::default();
+        book.resolve(&p, &s, at, None, DVec3::Z, start);
+        let hp = q.get_health();
+        q.teleport_to(at).unwrap();
+        q.set_damage_cooldown_time(0);
+        book.tick(start + 9);
+        assert_eq!(q.get_health(), hp);
+        book.tick(start + 10);
+        assert_eq!(q.get_health(), hp - s.damage() * 0.25);
+        assert!(!q.has_mob_effect(effects::SLOWNESS));
+        q.teleport_to(outside).unwrap();
+        q.set_damage_cooldown_time(0);
+        book.tick(start + 20);
+        assert_eq!(q.get_health(), hp - s.damage() * 0.25);
+        q.teleport_to(at).unwrap();
+        book.tick(start + duration - 10);
+        assert_eq!(q.get_health(), hp - s.damage() * 0.25 - s.damage() * 0.25);
+        q.set_damage_cooldown_time(0);
+        book.tick(start + duration);
+        assert_eq!(q.get_health(), hp - s.damage() * 0.25 - s.damage() * 0.25);
+        q.teleport_to(outside).unwrap();
+        input[5] = ItemStack::new(&i::LAPIS_LAZULI);
+    }
 }

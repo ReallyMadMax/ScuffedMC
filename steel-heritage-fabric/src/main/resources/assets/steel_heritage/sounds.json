@@ -765,14 +765,6 @@
       {
         "name": "steel_heritage:wand/impact_fire_0",
         "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_fire_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_fire_2",
-        "attenuation_distance": 48
       }
     ],
     "subtitle": "subtitle.ancestry.wand_impact"
@@ -781,14 +773,6 @@
     "sounds": [
       {
         "name": "steel_heritage:wand/impact_ice_0",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_ice_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_ice_2",
         "attenuation_distance": 48
       }
     ],
@@ -799,14 +783,6 @@
       {
         "name": "steel_heritage:wand/impact_earth_0",
         "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_earth_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_earth_2",
-        "attenuation_distance": 48
       }
     ],
     "subtitle": "subtitle.ancestry.wand_impact"
@@ -815,14 +791,6 @@
     "sounds": [
       {
         "name": "steel_heritage:wand/impact_lightning_0",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_lightning_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_lightning_2",
         "attenuation_distance": 48
       }
     ],
@@ -833,14 +801,6 @@
       {
         "name": "steel_heritage:wand/impact_cosmic_0",
         "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_cosmic_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_cosmic_2",
-        "attenuation_distance": 48
       }
     ],
     "subtitle": "subtitle.ancestry.wand_impact"
@@ -849,14 +809,6 @@
     "sounds": [
       {
         "name": "steel_heritage:wand/impact_void_0",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_void_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_void_2",
         "attenuation_distance": 48
       }
     ],
@@ -867,14 +819,6 @@
       {
         "name": "steel_heritage:wand/impact_dark_0",
         "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_dark_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_dark_2",
-        "attenuation_distance": 48
       }
     ],
     "subtitle": "subtitle.ancestry.wand_impact"
@@ -883,14 +827,6 @@
     "sounds": [
       {
         "name": "steel_heritage:wand/impact_light_0",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_light_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_light_2",
         "attenuation_distance": 48
       }
     ],
@@ -901,14 +837,6 @@
       {
         "name": "steel_heritage:wand/impact_divine_0",
         "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_divine_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_divine_2",
-        "attenuation_distance": 48
       }
     ],
     "subtitle": "subtitle.ancestry.wand_impact"
@@ -917,14 +845,6 @@
     "sounds": [
       {
         "name": "steel_heritage:wand/impact_water_0",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_water_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_water_2",
         "attenuation_distance": 48
       }
     ],
@@ -935,14 +855,6 @@
       {
         "name": "steel_heritage:wand/impact_air_0",
         "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_air_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_air_2",
-        "attenuation_distance": 48
       }
     ],
     "subtitle": "subtitle.ancestry.wand_impact"
@@ -952,14 +864,6 @@
       {
         "name": "steel_heritage:wand/impact_nature_0",
         "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_nature_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_nature_2",
-        "attenuation_distance": 48
       }
     ],
     "subtitle": "subtitle.ancestry.wand_impact"
@@ -968,14 +872,6 @@
     "sounds": [
       {
         "name": "steel_heritage:wand/impact_venom_0",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_venom_1",
-        "attenuation_distance": 48
-      },
-      {
-        "name": "steel_heritage:wand/impact_venom_2",
         "attenuation_distance": 48
       }
     ],
@@ -1121,6 +1017,38 @@
       },
       {
         "name": "steel_heritage:wand/accent_surge_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.field.pulse": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/field_pulse",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.field.release": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/field_release",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.field.bed": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/field_bed",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.field.beat": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/field_beat",
         "attenuation_distance": 48
       }
     ]

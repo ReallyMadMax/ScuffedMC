@@ -23,22 +23,57 @@ final class GuardMotion implements WandVolume.Motion {
     private static final LinkedHashMap<Integer,GuardMotion> recent=new LinkedHashMap<>();
     static void clear(){recent.clear();}
 
-    private final boolean raising;
+    private final boolean raising,panel;
     private final Vec3 origin;
     private final WeakReference<LivingEntity> wearer;
     private final int hex,iron;
     private final float pool,reduction,absorbed;
+    // Keep the flat-top lattice in sync with weave/guard.rs.
+    private final double panelRadius;
+    private static final double CELL=.38, ROW=sqrt(3)*CELL;
+    private final java.util.Map<Integer,Integer> charge=new java.util.HashMap<>();
+
+    static double readRadius(String[] fields){
+        double radius=Double.parseDouble(fields[9]);
+        if(!(radius>0 && radius<=8))throw new IllegalArgumentException("Invalid shield radius");
+        return radius;
+    }
     private final int[] colors;
     private final SpellSurface floor;
     private final long tick;
     private Vec3 normal;
     private Tone[] attack;
 
+    static void open(Vec3 at){
+        AbilitySound.play(at,1,ABSORB,SoundSource.PLAYERS,.42f,1.42f);
+    }
+    GuardMotion(String[] fields,Tone[] tones,Vec3 at,Vec3 axis){
+        origin=at;normal=axis;raising=false;panel=false;wearer=new WeakReference<>(null);
+        hex=clamp(Integer.parseInt(fields[13]),0,7);
+        iron=clamp(Integer.parseInt(fields[14]),0,7);
+        panelRadius=readRadius(fields);
+        if(fields.length==18)for(String entry:fields[17].split(";")){
+            String[] cell=entry.split(",");
+            if(cell.length!=3)throw new IllegalArgumentException("Invalid shield cell");
+            int q=Integer.parseInt(cell[0]),r=Integer.parseInt(cell[1]);
+            charge.put(q*128+r,clamp(Integer.parseInt(cell[2]),0,255));
+        }
+        pool=Float.parseFloat(fields[16]);reduction=absorbed=0;
+        if(!(pool>=0 && pool<=1))throw new IllegalArgumentException("Invalid shield capacity");
+        floor=null;tick=Minecraft.getInstance().level.getGameTime();
+        colors=new int[tones.length];
+        for(int i=0;i<colors.length;i++)colors[i]=tones[i].color;
+    }
     static void receive(String[] fields,Tone[] tones,Vec3 at,Vec3 delta){
         var mc=Minecraft.getInstance();
         if(mc.gameRenderer.mainCamera().position().distanceToSqr(at)>96*96)return;
         int id=Integer.parseInt(fields[10]);
         var motion=new GuardMotion(id,fields,tones,at,delta);
+        if(motion.panel){
+            WandVolume.path(at,motion);
+            motion.play(at);
+            return;
+        }
         if(motion.raising){
             WandVolume.path(at,motion);
             AbilitySound.play(at.add(0,1,0),1,ABSORB,SoundSource.PLAYERS,.42f,1.42f);
@@ -63,6 +98,8 @@ final class GuardMotion implements WandVolume.Motion {
     }
     private GuardMotion(int id,String[] fields,Tone[] tones,Vec3 at,Vec3 delta){
         raising=fields[1].equals("raise");
+        panel=fields[1].equals("panel");
+        panelRadius=panel?readRadius(fields):1;
         origin=at;
         normal=delta.lengthSqr()>.01?delta.normalize():new Vec3(0,0,1);
         hex=clamp(Integer.parseInt(fields[11]),0,7);
@@ -109,6 +146,13 @@ final class GuardMotion implements WandVolume.Motion {
         // Local depth points back toward the incoming shot.
         Plot plane=(x,y,z,h,a,c)->plot.block(side.x*x+up.x*y+normal.x*z,
             1.08+side.y*x+up.y*y+normal.y*z,side.z*x+up.z*y+normal.z*z,h,a,c);
+        if(panel){
+            // The impact cue is centered on just the struck cell.
+            double fade=pow(1-t,3);
+            cell((x,y,z,h,a,c)->plot.block(side.x*x+up.x*y,side.y*x+up.y*y,
+                    side.z*x+up.z*y,h,a,c),0,0,pool+(1-pool)*fade,1.4*sqrt(fade),true);
+            return;
+        }
         if(pool>=0)bloom(plane,t);
         if(reduction>0){
             var body=wearer.get();
@@ -132,6 +176,51 @@ final class GuardMotion implements WandVolume.Motion {
                         i%5==0?0xfff9df:attack[i%attack.length].color);
             }
         }
+    }
+
+    void shield(Plot plane,double time){
+        int limit=(int)ceil((panelRadius+CELL)/(1.5*CELL));
+        double pulse=1+.04*sin(time*.16);
+        for(int q=-limit;q<=limit;q++)for(int r=-limit;r<=limit;r++){
+            double x=1.5*CELL*q,y=ROW*(r+q*.5);
+            if(x*x+y*y>pow(panelRadius+CELL,2))continue;
+            double strength=charge.getOrDefault(q*128+r,255)/255.;
+            if(strength>0)cell(plane,x,y,strength,pulse,false);
+        }
+        // Close the clipped cells along the actual collision circle. Each
+        // arc fades and disappears with the cell directly beneath it.
+        int count=(int)ceil(TURN*panelRadius/.035);
+        for(int i=0;i<count;i++){
+            double a=TURN*i/count,x=panelRadius*cos(a),y=panelRadius*sin(a);
+            double q=x/(1.5*CELL),r=y/ROW-q*.5,s=-q-r;
+            int u=(int)round(q),v=(int)round(r),w=(int)round(s);
+            if(abs(u-q)>abs(v-r) && abs(u-q)>abs(w-s))u=-v-w;
+            else if(abs(v-r)>abs(w-s))v=-u-w;
+            double strength=charge.getOrDefault(u*128+v,255)/255.;
+            if(strength>0)plane.block(x,y,0,.024*strength*pulse,a,
+                    ElementFusion.mix(0x101421,colors[(i/9)%colors.length],strength));
+        }
+    }
+
+    private void cell(Plot plane,double x,double y,double strength,double pulse,boolean flash){
+        // Inset each outline so an intact neighbor cannot light up a broken cell.
+        double width=(.011+.018*strength)*pulse;
+        double radius=CELL-.036;
+        int steps=panelRadius>3?4:7;
+        for(int edge=0;edge<6;edge++){
+            double a=edge*PI/3,b=a+PI/3;
+            int tint=ElementFusion.mix(0x101421,colors[edge%colors.length],strength);
+            for(int n=0;n<steps;n++){
+                double k=(double)n/steps;
+                double px=x+radius*(cos(a)*(1-k)+cos(b)*k);
+                double py=y+radius*(sin(a)*(1-k)+sin(b)*k);
+                if(!flash && px*px+py*py>panelRadius*panelRadius)continue;
+                plane.block(px,py,0,width,a,tint);
+            }
+        }
+        // A small bright core distinguishes damaged cells from open holes.
+        if(flash || x*x+y*y<panelRadius*panelRadius)
+            plane.block(x,y,0,.049*strength*pulse,PI/4,ElementFusion.mix(0x101421,colors[0],strength));
     }
 
     private void bloom(Plot p,double t){
@@ -186,7 +275,7 @@ final class GuardMotion implements WandVolume.Motion {
         }
     }
 
-    private void armor(Plot p,double t,double fx,double fz){
+    void armor(Plot p,double t,double fx,double fz){
         double snap=pow(max(0,1-t*8),3),fade=min(1,(1-t)*2.3);
         int gold=0xffbd45;
         for(int side:new int[]{-1,1}){

@@ -17,8 +17,8 @@ pub(super) struct Link {
     pub after: String,
 }
 use Rune::{
-    Echo, Familiar, Focus, Harvest, Homing, Lasting, Magnet, Mend, Power, Reach, Resurrection,
-    Sentinel, Size, Split, Swarm, Swift, Ward,
+    Barrier, Echo, Familiar, Focus, Harvest, Homing, Lasting, Magnet, Mend, Power, Reach,
+    Reflection, Resurrection, Sentinel, Size, Split, Swarm, Swift, Ward,
 };
 
 impl Rune {
@@ -104,6 +104,18 @@ impl Spell {
             .sum()
     }
 
+    // Size expands the plane independently of the spell's blast and Power links.
+    fn panel_radius(bonus: f64) -> f64 {
+        const BASE_RADIUS: f64 = 1.;
+        (BASE_RADIUS * (1. + bonus)).min(Self::MAX_PANEL_RADIUS)
+    }
+
+    pub(crate) const MAX_PANEL_RADIUS: f64 = 8.;
+
+    pub(crate) fn barrier_radius(&self) -> f64 {
+        Self::panel_radius(self.size_bonus())
+    }
+
     pub(crate) fn element_radius(&self, i: usize) -> f64 {
         if self.channels() {
             self.base_radius()
@@ -170,7 +182,7 @@ impl Spell {
             let e = self.left_target();
             let target = self.runes.get(j).copied().filter(|next| {
                 kind != Size
-                    || matches!(*next, Size | Magnet)
+                    || matches!(*next, Size | Magnet | Barrier | Reflection)
                     || next.stat().is_some_and(|(source, _, _)| source == Size)
             });
             let name = target.map_or_else(|| self.elements[e].label(), Rune::label);
@@ -180,6 +192,11 @@ impl Spell {
                     "Damage",
                     f64::from(self.unlinked_damage(e)),
                     f64::from(self.element_damage(e)),
+                ),
+                (Size, Some(Barrier | Reflection)) => (
+                    "Shield radius (blocks)",
+                    Self::panel_radius(self.size_bonus() - self.boost_at(i)),
+                    self.barrier_radius(),
                 ),
                 (Size, None) => (
                     "Blast radius (blocks)",

@@ -40,6 +40,7 @@ impl Rune {
             Reflection => (Power, 25.0, "Reflected %"),
             Fortification => (Power, 15.0, "Reduction %"),
             Thorns => (Power, 20.0, "Returned %"),
+            Lingering => (Lasting, 4.0, "Seconds"),
             Sanctuary => (Lasting, 6.0, "Seconds"),
             Purification => (Power, 1.0, "Cleanses per 3s"),
             Interception => (Power, 1.0, "Charges"),

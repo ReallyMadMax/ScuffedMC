@@ -43,8 +43,9 @@ public final class DarkFields {
         for(int i=active.size()-1;i>=0;i--){
             Field field=active.get(i);
             long age=tick-field.start;
-            boolean done=!field.owner.isAlive() || age>=SpellMotion.visualTicks(field.ticks);
-            double radius=done?0:field.peak*(field.owner.eclipse()?totality(age,field.ticks):reach(age,field.ticks,field.rift));
+            int duration=SpellMotion.visualTicks(field.ticks);
+            boolean done=!field.owner.isAlive() || (!field.owner.lingering() && age>=duration);
+            double radius=done?0:field.peak*(field.owner.lingering()?field.owner.fieldLight(age):field.owner.eclipse()?totality(age,field.ticks):reach(age,field.ticks,field.rift));
             // A rift begins with a closed seam. Keep it scheduled until it opens.
             if(done){
                 active.remove(i);

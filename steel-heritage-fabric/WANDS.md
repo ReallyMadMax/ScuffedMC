@@ -89,7 +89,7 @@ Each socket carries its own animated mark. Click **Preview** to watch the modifi
 | Embedded in the side | Reach |
 | Rotates with the crystal | Power, Haste, Surge, Focus, Overdrive, Pierce |
 | Circles the gem | Homing, Blink, Familiar |
-| Pinned beneath the crystal | Glide, Recoil, Cultivation, Weathercall, Possession, Resurrection, Totem, Reflection, Second Wind, Periodic |
+| Pinned beneath the crystal | Glide, Recoil, Cultivation, Weathercall, Possession, Resurrection, Totem, Reflection, Second Wind, Periodic, Lingering |
 | Small sparks near the gem | Swift, Lasting, Magnet, Bloom, Scatter, Reverse, Split |
 | Traces a figure eight | Stasis, Relay |
 | Bounces between the prongs | Bounce |
@@ -101,6 +101,14 @@ Each socket carries its own animated mark. Click **Preview** to watch the modifi
 Elements and modifiers share an eight-point budget. The center stick and optional wood cost nothing. Each modifier costs one point. Raw elements and Common through Epic element runes use one slot each. Legendary, Mythic and Divine runes use two. Unique runes use four. Counts are per ingredient, regardless of stack size.
 
 For example, a Unique Phoenix (4), Legendary Air (2), cherry wood (0), Power (1) and Bounce (1) fill all eight slots. The meter above the inventory previews your total while you hover with an item. Wandcraft rejects over-budget drops. If the normal crafting view already contains an over-budget recipe, remove an item to get back within the limit.
+
+## Lingering
+
+Use **Dragon’s Breath** to leave the spell at the point of impact. After the initial hit, the field deals 25% of impact damage every half second to eligible targets in sight and in range. Walking out stops the pulses. The field checks for new targets each time. Mercy disables hostile fields.
+
+Place **Lasting** (lapis lazuli) immediately before **Lingering** to extend the common field from four to six seconds. Channel refreshes the timer when it hits the same point again. Damage pulses do not repeat mining, knockback or status effects.
+
+Lingering fields have a continuous sound at the impact point. Moving effects pulse as their animation repeats. Solid formations pulse once a second. The sound fades out when the field expires.
 
 ## Channel
 
@@ -164,7 +172,7 @@ Use the same table. Place a **raw plank or modifier ingredient in the center**, 
 
 [Watch all eight ranks on modifiers, wood and wands](clips/eight-ranks.mp4). Common keeps the plain sprite. Uncommon and Rare add green glints and blue flashes. Epic has purple trails. Legendary has a gold sweep and three sparkles. Mythic adds a pink flame ring. Divine has crossed cyan orbits with four moving stars and pulsing gold diamonds. Unique has wings and a jeweled crown.
 
-The multiplier is `10^(tier index / 7)`, from Common at index 0 to Unique at index 7. Each step multiplies the bonus by about 1.389. Calculations use full precision. The shared power column excludes directional boosters.
+Except for Reflection, the multiplier is `10^(tier index / 7)`, from Common at index 0 to Unique at index 7. Each step multiplies the bonus by about 1.389. Calculations use full precision. The shared power column excludes directional boosters.
 
 The multiplier applies to scalable bonuses such as extra range, healing and damage. Penalties and counts such as bounces stay fixed. Upgraded wood and modifiers other than directional boosters also contribute to a shared power bonus for damage, healing, force and effect duration. A wand's name uses the wood color. Each modifier keeps its own tier.
 
@@ -182,7 +190,7 @@ The multiplier applies to scalable bonuses such as extra range, healing and dama
 
 ## Elements
 
-You hear the spell launch and see its trail in flight. Elemental animations and modifier glyphs appear at impact. Crouch-casting places the impact at your feet. Barrier also shows its shield when raised. Each element has three launch and three impact sounds. Fused spells blend their elements and play at most one extra modifier accent per impact.
+You hear the spell launch and see its trail in flight. Elemental animations and modifier glyphs appear at impact. Crouch-casting places the impact at your feet. Defensive and utility self-casts show their shield, structure or support glyph. The full elemental burst plays when the cast damages a target. Mercy suppresses the damaging burst. Sanctuary and Purification keep their circles between pulses. Each element has three launch and three impact sounds. Fused spells blend their elements and play at most one extra modifier accent per impact.
 
 Offensive spells affect hostile mobs and, when PvP is enabled, opposing players. Beneficial effects go to the caster and friendly players. Add Mercy (honeycomb) to cast friendly spells on other players. Repeating an element raises base damage. Repeated status effects follow normal effect stacking rules.
 
@@ -218,9 +226,9 @@ Divine deals and receives neutral elemental damage against every element. Its Sa
 
 Each attack socket faces each defense socket. Average all pairs, counting repeated gems and neutral results. A Water + Nature bolt into Fire averages +30% and −30% for a neutral hit. Rarity still changes the underlying stats.
 
-- A direct bolt against an active Barrier, Fortification, Reflection or Second Wind applies that average once before other reductions. Ward's absorption supplies the defense if there is no such guard. An unprotected player has no elemental matchup. Ordinary mob damage and physical projectiles have no elemental type.
+- A bolt that crosses a fixed Barrier spends its elemental damage against that panel. Only the unabsorbed fraction continues. The target’s active Fortification or Second Wind sets the matchup for a direct hit. Ward supplies the defense if no other guard applies. Ordinary mob damage and physical projectiles have no elemental type.
 - Reflection scales the usual return from the original hit by the opposite percentage. Interception adjusts its three-block radius in the same direction. Against Water, a Fire interception reaches 2.1 blocks. Against Nature it reaches 3.9.
-- Temporary Wall and Dome panels stop the current shot. A major advantage cuts 3.6 seconds from the struck panel’s life and a minor advantage cuts 1.8. A resisted shot adds the same time, capped at 15.6 seconds from placement. Permanent glass stays unchanged.
+- Temporary Wall and Dome panels inherit all cast elements. Their matchup adjusts both damage and remaining life. A major advantage cuts 3.6 seconds from the struck panel’s life and a minor advantage cuts 1.8. Resistance adds the same time up to 15.6 seconds from placement. Ice cover resists Fire by 15%, an exception to the direct combat chart. Ordinary and permanent glass take neutral damage.
 - Each equipped element boosts its signature modifier’s effect by 15%. The bonus applies once per matching modifier even with repeated gems. It preserves rarity multipliers, tradeoffs and directional links. Look for the element and +15% on the crafted wand. Lightning extends Relay's jump from 8 to 9.2 blocks, Water increases Common Barrier from 6 to 6.9 HP, Fire boosts Starburst spark damage and Earth boosts Mend healing.
 
 To refresh the chart, matrix and calculator after editing the server's wand/affinity.rs, run `python3 tools/affinity_chart.py` from the client project.
@@ -260,7 +268,7 @@ Hover over the arrow to highlight its target. A violet arrow needs a complete re
 | Reach | Impact radius | Swift or Focus flight distance, Homing search radius, Starburst spark travel, Loot magnet pickup bonus |
 | Size | Entire blast | Loot magnet pickup bonus and compatible area effects such as Excavation |
 | Power | That element’s share of direct damage | Mend healing, Aftershock repeat strength, Starburst spark strength |
-| Lasting | Timed effects of that element | Ward, Mining haste or summon duration |
+| Lasting | Timed effects of that element | Lingering, Ward, Mining haste or summon duration |
 
 Identical consecutive boosters amplify the next booster’s percentage. Common Reach gives +50%, so two in sequence make the second give +75%. Unique Reach gives +500%, taking a 2.5-block radius to 15 blocks. Unique Power gives +350%. A common Reach turns 24 blocks of flight into 36 on Swift, or 36 into 54 with spruce wood. Each booster still costs one slot and its usual mana. Its rarity improves the local percentage without adding shared power. Previously crafted wands retain their original bonuses until rebound.
 
@@ -278,6 +286,7 @@ Hover over a modifier sigil to see its effect and standalone stats at that rank.
 | Diamond | Power adds 35% to the linked damage, healing or secondary strength |
 | Redstone | Quick cast shortens recovery |
 | Lapis lazuli | Lasting adds 50% to the linked duration |
+| Dragon’s breath | Lingering leaves a damaging area at impact for 4 seconds |
 | Nether quartz | Fork adds a bolt and reduces damage per bolt |
 | Iron ingot | Loot magnet draws nearby eligible drops toward you |
 | Glistering melon slice | Mend heals players |
@@ -333,7 +342,7 @@ Leave the wood socket empty for a plain handle with no wood bonus. A Unique elem
 
 ## Expansion playtest
 
-The 48 additions use the same four modifier positions and eight-slot budget. All 80 modifiers can be paired in either order. Shape, movement, terrain and guard effects resolve on the primary cast or impact. Aftershock, Starburst and inherited bursts repeat the elemental impact, without recursively creating summons, terrain edits or more triggers.
+The 48 additions use the same four modifier positions and eight-slot budget. All 81 modifiers can be paired in either order. Shape, movement, terrain and guard effects resolve on the primary cast or impact. Aftershock, Starburst and inherited bursts repeat the elemental impact, without recursively creating summons, terrain edits or more triggers.
 
 For the nine illustrated modifiers marked **Named paper**, rename **paper** at an anvil using the exact modifier name below, including spaces. Put it between two amethyst shards in the middle row of the standard crafting table. Leave the top center empty for Common, or use the normal sigil catalyst there. Take the illustrated sigil to Wandcraft. For the wooden villager, name the paper **Totem**.
 
@@ -360,7 +369,7 @@ Dash, Ascension and Recoil combine into a physics impulse. Distance depends on c
 
 ### Environment
 
-Excavation uses iron pickaxe drops and skips block entities and unbreakable blocks. Add Smelting for furnace recipes and Loot Magnet to collect. Cultivation covers wheat, carrots, potatoes and beetroot. Fire converts sand to glass, Ice freezes water, Nature grows grass on dirt. Sponge shots land on water or lava. One Common Gunpowder raises the drain radius from 3 to 4.5 blocks in either order. Nearby liquid can flow back into the cleared area. Weathercall pulses elemental strikes locally. Area edits are limited to an eight-block radius and 256 changed cells per impact.
+Excavation uses iron pickaxe drops and skips block entities and unbreakable blocks. The sound comes from the material you break. Larger hits sound deeper and louder, with a second crunch at five or more blocks. Add Smelting for furnace recipes and Loot Magnet to collect. Cultivation covers wheat, carrots, potatoes and beetroot. Fire converts sand to glass, Ice freezes water, Nature grows grass on dirt. Sponge shots land on water or lava. One Common Gunpowder raises the drain radius from 3 to 4.5 blocks in either order. Nearby liquid can flow back into the cleared area. Weathercall pulses elemental strikes locally. Area edits are limited to an eight-block radius and 256 changed cells per impact.
 
 | Modifier | Ingredient | Common stat | Linked booster |
 |---|---|---|---|
@@ -393,7 +402,7 @@ Familiar, Swarm and revived allies guard the caster. They hold a position nearby
 
 Every Familiar form uses the same roles. Grounded forms walk at up to 4.2 blocks per second and flyers move at up to 6. They turn by up to 9 degrees per tick while guarding.
 
-- **Guard** — Barrier, Reflection, Interception, Fortification, Thorns, Second Wind, Wall or Dome send the familiar about 2.8 blocks ahead. It tracks approaching projectiles, recent attacks and hostile mobs. It has to face the attack and physically get between it and the caster. An enemy can flank it, rush inside or kill it. Barrier capacity and Interception charges belong to the summon. Wall and Dome deploy once on a threat, with the rear left open. Placed blocks expire on their own timer.
+- **Guard** — Barrier, Reflection, Interception, Fortification, Thorns, Second Wind, Wall or Dome send the familiar about 2.8 blocks ahead. It tracks approaching projectiles, recent attacks and hostile mobs. It has to face the attack and physically get between it and the caster. An enemy can flank it, rush inside or kill it. Barrier capacity, a single Reflection and Interception charges belong to the summon. Wall and Dome deploy once on a threat, with the rear left open. Placed blocks expire on their own timer.
 - **Support** — Mercy, Ward, Mend, Cleanse, Harvest, Sanctuary, Purification or Totem keep the familiar behind and to one side, within range and sight for owner support. Mercy suppresses attacks.
 - **Hybrid** — Guard positioning takes priority. A familiar can still support the owner and attack nearby hostile mobs once in position. Without guard or support modifiers it pursues targets normally.
 
@@ -432,7 +441,7 @@ Sentinel stays at impact. Decoy attracts hostiles. Possession redirects an eligi
 
 ### Construction
 
-Staircase creates stone stairs that rise in the direction of the shot. Crouch-cast to start one block ahead of your feet. Other structures use glass colored by the target element. They expire after 12 seconds, or the listed time for Cage. Permanence costs one glass per placed block in survival. Construction fills empty space only. Maximum span is 48 blocks, dome radius 8, with up to 1,024 active temporary cells per player.
+Staircase creates stone stairs that rise in the direction of the shot. Crouch-cast to start one block ahead of your feet. Glass structures use stained glass matched to the wand. A fused wand alternates the two colors across the structure. Both colors of temporary Wall and Dome glass retain the full elemental combination. They expire after 12 seconds, or the listed time for Cage. Permanence costs one glass per placed block in survival. Construction fills empty space only. Maximum span is 48 blocks, dome radius 8, with up to 1,024 active temporary cells per player.
 
 | Modifier | Ingredient | Common stat | Linked booster |
 |---|---|---|---|
@@ -449,22 +458,40 @@ Staircase creates stone stairs that rise in the direction of the shot. Crouch-ca
 
 When PvP is enabled, Homing, Relay, Proximity, splash damage and Weathercall include opposing players. Direct bolts apply elemental effects on damaging hits. Mercy can reach players without spending Interception charges. Weathercall checks for visible targets once per second, starting one second after impact. Each pulse checks PvP eligibility again.
 
-Wall and Dome stop bolts at their solid blocks. Bounce can ricochet off that cover. Interception spends one charge to destroy an incoming projectile or hostile bolt within sight and range (three blocks before elemental affinity). An intercepted bolt cannot trigger impact effects, Split or Echo.
+[Reflection, Channel and Swift](clips/Reflection-channel.mp4) · [Wall and Dome self-casts](clips/Wall-forward.mp4) · [All eight defenses](clips/persistent-guards/Magecraft-guards.mp4) · [Barrier under fire](clips/Barrier-cells.mp4) · [Overlapping hits on an Ice Wall](clips/glass-spread/Ice-Wall.mp4)
 
-On a hit, Fortification reduces damage by up to 90%, then Barrier absorbs the remainder until its pool runs out. Reflection returns a share of the incoming bolt damage to the caster once. It also works against hostile mob projectiles. Thorns responds to hostile mob attacks. Second Wind heals once at 25% health. Sanctuary and Purification affect nearby players.
+A self-cast **Wall** starts one block ahead of your feet, perpendicular to your horizontal facing. A self-cast **Dome** stays centered on your feet. Aimed casts build at the impact point. Both structures skip occupied spaces.
 
-Barrier raises a visible hexagonal shield in front of you as the spell launches. The opening animation lasts 1.4 seconds. Protection lasts up to 10 seconds at base duration or until spent. On Impact delays activation until impact, and Familiar carries its own guard.
+**Wall and Dome** stop the current shot at the block it strikes. Bounce can ricochet off that cover. Damaging bolts and beams can crack any glass block or pane where the caster can build. The struck block takes full damage. Cracks spread across connected glass, fading with distance from the impact. Larger spells reach farther, up to eight blocks and 256 glass blocks per hit. Overlapping hits add up even when they land on different blocks. Each block takes 9 damage to break. Cracks fade after 10 seconds without another hit. Mercy leaves glass intact. Temporary panels can still expire before they break.
 
-On a mitigated hit, Barrier flashes a directional patch of hexagons. Listen for a glassy ping, a crack below 40% remaining capacity, or a shatter on depletion. Fortification locks plates onto the wearer with a metallic double click and sends a low pulse along the floor. When combined, both sounds play on the same hit, with the armor layer quieter. These positional cues fade out over 36 blocks.
+**Barrier** stays where you raised it, 1.35 blocks ahead of you. Step aside and it still catches hostile wand shots crossing its face. Step outside its protection and a shot can hit you directly. The panel lasts 10 seconds at base duration. Size (Gunpowder) adds more hexagons of the same size. One Common Size increases the radius from 1 to 1.5 blocks. Two adjacent Common copies give 1.75 blocks. The radius caps at 8 blocks.
 
-Reflection opens a faceted mirror with a rising chime and sends a streak back toward the attacker. Higher tiers add bevels, more leading arrows and extra strands of light. The return uses the defender’s colors and picks up the incoming wand’s colors. Damage resolves immediately. The streak is visual and cannot trigger another reflection.
+Each hexagon has its own absorption, increased by Power. An impact costs the struck cell the damage it absorbs and each of its six neighbors a quarter of that amount. Excess damage continues through. Aim at the same spot to open a hole while the surrounding shield stays up. The edges show the casting element, alternating between both colors for a fused wand. A damaged cell dims, cracks audibly below 40% and fades away when it breaks.
+
+**Fortification** keeps armor plates on the wearer and reduces incoming damage by up to 90%. A hit adds a metallic double click and a floor pulse.
+
+**Reflection** follows your facing until it catches a hostile shot or expires. The first bolt to cross the diamond turns back toward its original caster. It keeps its speed, elements, remaining modifiers and impact effects. A moving shooter stays targeted until the first collision. Cover or another enemy can still intercept the return. A returned spell cannot reflect again. Mercy, melee and misses leave the mirror intact.
+
+A continuous Channel counts as one use. The first pulse spends the mirror. Later pulses from that same hold that cross its face keep reflecting, even after the original timer ends. Other attacks can get through. Release and press again to start a new channel.
+
+The diamond spans 2 blocks at its widest point. One Common Size (Gunpowder) widens it to 3 blocks, with the same 8-block radius cap as Barrier. Each Reflection rank adds 25 percentage points. Power, matching crystal bonuses and elemental matchups apply to the base return. Stacking Reflection adds damage to one use.
+
+| Common | Uncommon | Rare | Epic | Legendary | Mythic | Divine | Unique |
+|---|---|---|---|---|---|---|---|
+| 25% | 50% | 75% | 100% | 125% | 150% | 175% | 200% |
+
+**Thorns** wraps the wearer in a vine and retaliates against hostile mobs and opposing players. Returned Thorns damage cannot start a chain. **Interception** shows orbiting lights until its charges run out. It spends one charge to destroy an incoming projectile or hostile bolt within range. A stopped bolt cannot trigger impact effects, Split or Echo.
+
+**Second Wind** shows a heart until a hit would leave the wearer at or below 25% health. It heals once. **Sanctuary** marks the healing area with a gold circle. **Purification** marks the cleansing area in green. Both circles stay visible between pulses.
+
+Casting a new personal guard replaces the previous one. Use multiple modifiers on the same wand to combine them. On Impact delays activation. A Familiar carries its own guard.
 
 The defensive modifier's rarity determines the layers of the effect. The defending wand supplies its colors. A direct bolt leaves a small splash of the attacking element at the contact point. The normal burst remains on the ground for Ward spells.
 
 | Modifier | Ingredient | Common stat | Linked booster |
 |---|---|---|---|
-| Barrier | Glass | 6 absorption | Power |
-| Reflection | Named paper | 25 reflected % | Power |
+| Barrier | Glass | 6 absorption per hexagon | Power for absorption, Size for radius |
+| Reflection | Named paper | 25% returned | Power for damage, Size for width |
 | Fortification | Iron chestplate | 15 reduction % | Power |
 | Thorns | Cactus | 20 returned % | Power |
 | Sanctuary | Golden apple | 6 seconds | Lasting |

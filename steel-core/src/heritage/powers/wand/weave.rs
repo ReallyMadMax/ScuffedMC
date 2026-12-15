@@ -1,12 +1,17 @@
 //! Time-limited wand effects. Work leaves the mutex before touching a world.
 //! Only a paid cast arms conditions. Each successful gate advances the cursor.
+mod guard;
 use super::super::{LivingEntity, dispel, effect, hit, island, push, techniques};
+use super::impact::ImpactMode;
 use super::{
     Arc, DVec3, Entity, FxHashMap, Player, Rune, SECOND, Spell, SyncMutex, Uuid, Wands, Weak,
     World, allies, barrage, nearby, opponents, spell_targets, spirits, terrain, visible,
 };
 use crate::entity::RemovalReason;
 use Rune::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+static NEXT_FIELD: AtomicU64 = AtomicU64::new(1);
+const PULSE_INTERVAL: u64 = SECOND / 2;
 use steel_utils::BlockPos;
 
 const WINDOW: u64 = 10 * SECOND;
@@ -38,18 +43,19 @@ struct Signal {
     kind: Rune,
     at: DVec3,
 }
+#[derive(Clone)]
 struct Guard {
+    panel: guard::Panel,
     spell: Arc<Spell>,
     capacity: f32,
     world: Weak<World>,
     until: u64,
-    barrier: f32,
     reduction: f32,
     reflection: f32,
     thorns: f32,
     wind: f32,
     charges: u32,
-    counter: Option<(i32, f32, bool)>,
+    counter: Option<(i32, f32)>,
     owner: Weak<Player>,
 }
 struct Job {
@@ -67,6 +73,10 @@ enum Task {
         cursor: usize,
         self_cast: bool,
         remaining: u8,
+    },
+    Lingering {
+        id: u64,
+        strength: f32,
     },
     Recall,
     Field(Rune, Option<steel_utils::Direction>),
@@ -106,6 +116,48 @@ impl Effects {
             });
         }
     }
+    fn linger(
+        &self,
+        p: &Arc<Player>,
+        spell: &Arc<Spell>,
+        at: DVec3,
+        now: u64,
+        strength: f32,
+    ) -> ImpactMode {
+        let ticks = ticks(spell.stat(Lingering));
+        let owner = Arc::downgrade(p);
+        let world = Arc::downgrade(&p.get_world());
+        let mut jobs = self.jobs.lock();
+        // A held beam refreshes its existing contact without postponing damage.
+        for job in jobs.iter_mut() {
+            if let Task::Lingering { id, .. } = job.kind
+                && job.owner.ptr_eq(&owner)
+                && job.world.ptr_eq(&world)
+                && job.until > now
+                && job.at.distance_squared(at) < 0.0625
+                && job.spell == *spell
+            {
+                job.until = now + ticks;
+                job.kind = Task::Lingering { id, strength };
+                return ImpactMode::Lingering { id, ticks };
+            }
+        }
+        if jobs.iter().filter(|j| j.owner.ptr_eq(&owner)).count() >= MAX_JOBS {
+            return ImpactMode::Normal;
+        }
+        let id = NEXT_FIELD.fetch_add(1, Ordering::Relaxed);
+        jobs.push(Job {
+            owner,
+            world,
+            spell: Arc::clone(spell),
+            at,
+            next: now + PULSE_INTERVAL,
+            until: now + ticks,
+            kind: Task::Lingering { id, strength },
+        });
+        ImpactMode::Lingering { id, ticks }
+    }
+
     fn signal(&self, p: &Player, kind: Rune, at: DVec3) {
         let mut signals = self.signals.lock();
         if !signals
@@ -151,15 +203,18 @@ impl Wands {
             g.charges -= 1;
             return 0.;
         }
-        let reflected = g.thorns + if projectile { g.reflection } else { 0. };
-        if reflected > 0.
+        if damage > 0.
+            && g.thorns > 0.
             && let Some(id) = attacker
         {
-            g.counter = Some((id, damage * reflected, projectile && g.reflection > 0.));
+            g.counter = Some((id, damage));
         }
         let mut left = damage * (1. - g.reduction);
-        let take = left.min(g.barrier);
-        g.barrier -= take;
+        let take = if g.panel.nearby(p) && attacker.is_none() {
+            g.panel.drain((0, 0), left, g.capacity)
+        } else {
+            0.
+        };
         left -= take;
         if g.wind > 0. && p.get_health() - left <= p.get_max_health() * CRITICAL {
             left -= p.get_max_health() * std::mem::take(&mut g.wind);
@@ -170,7 +225,7 @@ impl Wands {
         if damage > 0. && (take > 0. || g.reduction > 0.) {
             let spell = Arc::clone(&g.spell);
             let remaining = if take > 0. {
-                g.barrier / g.capacity
+                g.panel.remaining((0, 0), g.capacity) / g.capacity
             } else {
                 -1.
             };
@@ -248,6 +303,13 @@ impl Wands {
         let mut guards = self.effects.guards.lock();
         let guard = guards.get_mut(&id)?;
         guard.charges = guard.charges.checked_sub(1)?;
+        if guard.charges == 0 {
+            let snapshot = guard.clone();
+            drop(guards);
+            if let Some(owner) = snapshot.owner.upgrade() {
+                snapshot.show(&owner, now);
+            }
+        }
         Some(start + dir * distance)
     }
 
@@ -280,48 +342,22 @@ impl Wands {
             .lock()
             .get(&target.uuid())
             .filter(|g| g.until > now && g.world.ptr_eq(&Arc::downgrade(&world)))
-            .filter(|g| g.reflection > 0. || g.barrier > 0. || g.reduction > 0. || g.wind > 0.)
-            .map(|g| (Arc::clone(&g.spell), g.reflection));
+            // A fixed Barrier resolves affinity at the panel. A breach or flank
+            // must not grant its caster another elemental defense.
+            .filter(|g| g.reduction > 0. || g.wind > 0.)
+            .map(|g| Arc::clone(&g.spell));
         // One contest per hit, even when several defenses share the wand.
-        // A strong guard both mitigates more and returns more of the original hit.
         let edge = defense.as_ref().map_or_else(
             || self.ward_edge(target, spell, now),
-            |(guard, _)| spell.edge(&guard.elements),
+            |guard| spell.edge(&guard.elements),
         ) as f32;
-        // Normal player damage already applies Fortification and Barrier. Return
-        // damage only, never a second cast with its own triggers or reflection.
+        // Normal player damage already applies Fortification.
         let health = target.get_health();
         if !spell.spell_hit(caster, &world, target.as_ref(), damage * (1. + edge), false) {
             return;
         }
         if target.get_health() < health {
             spell.on_hit(target.as_ref(), 0., target.position() - caster.position());
-        }
-        if let Some((guard, fraction)) = defense
-            && fraction > 0.
-            && opponents(target, caster)
-        {
-            Self::reflection_fx(&world, &guard, target, caster.as_ref());
-            hit(
-                target,
-                &world,
-                caster.as_ref(),
-                damage * fraction * (1. - edge),
-            );
-        }
-    }
-
-    fn reflection_fx(world: &World, guard: &Spell, defender: &Player, attacker: &dyn Entity) {
-        let from = defender.bounding_box().center();
-        let delta = attacker.bounding_box().center() - from;
-        let cue = format!(
-            "{} {} {}",
-            guard.visual_cue("reflect", from, delta, 1.),
-            defender.id(),
-            guard.guard_tier(Reflection)
-        );
-        for viewer in allies(world, from, super::FX_RADIUS) {
-            viewer.send_packet(super::message(&cue));
         }
     }
 
@@ -417,35 +453,22 @@ impl Wands {
     pub(super) fn arm_guard(&self, a: &Arc<Player>, s: &Arc<Spell>, now: u64) {
         let w = a.get_world();
         let pct = |r| s.stat(r) as f32 / 100.;
-        self.effects.guards.lock().insert(
-            a.uuid(),
-            Guard {
-                spell: Arc::clone(s),
-                capacity: s.stat(Barrier) as f32,
-                owner: Arc::downgrade(a),
-                world: Arc::downgrade(&w),
-                until: now + s.duration(WINDOW as i32) as u64,
-                barrier: s.stat(Barrier) as f32,
-                reduction: pct(Fortification).min(0.9),
-                wind: pct(SecondWind).min(1.),
-                reflection: pct(Reflection),
-                thorns: pct(Thorns),
-                charges: s.stat(Interception).round() as u32,
-                counter: None,
-            },
-        );
-        if s.has(Barrier) {
-            let at = a.position();
-            let cue = format!(
-                "{} {} {} 0 1 0 0",
-                s.visual_cue("raise", at, a.look_angle(), 1.),
-                a.id(),
-                s.guard_tier(Barrier)
-            );
-            for viewer in allies(&w, at, super::FX_RADIUS) {
-                viewer.send_packet(super::message(&cue));
-            }
-        }
+        let guard = Guard {
+            panel: guard::Panel::new(a, s),
+            spell: Arc::clone(s),
+            capacity: s.stat(Barrier) as f32,
+            owner: Arc::downgrade(a),
+            world: Arc::downgrade(&w),
+            until: now + s.duration(WINDOW as i32) as u64,
+            reduction: pct(Fortification).min(0.9),
+            wind: pct(SecondWind).min(1.),
+            reflection: pct(Reflection),
+            thorns: pct(Thorns),
+            charges: s.stat(Interception).round() as u32,
+            counter: None,
+        };
+        guard.show(a, now);
+        self.effects.guards.lock().insert(a.uuid(), guard);
     }
 
     pub(super) fn resolve(
@@ -454,7 +477,7 @@ impl Wands {
         s: &Arc<Spell>,
         at: DVec3,
         direct: Option<i32>,
-        dir: DVec3,
+        dir: impl Into<super::ImpactDirection>,
         now: u64,
     ) {
         self.resolve_scaled(p, s, at, direct, dir.into(), now, 1.);
@@ -512,7 +535,12 @@ impl Wands {
             Vec::new()
         };
         self.effects.terrain.apply(p, &w, s, at, dir, now);
-        s.impact(p, &w, at, strength, dir, direct);
+        let mode = if s.has(Lingering) && !s.has(Mercy) && dir.travel != DVec3::ZERO {
+            self.effects.linger(p, s, at, now, strength)
+        } else {
+            ImpactMode::Normal
+        };
+        s.apply_impact(p, &w, at, strength, dir, direct, mode);
         if s.has(Ward) {
             let until = now + s.buff_ticks(Ward, super::impact::BUFF_TICKS) as u64;
             for a in allies(&w, at, s.base_radius() + 1.) {
@@ -532,27 +560,16 @@ impl Wands {
                 }
             }
         }
-        if !s.has(Familiar)
-            && [
-                Barrier,
-                Fortification,
-                Reflection,
-                Thorns,
-                Interception,
-                SecondWind,
-            ]
-            .iter()
-            .any(|&r| s.has(r))
-        {
+        if !s.has(Familiar) && s.personal_guard() {
             let mut recipients = allies(&w, at, s.base_radius() + 1.);
             recipients.retain(|a| {
                 s.supports(p, a)
                     && Some(a.id()) != direct
                     && visible(&w, at, a.bounding_box().center())
             });
-            // The caster's barrier was armed on launch. A late impact or
+            // The caster's guard was armed on launch. A late impact or
             // extra bolt must never refill a spent shield.
-            if s.has(Barrier) && !s.has(OnImpact) {
+            if !s.has(OnImpact) {
                 recipients.retain(|a| a.id() != p.id());
             } else if !recipients.iter().any(|a| a.id() == p.id()) {
                 recipients.push(Arc::clone(p));
@@ -650,6 +667,7 @@ impl Wands {
             .wards
             .lock()
             .retain(|_, source| source.until > now);
+        let mut returns = Vec::new();
         let mut guards = std::mem::take(&mut *self.effects.guards.lock());
         guards.retain(|_, g| {
             let Some(p) = g.owner.upgrade() else {
@@ -662,15 +680,18 @@ impl Wands {
             {
                 return false;
             }
-            if let Some((id, amount, reflected)) = g.counter.take()
-                && let Some(e) = w.get_entity_by_id(id)
-                && barrage::hostile(e.as_ref())
-            {
-                if reflected {
-                    Self::reflection_fx(&w, &g.spell, &p, e.as_ref());
+            if let Some((id, amount)) = g.counter.take() {
+                if let Some(other) = w.players.get_by_entity_id(id) {
+                    if g.thorns > 0. {
+                        returns.push((Arc::clone(&p), other, amount * g.thorns));
+                    }
+                } else if let Some(e) = w.get_entity_by_id(id)
+                    && barrage::hostile(e.as_ref())
+                {
+                    hit(&p, &w, e.as_ref(), amount * g.thorns);
                 }
-                hit(&p, &w, e.as_ref(), amount);
             }
+            let before = g.charges;
             if g.charges > 0 {
                 for e in nearby(&w, p.position(), INTERCEPT_RADIUS) {
                     if e.as_projectile().is_some()
@@ -685,9 +706,20 @@ impl Wands {
                     }
                 }
             }
-            true
+            if guard::refresh(now) || before != g.charges {
+                g.show(&p, now);
+            }
+            g.capacity > 0.
+                || g.reduction > 0.
+                || g.reflection > 0.
+                || g.thorns > 0.
+                || g.wind > 0.
+                || g.charges > 0
         });
         self.effects.guards.lock().extend(guards);
+        for (p, other, amount) in returns {
+            Self::retaliate(&p, &other, amount);
+        }
         let signals = std::mem::take(&mut *self.effects.signals.lock());
         let mut jobs = std::mem::take(&mut *self.effects.jobs.lock());
         jobs.retain_mut(|job| {
@@ -701,12 +733,34 @@ impl Wands {
             {
                 return false;
             }
+            if let Task::Field(r @ (Sanctuary | Purification), _) = job.kind
+                && (guard::refresh(now) || now == job.next)
+            {
+                let cue = format!(
+                    "{} {} {} {}",
+                    job.spell.visual_cue("circle", job.at, DVec3::ZERO, 1.),
+                    r == Sanctuary,
+                    (job.until - now).min(guard::LEASE),
+                    job.spell.base_radius() + 1.
+                );
+                for viewer in allies(&w, job.at, guard::VIEW) {
+                    viewer.send_packet(super::message(&cue));
+                }
+            }
             if now < job.next {
                 return true;
             }
             let s = &job.spell;
             let at = job.at;
             match &mut job.kind {
+                Task::Lingering { strength, .. } => {
+                    if !w.is_loaded(BlockPos::from(at)) {
+                        return false;
+                    }
+                    s.damage_area(&p, &w, at, *strength * 0.25, None, ImpactMode::DamageOnly);
+                    job.next = now + PULSE_INTERVAL;
+                    true
+                }
                 Task::Recall => {
                     if island::safe(&w, p.as_ref(), at) {
                         techniques::blink(&p, at);
@@ -755,17 +809,23 @@ impl Wands {
                         } else {
                             SECOND
                         };
-                    s.burst_fx(
-                        &w,
-                        at,
-                        super::ImpactDirection {
-                            travel: DVec3::Y,
-                            face: *face,
-                            beam: None,
-                        },
-                        0.4,
-                        None,
-                    );
+                    // Healing circles already have a persistent, refreshed outline.
+                    if *r == Weathercall && !s.has(Mercy) {
+                        s.burst_fx(
+                            &w,
+                            at,
+                            super::ImpactDirection {
+                                self_cast: false,
+                                travel: DVec3::Y,
+                                face: *face,
+                                beam: None,
+                            },
+                            0.4,
+                            None,
+                        );
+                    } else if *r == Totem {
+                        s.fx(&w, "utility", at, DVec3::ZERO, 0.4);
+                    }
                     for a in allies(&w, at, radius) {
                         if !s.supports(&p, &a) || !visible(&w, at, a.bounding_box().center()) {
                             continue;
