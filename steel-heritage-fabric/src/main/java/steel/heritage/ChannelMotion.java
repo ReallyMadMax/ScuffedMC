@@ -1,0 +1,84 @@
+package steel.heritage;
+
+import net.minecraft.world.phys.Vec3;
+import steel.heritage.ElementMotion.Plot;
+import steel.heritage.WandEffects.Tone;
+import static java.lang.Math.*;
+import static steel.heritage.ElementMotion.Shape.*;
+
+/** A short, overlapping sweep. The server supplies the exact origin and clipped end. */
+final class ChannelMotion implements WandVolume.Motion {
+    private final Tone[] tones;
+    private final Vec3 axis,right,up;
+    private final double length,width,clock;
+
+    ChannelMotion(Tone[] tones,Vec3 delta,float radius,long tick){
+        this.tones=tones;
+        length=delta.length();
+        axis=delta.normalize();
+        right=axis.cross(abs(axis.y)>.98?new Vec3(0,0,1):new Vec3(0,1,0)).normalize();
+        up=right.cross(axis);
+        width=clamp(sqrt(radius/2.5),.75,1.7);
+        clock=tick;
+    }
+    @Override public int ticks(){return 4;}
+
+    @Override public void draw(Plot out,double t,float partial){
+        double time=clock+SpellMotion.visualTicks(ticks())*t;
+        int steps=clamp((int)ceil(length*8),4,220);
+        for(int strand=0;strand<tones.length;strand++){
+            var tone=tones[strand];
+            for(int j=0;j<=steps;j++){
+                double f=j/(double)steps,d=length*f;
+                double travel=d*2.6-time*.52;
+                double a=travel+strand*PI;
+                double r=tones.length==2?.145:.043;
+                double x=r*cos(a),y=r*sin(a);
+                double h=.086,extra=.17;
+                int c=tone.color;
+                switch(tone){
+                    case Fire -> {
+                        y+=.105*max(0,sin(2.5*travel));
+                        h+=.042*abs(sin(travel*1.7));
+                        c=sin(travel)>.2?0xffdb32:0xff5811;
+                    }
+                    case Lightning -> {
+                        double phase=floor(time*.39);
+                        x+=.23*ElementMotion.zigzag(d*.34%1,phase);
+                        y+=.28*ElementMotion.zigzag(d*.28%1,phase+2);
+                        h=.069;c=j%3==0?0xffffe1:0xffd411;
+                    }
+                    case Air -> {x+=.12*cos(a);y+=.12*sin(a);h=.054;}
+                    case Water -> {y+=.1*sin(travel);c=j%4==0?0xb0fbff:0x1789fc;}
+                    case Ice -> {h+=.044*pow(abs(cos(travel)),5);c=j%4==0?0xf4ffff:0x5bcaff;}
+                    case Earth -> {h=.13+.065*sin(travel);c=j%4==0?0x865338:0xc68e5d;}
+                    case Venom -> {y+=.08*sin(a*2);c=sin(travel)>0?0xb5ff1b:0x47c330;}
+                    case Nature -> {x+=.074*cos(a);y+=.074*sin(a);c=0x519326;}
+                    case Light,Divine -> {h=.102;c=tone==Tone.Divine?0xffde70:0xffffe1;}
+                    case Dark,Void -> {h=.124;c=tone==Tone.Dark?0x260839:0x6a22bb;}
+                    case Cosmic -> {x+=.067*sin(a);y+=.067*cos(a);c=sin(a)>.15?0xcb7aff:0x697cff;}
+                }
+                // Start below and to the side of the crosshair, converge on the hit.
+                double muzzle=max(0,1-d/4)*(1-f);
+                double scale=width*min(1,d*.55+.16);
+                x=x*scale+.29*muzzle;y=y*scale-.24*muzzle;
+                double X=d*axis.x+x*right.x+y*up.x,Y=d*axis.y+x*right.y+y*up.y,Z=d*axis.z+x*right.z+y*up.z;
+                out.block(X,Y,Z,h*scale,a,c);
+                if(j%4!=0 || d<.65)continue;
+                double u=extra*scale*cos(a),v=extra*scale*sin(a);
+                double px=X+u*right.x+v*up.x,py=Y+u*right.y+v*up.y,pz=Z+u*right.z+v*up.z;
+                switch(tone){
+                    case Fire -> out.shape(flameFrame((int)(time+j)),px,py+.075,pz,.143*scale,a,0,0xffffff);
+                    case Water -> out.shape(DROP,px,py,pz,.105*scale,a,0,0xffffff);
+                    case Earth -> out.shape(STONE,px,py,pz,.122*scale,a,0,0xffffff);
+                    case Ice -> out.sprite(SHARD,px,py,pz,.158*scale,a,0xdeffff);
+                    case Nature -> out.sprite(LEAF,px,py,pz,.154*scale,a,0xaaff59);
+                    case Venom -> out.sprite(VENOM_BUBBLE,px,py,pz,.137*scale,a,0xacff22);
+                    case Cosmic,Divine,Light -> out.sprite(STAR,px,py,pz,.143*scale,a,c);
+                    case Lightning -> out.block(px,py,pz,.044*scale,a,0xffed52);
+                    case Dark,Void,Air -> out.sprite(RING,X,Y,Z,.217*scale,a,tone==Tone.Air?0xbaffef:0xc484ff);
+                }
+            }
+        }
+    }
+}

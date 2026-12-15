@@ -1,0 +1,3398 @@
+{
+  "Archer": {
+    "practice": "Land bow shots on hostile mobs. Hits from 30+ blocks count twice.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 50,
+        "y": 94,
+        "title": "Trail Mark",
+        "icon": "talents/fbfe2d3659d2",
+        "detail": "Your first arrow paints a glowing trail to its target. Follow-up arrows leave a trail your party can see through walls.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 19,
+        "y": 82.91964285714286,
+        "title": "Brambles",
+        "icon": "talents/99ff2b7b39a1",
+        "detail": "Pin a mob’s foot to the ground for 2 seconds when your arrow lands beneath it.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 180,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 50,
+        "y": 84.85714285714286,
+        "title": "Quiver Recall",
+        "icon": "talents/c2e59b07a910",
+        "detail": "Double sneak to pull your last six arrows back through anything in their path.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 180,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 81,
+        "y": 82.91964285714286,
+        "title": "Windstep",
+        "icon": "talents/717ca420dc22",
+        "detail": "Jump the moment you release a full draw to dash sideways.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 180,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 10,
+        "y": 73.21428571428572,
+        "title": "Echo Ping",
+        "icon": "talents/e53016b87c36",
+        "detail": "Strike a bell to reveal hostile mobs within 24 blocks, even underground.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 540,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 30,
+        "y": 74.46428571428572,
+        "title": "Thread the Gap",
+        "icon": "talents/95b2663190c3",
+        "detail": "Fire between two marked mobs to tie them together for 5 seconds.",
+        "tasks": [],
+        "parents": [
+          1,
+          2
+        ],
+        "any": true,
+        "xp": 540,
+        "color": "#89afce"
+      },
+      {
+        "id": 6,
+        "x": 50,
+        "y": 75.71428571428572,
+        "title": "Firefly",
+        "icon": "talents/bd57b2a0ebc9",
+        "detail": "Shoot a cave wall to leave a retrievable light for a minute.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 540,
+        "color": "#89afce"
+      },
+      {
+        "id": 7,
+        "x": 70,
+        "y": 74.46428571428572,
+        "title": "Gale Force",
+        "icon": "talents/7ea04e8834c0",
+        "detail": "Shoot the ground beneath you to launch yourself upward without taking fall damage.",
+        "tasks": [],
+        "parents": [
+          3
+        ],
+        "any": false,
+        "xp": 540,
+        "color": "#89afce"
+      },
+      {
+        "id": 8,
+        "x": 90,
+        "y": 73.21428571428572,
+        "title": "Featherfall",
+        "icon": "talents/d45dcceafd3f",
+        "detail": "Hold a full draw while falling to glide for 3 seconds.",
+        "tasks": [],
+        "parents": [
+          3
+        ],
+        "any": false,
+        "xp": 540,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 24,
+        "y": 64.94642857142857,
+        "title": "Dead Reckoning",
+        "icon": "talents/b1e8389ca437",
+        "detail": "A mark survives teleportation. Your next shot curves toward the marked mob.",
+        "tasks": [],
+        "parents": [
+          4,
+          5
+        ],
+        "any": true,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 50,
+        "y": 66.57142857142857,
+        "title": "Needle Rain",
+        "icon": "talents/55af7f7c0d00",
+        "detail": "Arrows recalled through a pinned mob split into three fragments.",
+        "tasks": [],
+        "parents": [
+          2,
+          5
+        ],
+        "any": false,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 11,
+        "x": 76,
+        "y": 64.94642857142857,
+        "title": "Storm Pocket",
+        "icon": "talents/67626e17048d",
+        "detail": "Catch a projectile in your glide and add its effect to your next shot.",
+        "tasks": [],
+        "parents": [
+          7,
+          8
+        ],
+        "any": false,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 12,
+        "x": 63,
+        "y": 47.47321428571429,
+        "title": "Slipstream",
+        "icon": "talents/795b7388d0be",
+        "detail": "Leave an updraft behind each dash that launches nearby allies.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 34,
+        "y": 57.42857142857143,
+        "title": "Ghost String",
+        "icon": "talents/c9eaa7515155",
+        "detail": "Shoot a wall to plant a spectral eye. Sneak to see through it and fire your next arrow from that spot.",
+        "tasks": [],
+        "parents": [
+          9,
+          10
+        ],
+        "any": false,
+        "xp": 1800,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 66,
+        "y": 57.42857142857143,
+        "title": "Flockcaller",
+        "icon": "talents/d8a8ee707870",
+        "detail": "Arrows planted in the ground hatch phantom birds. Up to three birds dive at the next mob you hit.",
+        "tasks": [],
+        "parents": [
+          10,
+          11
+        ],
+        "any": true,
+        "xp": 1800,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 13,
+        "y": 45.97321428571429,
+        "title": "Bank Shot",
+        "icon": "talents/bf41aecca65b",
+        "detail": "Aim through your eye to bounce an arrow off two blocks. Each bounce doubles its damage.",
+        "tasks": [
+          "Hit a skeleton from 50 blocks away without taking damage."
+        ],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 37,
+        "y": 47.47321428571429,
+        "title": "Twin Sight",
+        "icon": "talents/62c8efa6203d",
+        "detail": "Keep two spectral eyes active. Swap between them by tapping sneak.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 87,
+        "y": 45.97321428571429,
+        "title": "Roost",
+        "icon": "talents/a654c0ade029",
+        "detail": "A perched bird collects stray arrows and returns them when you whistle.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 74,
+        "y": 37.642857142857146,
+        "title": "Skyhook",
+        "icon": "talents/0335fc942c31",
+        "detail": "Shoot a bird to trade places with it. For 4 seconds, drawing your bow suspends you in midair.",
+        "tasks": [
+          "Land 5 consecutive hits while airborne."
+        ],
+        "parents": [
+          12,
+          17
+        ],
+        "any": true,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 17,
+        "y": 37.080357142857146,
+        "title": "Mirror Maze",
+        "icon": "talents/da96b47225de",
+        "detail": "A ricochet that hits your spectral eye fires a duplicate from your hand.",
+        "tasks": [
+          "Hit three mobs with one Bank Shot."
+        ],
+        "parents": [
+          15,
+          16
+        ],
+        "any": false,
+        "xp": 4200,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 40,
+        "y": 38.517857142857146,
+        "title": "Blindside",
+        "icon": "talents/b0208e1c70a5",
+        "detail": "A shot fired through an eye briefly blinds enemies near its impact.",
+        "tasks": [
+          "Hit a moving target through each of your two spectral eyes in 5 seconds."
+        ],
+        "parents": [
+          16
+        ],
+        "any": false,
+        "xp": 4200,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 61,
+        "y": 29.3125,
+        "title": "Raptor Dive",
+        "icon": "talents/21eaa7310ac3",
+        "detail": "Command a bird to carry a small enemy into the air and drop it at your mark.",
+        "tasks": [
+          "Have all three birds strike the same phantom before it lands a hit."
+        ],
+        "parents": [
+          18
+        ],
+        "any": false,
+        "xp": 4200,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 88,
+        "y": 27.625,
+        "title": "Tailwind",
+        "icon": "talents/4e7a7d5c9590",
+        "detail": "Each Skyhook swap lets you fire one fully drawn shot instantly.",
+        "tasks": [
+          "Chain three Skyhook swaps without landing."
+        ],
+        "parents": [
+          18
+        ],
+        "any": false,
+        "xp": 4200,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 32,
+        "y": 18,
+        "title": "Horizon Splitter",
+        "icon": "talents/684426527b74",
+        "detail": "Draw for 3 seconds to fire through 128 blocks of terrain. Every mob along the line takes a critical hit for 20 hearts. Blocks stay intact. Recharges in 90 seconds.",
+        "tasks": [
+          "Hit a flying ghast from 80 blocks away.",
+          "Defeat 3 phantoms with a single ricochet."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 6000,
+        "color": "#9bcfff"
+      },
+      {
+        "id": 24,
+        "x": 74,
+        "y": 18,
+        "title": "Blacken the Sky",
+        "icon": "talents/3fa1f70b7dc4",
+        "detail": "Turn your flock into 60 spectral archers for 12 seconds. They follow your aim and rain piercing arrows across a 16-block circle. Recharges in 2 minutes.",
+        "tasks": [
+          "Defeat 12 hostile mobs without touching the ground.",
+          "Hit the Ender Dragon with 6 airborne shots in a row."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 6000,
+        "color": "#88ffe2"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "Starfall",
+        "icon": "talents/684426527b74",
+        "detail": "Mark a block anywhere in sight. For 30 seconds every arrow you loose also fires from the sky above every marked enemy, piercing all terrain.",
+        "tasks": [
+          "Shoot an End crystal from the top of a different obsidian spike while wearing a carved pumpkin."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#9bcfff"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "The Wild Sky",
+        "icon": "talents/b1e373035791",
+        "detail": "Mount a phantom and command 100 spectral archers for 60 seconds. Every mob your flock defeats joins it as another archer.",
+        "tasks": [
+          "Shoot an End crystal from the top of a different obsidian spike while wearing a carved pumpkin."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#88ffe2"
+      }
+    ]
+  },
+  "Fighter": {
+    "practice": "Land fully charged melee hits or block incoming attacks.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 50,
+        "y": 94,
+        "title": "Counterbeat",
+        "icon": "talents/83d847fb6a17",
+        "detail": "Time a block just before impact to bank the hit. Your next strike returns its damage.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 30,
+        "y": 84.53333333333333,
+        "title": "Pommel",
+        "icon": "talents/81c02c9bb7c2",
+        "detail": "A quick strike cancels a mob’s bow draw.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 240,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 70,
+        "y": 84.53333333333333,
+        "title": "Brace",
+        "icon": "talents/49d89d2471e8",
+        "detail": "Sneak on impact to cancel knockback.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 240,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 86,
+        "y": 74.82666666666667,
+        "title": "Footwork",
+        "icon": "talents/795b7388d0be",
+        "detail": "Dodge sideways after a miss.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 720,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 14,
+        "y": 74.82666666666667,
+        "title": "Riposte",
+        "icon": "talents/4397e1d2c349",
+        "detail": "A well-timed block disarms a skeleton for 4 seconds.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 720,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 38,
+        "y": 73.38666666666667,
+        "title": "Shatter",
+        "icon": "talents/b1cc65be1fa4",
+        "detail": "Break a guard to expose every mob standing behind it.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 720,
+        "color": "#89afce"
+      },
+      {
+        "id": 6,
+        "x": 62,
+        "y": 73.38666666666667,
+        "title": "Rally",
+        "icon": "talents/8062b9d94e19",
+        "detail": "Raise your shield after a kill to share absorption with nearby allies.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 720,
+        "color": "#89afce"
+      },
+      {
+        "id": 7,
+        "x": 75,
+        "y": 63.5,
+        "title": "Vault",
+        "icon": "talents/a2ba295fd7a3",
+        "detail": "Jump against a hostile mob to flip over it.",
+        "tasks": [],
+        "parents": [
+          3,
+          6
+        ],
+        "any": false,
+        "xp": 1440,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 25,
+        "y": 63.5,
+        "title": "Rattle",
+        "icon": "talents/0bbf35fb7862",
+        "detail": "Landing a critical hit rings nearby bells and stuns raiders.",
+        "tasks": [],
+        "parents": [
+          4,
+          5
+        ],
+        "any": false,
+        "xp": 1440,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 50,
+        "y": 62,
+        "title": "Iron Grip",
+        "icon": "talents/f09778923357",
+        "detail": "Pull a blocking foe toward you.",
+        "tasks": [],
+        "parents": [
+          5,
+          6
+        ],
+        "any": true,
+        "xp": 1440,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 19,
+        "y": 51.333333333333336,
+        "title": "Rampart",
+        "icon": "talents/9a8b12f206d4",
+        "detail": "Plant your shield to raise a wall of spectral iron. It catches arrows and stores their damage for your counter.",
+        "tasks": [],
+        "parents": [
+          9,
+          10
+        ],
+        "any": true,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 81,
+        "y": 51.333333333333336,
+        "title": "Juggernaut",
+        "icon": "talents/921d71f500aa",
+        "detail": "Charged hits build momentum. At three stacks, punch a mob through a crowd like a bowling ball.",
+        "tasks": [],
+        "parents": [
+          7,
+          10
+        ],
+        "any": true,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 12,
+        "y": 42.94666666666667,
+        "title": "Siege Engine",
+        "icon": "talents/172207efae5a",
+        "detail": "Charge through your wall to launch it, gathering mobs into a pile and pinning them against solid blocks.",
+        "tasks": [
+          "Catch 12 skeleton arrows in one wall."
+        ],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 3840,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 35,
+        "y": 41.56666666666667,
+        "title": "Portcullis",
+        "icon": "talents/532c01f6d1d7",
+        "detail": "Raise a second wall behind the first to trap enemies.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 3840,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 65,
+        "y": 41.56666666666667,
+        "title": "Stampede",
+        "icon": "talents/e627a1480f18",
+        "detail": "Momentum lets you carry two mobs on your next charge.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 3840,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 88,
+        "y": 42.94666666666667,
+        "title": "Aftershock",
+        "icon": "talents/1038a188a0d1",
+        "detail": "Slam the ground on landing. Each block fallen adds a ring of spikes and cancels a block of fall damage.",
+        "tasks": [
+          "Launch one mob into 4 others."
+        ],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 3840,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 24,
+        "y": 31.56,
+        "title": "Ricochet",
+        "icon": "talents/4aca34750341",
+        "detail": "Your wall returns every third arrow.",
+        "tasks": [
+          "Return a skeleton’s arrow from behind your wall."
+        ],
+        "parents": [
+          15
+        ],
+        "any": false,
+        "xp": 5600,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 44,
+        "y": 30.36,
+        "title": "Bunker",
+        "icon": "talents/6afac1c381a9",
+        "detail": "Allies behind your wall regenerate health.",
+        "tasks": [
+          "Shield three allies through a raid wave."
+        ],
+        "parents": [
+          15,
+          16
+        ],
+        "any": false,
+        "xp": 5600,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 65,
+        "y": 30.9,
+        "title": "Avalanche",
+        "icon": "talents/00bacbb8fcaa",
+        "detail": "Aftershock propagates down stairs and cliffs.",
+        "tasks": [
+          "Hit six mobs with a single Aftershock."
+        ],
+        "parents": [
+          18
+        ],
+        "any": false,
+        "xp": 5600,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 87,
+        "y": 32.22,
+        "title": "Crater",
+        "icon": "talents/16106093ed43",
+        "detail": "A landing slam pulls distant mobs into range.",
+        "tasks": [
+          "Land three slams in a row without touching flat ground between jumps."
+        ],
+        "parents": [
+          17,
+          18
+        ],
+        "any": true,
+        "xp": 5600,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 18,
+        "y": 18,
+        "title": "Walking Fortress",
+        "icon": "talents/a9fec19b02ca",
+        "detail": "For 15 seconds your entire party fights inside a moving fortress. All incoming damage becomes fuel for one devastating shockwave. Recharges in 3 minutes.",
+        "tasks": [
+          "Defend a village through an entire raid with no villager deaths.",
+          "Block 3 ravager charges in a single raid."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 8000,
+        "color": "#c1e1ff"
+      },
+      {
+        "id": 24,
+        "x": 82,
+        "y": 18,
+        "title": "Mountain Breaker",
+        "icon": "talents/3277e73b5f15",
+        "detail": "Leap 32 blocks and crash down. Throw every hostile mob within 20 blocks into the air, then chain up to 5 landing slams. Recharges in 2 minutes.",
+        "tasks": [
+          "Land a slam from build height onto a hostile mob.",
+          "Finish a ravager with a collision."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 8000,
+        "color": "#ffb283"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "Worldshield",
+        "icon": "talents/161bf5b0b271",
+        "detail": "For 45 seconds, all damage to your party becomes stored force. Release it as a single shockwave that travels 100 blocks.",
+        "tasks": [
+          "Ring a village bell with a shield that has survived a Wither fight."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#c1e1ff"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "Titanfall",
+        "icon": "talents/f6cb203a5a2d",
+        "detail": "Become a giant for 60 seconds. Walk through mountains as a ghost, then stomp to launch every hostile mob in the valley.",
+        "tasks": [
+          "Ring a village bell with a shield that has survived a Wither fight."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#ffb283"
+      }
+    ]
+  },
+  "Mage": {
+    "practice": "Hit hostile mobs with spells. Elemental combos count twice.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 50,
+        "y": 94,
+        "title": "Spellprint",
+        "icon": "talents/5fdf19f12714",
+        "detail": "Cast into a block to store a spell. Tap the block with your wand to fire it again from that location.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 13,
+        "y": 65.09142857142857,
+        "title": "Wick",
+        "icon": "talents/64c84a31b63d",
+        "detail": "Ignite a campfire from up to 32 blocks away.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 50,
+        "y": 84.85714285714286,
+        "title": "Relay",
+        "icon": "talents/b01666b69c69",
+        "detail": "Redstone lamps repeat your last spell once.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 150,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 63,
+        "y": 66.05142857142857,
+        "title": "Dewdrop",
+        "icon": "talents/8165fb16ead7",
+        "detail": "Bottle a snowball into an instant cooling spell.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 12,
+        "y": 55.90857142857143,
+        "title": "Cinder Step",
+        "icon": "talents/0bb47d4c56f4",
+        "detail": "Dash through flames without taking damage.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 37,
+        "y": 66.05142857142857,
+        "title": "Kiln",
+        "icon": "talents/8ae3880e1d85",
+        "detail": "Smelt loose ore drops with a spark.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 7,
+        "x": 67,
+        "y": 56.74857142857143,
+        "title": "Ice Bridge",
+        "icon": "talents/0e58a2790c95",
+        "detail": "Freeze a path across water while sprinting.",
+        "tasks": [],
+        "parents": [
+          3,
+          8
+        ],
+        "any": true,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 8,
+        "x": 87,
+        "y": 65.09142857142857,
+        "title": "Mist",
+        "icon": "talents/da7a228b3ddb",
+        "detail": "Dispel a fire to disappear into steam for 3 seconds.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 11,
+        "y": 37.582857142857144,
+        "title": "Flashpoint",
+        "icon": "talents/b01a1fe287f5",
+        "detail": "Lanterns release a shockwave when hit by a bolt.",
+        "tasks": [],
+        "parents": [
+          15
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 34,
+        "y": 56.78857142857143,
+        "title": "Pyre",
+        "icon": "talents/921d71f500aa",
+        "detail": "A campfire stores one extra spell charge.",
+        "tasks": [],
+        "parents": [
+          1,
+          5
+        ],
+        "any": true,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 11,
+        "x": 89,
+        "y": 55.86857142857143,
+        "title": "Hailstone",
+        "icon": "talents/d0ab4a46abd9",
+        "detail": "Falling snowballs grow into small area attacks.",
+        "tasks": [],
+        "parents": [
+          8
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 12,
+        "x": 89,
+        "y": 37.582857142857144,
+        "title": "Shatterstep",
+        "icon": "talents/2913f961d73d",
+        "detail": "Breaking your ice bridge launches you forward.",
+        "tasks": [],
+        "parents": [
+          18
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 25,
+        "y": 75.71428571428572,
+        "title": "Wildfire",
+        "icon": "talents/921d71f500aa",
+        "detail": "Your sparks turn burning mobs into walking fuses. A second spark detonates them and ignites nearby enemies.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 1500,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 75,
+        "y": 75.71428571428572,
+        "title": "Stillwater",
+        "icon": "talents/c9eaa7515155",
+        "detail": "Freeze a projectile in flight. Tap it to change its direction, then release it with twice the speed.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 1500,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 22,
+        "y": 47.165714285714294,
+        "title": "Firewalk",
+        "icon": "talents/a001d7556b6f",
+        "detail": "Blink between burning enemies. Leave a decoy that explodes when struck.",
+        "tasks": [
+          "Chain one detonation through 8 hostile mobs."
+        ],
+        "parents": [
+          4,
+          10
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 42,
+        "y": 47.96571428571429,
+        "title": "Ash Cloud",
+        "icon": "talents/3574513644ec",
+        "detail": "Your blink leaves enemies unable to see through the smoke.",
+        "tasks": [],
+        "parents": [
+          10
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 62,
+        "y": 47.805714285714295,
+        "title": "Cold Storage",
+        "icon": "talents/3efae231c130",
+        "detail": "Store up to 6 frozen arrows around you.",
+        "tasks": [],
+        "parents": [
+          7
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 82,
+        "y": 47.00571428571429,
+        "title": "Glass Hour",
+        "icon": "talents/41cadec8a884",
+        "detail": "Freeze a mob for 4 seconds. Spells cast into its shell all land when it shatters.",
+        "tasks": [
+          "Return a ghast fireball through a frozen projectile."
+        ],
+        "parents": [
+          7,
+          11
+        ],
+        "any": false,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 15,
+        "y": 28.6,
+        "title": "Solar Flare",
+        "icon": "talents/7cded58cff77",
+        "detail": "Blinking through a fuse resets its timer and doubles its radius.",
+        "tasks": [
+          "Blink through five burning enemies in 10 seconds."
+        ],
+        "parents": [
+          9,
+          27
+        ],
+        "any": false,
+        "xp": 3500,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 40,
+        "y": 29.6,
+        "title": "Firebrand",
+        "icon": "talents/2005ba07a467",
+        "detail": "Burning enemies share damage through a molten tether.",
+        "tasks": [
+          "Defeat four mobs with one spreading detonation."
+        ],
+        "parents": [
+          16,
+          27
+        ],
+        "any": false,
+        "xp": 3500,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 60,
+        "y": 29.6,
+        "title": "Ice Mirror",
+        "icon": "talents/360b83d8a63f",
+        "detail": "Your shell reflects the first hostile spell.",
+        "tasks": [
+          "Freeze a blaze fireball and redirect it into a second blaze."
+        ],
+        "parents": [
+          17,
+          28
+        ],
+        "any": false,
+        "xp": 3500,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 85,
+        "y": 28.6,
+        "title": "Echo Chamber",
+        "icon": "talents/a14f15ce8c71",
+        "detail": "A shattered shell freezes a nearby enemy.",
+        "tasks": [
+          "Shatter two frozen mobs at once with a stored spell."
+        ],
+        "parents": [
+          28,
+          12
+        ],
+        "any": false,
+        "xp": 3500,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 29,
+        "y": 18,
+        "title": "Second Sun",
+        "icon": "talents/6ae7145864fc",
+        "detail": "Create a miniature sun that pulls mobs off the ground for 10 seconds. Collapse it into a blast that turns surviving mobs into living fuses. Recharges in 3 minutes.",
+        "tasks": [
+          "Clear a fortress of 20 enemies without touching the floor after your first blink.",
+          "Defeat the Wither in the Nether."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 5000,
+        "color": "#ff8171"
+      },
+      {
+        "id": 24,
+        "x": 71,
+        "y": 18,
+        "title": "Borrowed Time",
+        "icon": "talents/7b435fec65e4",
+        "detail": "Stop hostile mobs and their projectiles within 24 blocks for 12 seconds. Every spell you cast during the pause repeats when time resumes. Recharges in 3 minutes.",
+        "tasks": [
+          "Shatter 5 frozen enemies simultaneously.",
+          "Defeat an evoker using only redirected attacks."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 5000,
+        "color": "#93edff"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "Solar Eclipse",
+        "icon": "talents/6c01a3387350",
+        "detail": "Summon three suns for 40 seconds. Draw a triangle between them to trap enemies in an erupting sea of fire.",
+        "tasks": [
+          "Freeze a projectile above an End portal and let it fall through at midnight."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#ff8171"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "The Lost Minute",
+        "icon": "talents/80735f772d7a",
+        "detail": "Take 60 seconds of turns while hostile mobs, projectiles and your cooldowns stand still. Every spell fires again when the clock restarts.",
+        "tasks": [
+          "Freeze a projectile above an End portal and let it fall through at midnight."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#93edff"
+      },
+      {
+        "id": 27,
+        "x": 31,
+        "y": 38.38285714285715,
+        "title": "Ember Loop",
+        "icon": "talents/95b2663190c3",
+        "detail": "When you teleport through a burning mob, leave an ember that can replay your blink once.",
+        "tasks": [],
+        "parents": [
+          15,
+          16
+        ],
+        "any": true,
+        "xp": 2400,
+        "color": "#89afce"
+      },
+      {
+        "id": 28,
+        "x": 69,
+        "y": 38.38285714285715,
+        "title": "Glacier",
+        "icon": "talents/d221c0635887",
+        "detail": "A frozen mob trails an ice path. Slide along it to recover the last spell you cast.",
+        "tasks": [],
+        "parents": [
+          17,
+          18
+        ],
+        "any": true,
+        "xp": 2400,
+        "color": "#89afce"
+      }
+    ]
+  },
+  "Assassin": {
+    "practice": "Strike unaware mobs or finish enemies from behind.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 66,
+        "y": 94,
+        "title": "Calling Card",
+        "icon": "talents/30ee43e72105",
+        "detail": "Hit a mob from sneak to leave a shadow in your place. Sneak again within 4 seconds to return to it.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 42,
+        "y": 84.35714285714286,
+        "title": "Catwalk",
+        "icon": "talents/fc4f87105d1c",
+        "detail": "Walk over leaves without emitting vibrations.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 105,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 84,
+        "y": 86.98214285714286,
+        "title": "Smoke Bomb",
+        "icon": "talents/ab72c22b147b",
+        "detail": "Dropping charcoal lets you vanish in smoke for 3 seconds.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 105,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 16,
+        "y": 73.58928571428572,
+        "title": "Ambush",
+        "icon": "talents/6f7724f568f7",
+        "detail": "Dropping behind an enemy briefly stuns it.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 315,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 54,
+        "y": 75.96428571428572,
+        "title": "Quiet Exit",
+        "icon": "talents/733c01174cd2",
+        "detail": "A stealth kill silences footsteps for 8 seconds.",
+        "tasks": [],
+        "parents": [
+          1,
+          2
+        ],
+        "any": true,
+        "xp": 315,
+        "color": "#89afce"
+      },
+      {
+        "id": 8,
+        "x": 83,
+        "y": 77.77678571428572,
+        "title": "Cling",
+        "icon": "talents/ec035c831ec9",
+        "detail": "Hold sneak to hang from a ledge.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 315,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 30,
+        "y": 65.32142857142857,
+        "title": "Night Eyes",
+        "icon": "talents/91fb894c420f",
+        "detail": "Stay still in darkness to highlight nearby patrols.",
+        "tasks": [],
+        "parents": [
+          4,
+          5
+        ],
+        "any": false,
+        "xp": 630,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 69,
+        "y": 67.75892857142857,
+        "title": "Swap Trick",
+        "icon": "talents/45840b244ffa",
+        "detail": "Teleport to a thrown smoke bomb.",
+        "tasks": [],
+        "parents": [
+          5,
+          8
+        ],
+        "any": false,
+        "xp": 630,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 20,
+        "y": 57.42857142857143,
+        "title": "Body Double",
+        "icon": "talents/384c3e0ee1bc",
+        "detail": "Your shadow taunts nearby mobs. Swap places with it to leave a second decoy behind.",
+        "tasks": [],
+        "parents": [
+          9
+        ],
+        "any": false,
+        "xp": 1050,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 80,
+        "y": 57.42857142857143,
+        "title": "Venom Ink",
+        "icon": "talents/720331c517e4",
+        "detail": "Steal a potion effect from an enemy and coat your next three strikes with it.",
+        "tasks": [],
+        "parents": [
+          10
+        ],
+        "any": false,
+        "xp": 1050,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 37,
+        "y": 47.47321428571429,
+        "title": "Stolen Face",
+        "icon": "talents/cb85eabc5c7b",
+        "detail": "Borrow the appearance of your last defeated mob for 30 seconds. Its kind ignores you until you strike.",
+        "tasks": [
+          "Open an outpost chest without taking damage."
+        ],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 1680,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 15,
+        "y": 36.955357142857146,
+        "title": "Fugitive",
+        "icon": "talents/67dc15c6de0e",
+        "detail": "Taking a lethal hit breaks your disguise and leaves one heart. Once per day.",
+        "tasks": [],
+        "parents": [
+          15
+        ],
+        "any": false,
+        "xp": 1680,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 85,
+        "y": 41.330357142857146,
+        "title": "Distill",
+        "icon": "talents/91b870d098a6",
+        "detail": "Collect a poisoned enemy’s remaining dose in a bottle.",
+        "tasks": [],
+        "parents": [
+          18
+        ],
+        "any": false,
+        "xp": 1680,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 63,
+        "y": 49.09821428571429,
+        "title": "Chain Reaction",
+        "icon": "talents/01c746230e1a",
+        "detail": "When a poisoned mob falls, its effects jump to three nearby enemies and refresh.",
+        "tasks": [
+          "Spread one dose to 10 mobs."
+        ],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 1680,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 11,
+        "y": 27.5625,
+        "title": "Mirror Gang",
+        "icon": "talents/8dd0e5f2dfb2",
+        "detail": "Each decoy spawns with a second decoy.",
+        "tasks": [
+          "Trick four enemies into striking one decoy."
+        ],
+        "parents": [
+          16
+        ],
+        "any": false,
+        "xp": 2450,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 35,
+        "y": 29.0625,
+        "title": "Mask Maker",
+        "icon": "talents/0e9e1ab13d6d",
+        "detail": "Store two stolen appearances and switch while hidden.",
+        "tasks": [
+          "Walk through an outpost in disguise and leave with its banner."
+        ],
+        "parents": [
+          16
+        ],
+        "any": false,
+        "xp": 2450,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 65,
+        "y": 30.9375,
+        "title": "Black Bloom",
+        "icon": "talents/921d71f500aa",
+        "detail": "Poisoned enemies sprout a slowing patch on death.",
+        "tasks": [
+          "Spread poison through three generations of mobs."
+        ],
+        "parents": [
+          17
+        ],
+        "any": false,
+        "xp": 2450,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 89,
+        "y": 32.4375,
+        "title": "Antidote",
+        "icon": "talents/733c01174cd2",
+        "detail": "Convert one stolen poison into regeneration.",
+        "tasks": [
+          "Steal three different potion effects from a witch in one fight."
+        ],
+        "parents": [
+          17
+        ],
+        "any": false,
+        "xp": 2450,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 14,
+        "y": 18,
+        "title": "Night Shift",
+        "icon": "talents/fec36ea45bfd",
+        "detail": "Become a shadow for 15 seconds. Blink between enemies and execute any ordinary mob in one hit. Each kill adds a second, up to 30 seconds total. Recharges in 3 minutes.",
+        "tasks": [
+          "Loot 3 ancient city chests without triggering a shrieker.",
+          "Defeat 10 pillagers without being hit in a single raid."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 3500,
+        "color": "#cc9bff"
+      },
+      {
+        "id": 24,
+        "x": 86,
+        "y": 18,
+        "title": "Plague King",
+        "icon": "talents/5949bba821a9",
+        "detail": "Bottle every debuff within 20 blocks, cleanse your party and apply the combined dose to all enemies at triple strength for 20 seconds. Recharges in 2 minutes.",
+        "tasks": [
+          "Carry 4 different harmful effects at once and survive.",
+          "Clear a witch hut using stolen effects alone."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 3500,
+        "color": "#c3ff60"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "No Witnesses",
+        "icon": "talents/cbb1a42b2d27",
+        "detail": "For one minute inhabit every shadow within 64 blocks. Each backstrike also hits every enemy standing in darkness.",
+        "tasks": [
+          "Enter an ancient city wearing the face of a mob that has never seen daylight."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#cc9bff"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "Black Garden",
+        "icon": "talents/a3c0f103265f",
+        "detail": "Turn all hostile effects into permanent allies for this battle. A cloud follows each mob, stealing its strength and healing your party.",
+        "tasks": [
+          "Enter an ancient city wearing the face of a mob that has never seen daylight."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#c3ff60"
+      }
+    ]
+  },
+  "Cleric": {
+    "practice": "Restore missing hearts or cleanse harmful effects. Overhealing earns nothing.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 50,
+        "y": 94,
+        "title": "Lifeline",
+        "icon": "talents/e715bd7c1e1b",
+        "detail": "Heal an ally to tether your hearts for 8 seconds. Half of all healing you receive also reaches them.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 50,
+        "y": 84.85714285714286,
+        "title": "Bandage",
+        "icon": "talents/5fdf19f12714",
+        "detail": "Turn paper into a dressing that stops burning.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 135,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 50,
+        "y": 75.71428571428572,
+        "title": "Shared Cup",
+        "icon": "talents/8e710c1d9392",
+        "detail": "A potion you drink also heals your linked ally.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 405,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 50,
+        "y": 66.57142857142857,
+        "title": "Pilgrim",
+        "icon": "talents/fc4f87105d1c",
+        "detail": "Healing while moving leaves a trail of light.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 13,
+        "y": 77.74928571428572,
+        "title": "First Aid",
+        "icon": "talents/733c01174cd2",
+        "detail": "Casting on an ally below 2 hearts instantly closes the distance.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 405,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 87,
+        "y": 77.74928571428572,
+        "title": "Refuge",
+        "icon": "talents/921d71f500aa",
+        "detail": "Campfires hold a single cleansing charge.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 405,
+        "color": "#89afce"
+      },
+      {
+        "id": 6,
+        "x": 31,
+        "y": 67.61642857142857,
+        "title": "Relay Heal",
+        "icon": "talents/ee7b49bd00e3",
+        "detail": "A healed ally carries one heal to the next friend they touch.",
+        "tasks": [],
+        "parents": [
+          4,
+          2
+        ],
+        "any": true,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 7,
+        "x": 69,
+        "y": 67.61642857142857,
+        "title": "Beacon Step",
+        "icon": "talents/bf41aecca65b",
+        "detail": "Teleport to your own light trail.",
+        "tasks": [],
+        "parents": [
+          2,
+          5
+        ],
+        "any": true,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 11,
+        "y": 68.71642857142857,
+        "title": "Stitch",
+        "icon": "talents/b5be2d14d872",
+        "detail": "Link two allies directly to each other.",
+        "tasks": [],
+        "parents": [
+          4
+        ],
+        "any": false,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 89,
+        "y": 68.71642857142857,
+        "title": "Warm Hands",
+        "icon": "talents/e2924265e680",
+        "detail": "Remove freezing and poison with the same cast.",
+        "tasks": [],
+        "parents": [
+          5
+        ],
+        "any": false,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 11,
+        "x": 28,
+        "y": 58.63857142857143,
+        "title": "Halo",
+        "icon": "talents/d91cdcbef13a",
+        "detail": "Your light trail repels zombies.",
+        "tasks": [],
+        "parents": [
+          6,
+          3
+        ],
+        "any": false,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 12,
+        "x": 72,
+        "y": 58.63857142857143,
+        "title": "Vigil",
+        "icon": "talents/b1e8389ca437",
+        "detail": "Sense allies below half health through walls.",
+        "tasks": [],
+        "parents": [
+          3,
+          7
+        ],
+        "any": false,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 32,
+        "y": 48.28571428571429,
+        "title": "Soul Lantern",
+        "icon": "talents/aec2f1db0192",
+        "detail": "Place a lantern that stores spare healing. Allies can take a heart from it whenever they are hurt.",
+        "tasks": [],
+        "parents": [
+          9,
+          11
+        ],
+        "any": true,
+        "xp": 1350,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 68,
+        "y": 48.28571428571429,
+        "title": "Sun Brand",
+        "icon": "talents/da96b47225de",
+        "detail": "Healing an ally marks nearby undead. Strike a marked mob to heal everyone linked to you.",
+        "tasks": [],
+        "parents": [
+          12,
+          10
+        ],
+        "any": true,
+        "xp": 1350,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 15,
+        "y": 41.06785714285714,
+        "title": "Last Rites",
+        "icon": "talents/499d013bb3f8",
+        "detail": "A lethal blow beside your lantern leaves an ally at one heart and consumes its charge.",
+        "tasks": [
+          "Save an ally below 2 hearts on 10 different occasions."
+        ],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 39,
+        "y": 39.74785714285714,
+        "title": "Hearthbound",
+        "icon": "talents/0335fc942c31",
+        "detail": "Reclaim a lantern from anywhere with its remaining healing.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 61,
+        "y": 39.74785714285714,
+        "title": "Dawnstep",
+        "icon": "talents/41cadec8a884",
+        "detail": "Walking on your light trail ignites nearby undead.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 85,
+        "y": 41.06785714285714,
+        "title": "Bell Tower",
+        "icon": "talents/4b7704338708",
+        "detail": "Ring a village bell to stun enemies and send a healing wave through walls.",
+        "tasks": [
+          "Heal 5 villagers in one bell ringing."
+        ],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 12,
+        "y": 32.09,
+        "title": "Second Breath",
+        "icon": "talents/3ae988ad2569",
+        "detail": "A rescued ally instantly gains a shield of absorption.",
+        "tasks": [
+          "Prevent a lethal blow with your lantern in the Nether."
+        ],
+        "parents": [
+          15
+        ],
+        "any": false,
+        "xp": 3150,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 34,
+        "y": 30.88,
+        "title": "Lighthouse",
+        "icon": "talents/610d45a0356c",
+        "detail": "Lanterns heal through walls during storms.",
+        "tasks": [
+          "Charge a lantern from empty during a raid wave."
+        ],
+        "parents": [
+          15,
+          16
+        ],
+        "any": true,
+        "xp": 3150,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 66,
+        "y": 30.88,
+        "title": "Chimes",
+        "icon": "talents/dc3018da7d48",
+        "detail": "Bells repeat their healing pulse at half strength.",
+        "tasks": [
+          "Heal three villagers through walls with one bell."
+        ],
+        "parents": [
+          17,
+          18
+        ],
+        "any": true,
+        "xp": 3150,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 88,
+        "y": 32.09,
+        "title": "Sunburst",
+        "icon": "talents/4581018b98a9",
+        "detail": "Striking a marked undead mob cleanses nearby allies.",
+        "tasks": [
+          "Finish an undead mob with a bell pulse while an ally is tethered."
+        ],
+        "parents": [
+          18
+        ],
+        "any": false,
+        "xp": 3150,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 32,
+        "y": 18,
+        "title": "Dawn Chorus",
+        "icon": "talents/151f6703d7cd",
+        "detail": "For 20 seconds, every ally within 24 blocks gets one extra life. A fatal hit instead restores full health and recalls them to your lantern. Recharges in 5 minutes.",
+        "tasks": [
+          "Save 3 different allies with Last Rites in one raid.",
+          "Keep a party of 3 alive through a Wither fight."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 4500,
+        "color": "#ffa7a1"
+      },
+      {
+        "id": 24,
+        "x": 68,
+        "y": 18,
+        "title": "High Noon",
+        "icon": "talents/37d49914255b",
+        "detail": "Call down daylight even underground. For 20 seconds every heal also blasts hostile mobs for four times the amount restored. Recharges in 3 minutes.",
+        "tasks": [
+          "Cure 10 zombie villagers.",
+          "Defeat 50 undead in one night without losing an ally."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 4500,
+        "color": "#ffe46e"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "Second Sunrise",
+        "icon": "talents/853a06f56e60",
+        "detail": "Anchor your party for one minute. Any ally who falls immediately returns beside you at full health, as often as needed.",
+        "tasks": [
+          "Bring a soul lantern from the Nether to a cured villager at sunrise."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#ffa7a1"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "Heaven’s Gate",
+        "icon": "talents/df6a4c82c5b7",
+        "detail": "Open a column of daylight for 60 seconds. Every point of healing becomes a ray against every hostile mob in range.",
+        "tasks": [
+          "Bring a soul lantern from the Nether to a cured villager at sunrise."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#ffe46e"
+      }
+    ]
+  },
+  "Paladin": {
+    "practice": "Intercept attacks aimed at nearby allies or absorb damage with wards.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 50,
+        "y": 94,
+        "title": "Vow",
+        "icon": "talents/499d013bb3f8",
+        "detail": "Bind your shield to an ally. Blocking also protects them from the next ranged hit.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 26,
+        "y": 83.77714285714286,
+        "title": "Interpose",
+        "icon": "talents/e3b88a2dab5c",
+        "detail": "Dash to the front of a nearby ally.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 165,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 50,
+        "y": 84.85714285714286,
+        "title": "Templar",
+        "icon": "talents/9196249497e2",
+        "detail": "Blocking charges a ring of light.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 165,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 74,
+        "y": 83.77714285714286,
+        "title": "Watchman",
+        "icon": "talents/b1e8389ca437",
+        "detail": "Hostiles targeting your ally glow.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 165,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 10,
+        "y": 73.91428571428573,
+        "title": "Deflect",
+        "icon": "talents/4b575e15825b",
+        "detail": "Turn a blocked arrow toward its source.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 495,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 33,
+        "y": 74.94928571428572,
+        "title": "Rescue",
+        "icon": "talents/584ea29dec9b",
+        "detail": "Pull your ally out of water or lava.",
+        "tasks": [],
+        "parents": [
+          1,
+          2
+        ],
+        "any": false,
+        "xp": 495,
+        "color": "#89afce"
+      },
+      {
+        "id": 6,
+        "x": 67,
+        "y": 74.94928571428572,
+        "title": "Steadfast",
+        "icon": "talents/224c38b25744",
+        "detail": "Stand still to extend your shield to either side.",
+        "tasks": [],
+        "parents": [
+          2,
+          3
+        ],
+        "any": false,
+        "xp": 495,
+        "color": "#89afce"
+      },
+      {
+        "id": 7,
+        "x": 90,
+        "y": 73.91428571428573,
+        "title": "Censure",
+        "icon": "talents/cc8aa1c70a06",
+        "detail": "Interrupt a spell aimed at an ally.",
+        "tasks": [],
+        "parents": [
+          3
+        ],
+        "any": false,
+        "xp": 495,
+        "color": "#89afce"
+      },
+      {
+        "id": 8,
+        "x": 88,
+        "y": 46.57571428571429,
+        "title": "War Horn",
+        "icon": "talents/ae2ce81982e9",
+        "detail": "Call nearby mobs away from villagers.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2640,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 20,
+        "y": 65.22142857142858,
+        "title": "Bastion",
+        "icon": "talents/1807c08436d0",
+        "detail": "Your ring seals a doorway to hostile mobs.",
+        "tasks": [],
+        "parents": [
+          4,
+          5
+        ],
+        "any": true,
+        "xp": 990,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 12,
+        "y": 46.57571428571429,
+        "title": "Escort",
+        "icon": "talents/0bb47d4c56f4",
+        "detail": "Bound allies match your sprint speed.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2640,
+        "color": "#89afce"
+      },
+      {
+        "id": 11,
+        "x": 80,
+        "y": 65.22142857142858,
+        "title": "Sentinel",
+        "icon": "talents/0e58a2790c95",
+        "detail": "See the next attack aimed at your ally as a red flash.",
+        "tasks": [],
+        "parents": [
+          6,
+          7
+        ],
+        "any": true,
+        "xp": 990,
+        "color": "#89afce"
+      },
+      {
+        "id": 12,
+        "x": 64,
+        "y": 47.65571428571429,
+        "title": "Pursuit",
+        "icon": "talents/6f7724f568f7",
+        "detail": "Blink to the last mob you interrupted.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2640,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 28,
+        "y": 57.42857142857143,
+        "title": "Guardian",
+        "icon": "talents/691b98296fed",
+        "detail": "Sneak to swap places with your bound ally, taking the next hit for them.",
+        "tasks": [],
+        "parents": [
+          9,
+          27
+        ],
+        "any": false,
+        "xp": 1650,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 72,
+        "y": 57.42857142857143,
+        "title": "Reckoning",
+        "icon": "talents/6e5c6c6f4d80",
+        "detail": "Every hit you intercept brands the attacker. Your next strike calls lightning onto the brand.",
+        "tasks": [],
+        "parents": [
+          27,
+          11
+        ],
+        "any": false,
+        "xp": 1650,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 24,
+        "y": 37.972857142857144,
+        "title": "Sanctuary",
+        "icon": "talents/ae1d388b995f",
+        "detail": "Your shield projects a dome that catches projectiles and converts them to absorption hearts.",
+        "tasks": [
+          "Intercept 25 attacks aimed at villagers."
+        ],
+        "parents": [
+          10,
+          16
+        ],
+        "any": true,
+        "xp": 2640,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 36,
+        "y": 47.65571428571429,
+        "title": "Lifeboat",
+        "icon": "talents/921d71f500aa",
+        "detail": "A swap extinguishes fire on both players.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2640,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 62,
+        "y": 38.60285714285715,
+        "title": "Storm Rod",
+        "icon": "talents/6afac1c381a9",
+        "detail": "Anchor lightning strikes to your shield.",
+        "tasks": [],
+        "parents": [
+          12
+        ],
+        "any": false,
+        "xp": 2640,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 84,
+        "y": 37.612857142857145,
+        "title": "Verdict",
+        "icon": "talents/2d3d6d48688a",
+        "detail": "Chain lightning between branded enemies. Each jump refreshes your shield.",
+        "tasks": [
+          "Strike 6 branded enemies with one bolt."
+        ],
+        "parents": [
+          8
+        ],
+        "any": false,
+        "xp": 2640,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 12,
+        "y": 28.29,
+        "title": "Aegis",
+        "icon": "talents/c55c74dd7cfc",
+        "detail": "Your dome reflects ghast fireballs.",
+        "tasks": [
+          "Catch five projectiles in one Sanctuary."
+        ],
+        "parents": [
+          15
+        ],
+        "any": false,
+        "xp": 3850,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 36,
+        "y": 29.37,
+        "title": "Sanctified",
+        "icon": "talents/bdf9cb55a046",
+        "detail": "Dome charges cleanse harmful effects.",
+        "tasks": [
+          "Protect an ally inside a dome for an entire raid wave."
+        ],
+        "parents": [
+          15
+        ],
+        "any": false,
+        "xp": 3850,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 64,
+        "y": 29.37,
+        "title": "Thunderclap",
+        "icon": "talents/1fe0d499b524",
+        "detail": "Shield impacts silence nearby evokers.",
+        "tasks": [
+          "Brand and strike two evokers in one raid."
+        ],
+        "parents": [
+          17
+        ],
+        "any": false,
+        "xp": 3850,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 88,
+        "y": 28.29,
+        "title": "Ringleader",
+        "icon": "talents/eb4258952461",
+        "detail": "Branded enemies draw nearby mobs into your next bolt.",
+        "tasks": [
+          "Chain lightning between four branded enemies during a storm."
+        ],
+        "parents": [
+          17,
+          18
+        ],
+        "any": false,
+        "xp": 3850,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 21,
+        "y": 18,
+        "title": "Unbroken Oath",
+        "icon": "talents/afb320b4ee14",
+        "detail": "Carry a moving sanctuary for 15 seconds. Allies inside cannot fall below one heart. Each prevented death summons an iron golem for 30 seconds. Recharges in 5 minutes.",
+        "tasks": [
+          "Escort a villager 1,000 blocks without it taking damage.",
+          "Protect an ally from a lethal hit in each dimension."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 5500,
+        "color": "#ffe46e"
+      },
+      {
+        "id": 24,
+        "x": 79,
+        "y": 18,
+        "title": "Thunder Court",
+        "icon": "talents/4a0f8563adb1",
+        "detail": "For 15 seconds all enemies in sight are branded. Every party hit calls chain lightning and heals your bound ally. Recharges in 3 minutes.",
+        "tasks": [
+          "Defend a village during a thunderstorm.",
+          "Defeat a Wither with a lightning strike."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 5500,
+        "color": "#9faeff"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "The Last Bastion",
+        "icon": "talents/afb320b4ee14",
+        "detail": "Raise an invulnerable citadel for one minute. Its iron sentries intercept every attack against allies inside.",
+        "tasks": [
+          "Carry a villager’s poppy through the End without lowering your shield during combat."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#ffe46e"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "Storm Throne",
+        "icon": "talents/4a0f8563adb1",
+        "detail": "Become the storm for one minute. Fly between branded mobs, striking the whole network with each thunderclap.",
+        "tasks": [
+          "Carry a villager’s poppy through the End without lowering your shield during combat."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#9faeff"
+      },
+      {
+        "id": 27,
+        "x": 50,
+        "y": 66.57142857142857,
+        "title": "Keystone",
+        "icon": "talents/ef3afe61ab30",
+        "detail": "Plant your shield as a rally point. Tap it again to pull a bound ally out of danger.",
+        "tasks": [],
+        "parents": [
+          5,
+          6
+        ],
+        "any": false,
+        "xp": 990,
+        "color": "#89afce"
+      }
+    ]
+  },
+  "Druid": {
+    "practice": "Root hostile mobs, grow crops to maturity or restore damaged wildlife.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 50,
+        "y": 94,
+        "title": "Seedheart",
+        "icon": "talents/d45dcceafd3f",
+        "detail": "Plant a living seed that follows you underground and springs up wherever you sneak.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 33,
+        "y": 78.765,
+        "title": "Green Thumb",
+        "icon": "talents/0dd3104177f4",
+        "detail": "Harvest and replant a mature crop in one action.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 540,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 50,
+        "y": 86,
+        "title": "Root Step",
+        "icon": "talents/09a0193df574",
+        "detail": "Climb any tree trunk like a ladder.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 180,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 67,
+        "y": 78.765,
+        "title": "Birdcall",
+        "icon": "talents/28d4deb6f19d",
+        "detail": "Whistle to reveal nearby passive animals.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 540,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 10,
+        "y": 71.8,
+        "title": "Germinate",
+        "icon": "talents/5174c15b5e4e",
+        "detail": "Sprout an emergency vine on a cliff face.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 31,
+        "y": 70.855,
+        "title": "Bee Line",
+        "icon": "talents/0efb0fc4d4d7",
+        "detail": "Bees lead you to the nearest flower patch.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 6,
+        "x": 50,
+        "y": 70,
+        "title": "Moss Bed",
+        "icon": "talents/d221c0635887",
+        "detail": "Landing on moss absorbs your fall.",
+        "tasks": [],
+        "parents": [
+          1,
+          3
+        ],
+        "any": true,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 7,
+        "x": 69,
+        "y": 70.855,
+        "title": "Burrow",
+        "icon": "talents/a001d7556b6f",
+        "detail": "Slip between two connected leaf blocks.",
+        "tasks": [],
+        "parents": [
+          3
+        ],
+        "any": false,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 8,
+        "x": 90,
+        "y": 71.8,
+        "title": "Pollen",
+        "icon": "talents/d91cdcbef13a",
+        "detail": "Flowers grant a brief burst of speed.",
+        "tasks": [],
+        "parents": [
+          3
+        ],
+        "any": false,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 16,
+        "y": 63.53,
+        "title": "Graft",
+        "icon": "talents/506ee0bd220e",
+        "detail": "Grow two fruit types on the same sapling.",
+        "tasks": [],
+        "parents": [
+          4,
+          5
+        ],
+        "any": true,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 38,
+        "y": 62.54,
+        "title": "Spore Cloud",
+        "icon": "talents/b9fe1608d76c",
+        "detail": "Mushrooms release a blinding puff when struck.",
+        "tasks": [],
+        "parents": [
+          5,
+          6
+        ],
+        "any": false,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 11,
+        "x": 62,
+        "y": 62.54,
+        "title": "Beast Tongue",
+        "icon": "talents/691b98296fed",
+        "detail": "Ask a fox to fetch a loose item.",
+        "tasks": [],
+        "parents": [
+          6,
+          7
+        ],
+        "any": false,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 12,
+        "x": 84,
+        "y": 63.53,
+        "title": "Canopy",
+        "icon": "talents/7ea04e8834c0",
+        "detail": "Jumping off leaves grants an extra midair jump.",
+        "tasks": [],
+        "parents": [
+          7,
+          8
+        ],
+        "any": true,
+        "xp": 1080,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 30,
+        "y": 54,
+        "title": "Wild Shape",
+        "icon": "talents/35c9b000df37",
+        "detail": "Transform into a wolf to sprint and leap. Your seed becomes a packmate that copies your attacks.",
+        "tasks": [],
+        "parents": [
+          9,
+          10
+        ],
+        "any": true,
+        "xp": 1800,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 70,
+        "y": 54,
+        "title": "Briar Patch",
+        "icon": "talents/2448c54d7aa9",
+        "detail": "Sprout thorny roots under attacking mobs. Allies can climb the vines to escape.",
+        "tasks": [],
+        "parents": [
+          11,
+          12
+        ],
+        "any": true,
+        "xp": 1800,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 13,
+        "y": 47.665,
+        "title": "Borrowed Wings",
+        "icon": "talents/bbd1c7aeed7f",
+        "detail": "Leap from a treetop to take the shape of a parrot and glide. Dive into a mob to return as a wolf.",
+        "tasks": [
+          "Cross 5 biomes in wolf form."
+        ],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 37,
+        "y": 46.585,
+        "title": "Pack Bond",
+        "icon": "talents/921d71f500aa",
+        "detail": "Your wolf companion carries an injured pet to safety.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 63,
+        "y": 46.585,
+        "title": "Thorn Mail",
+        "icon": "talents/bb23c12873a8",
+        "detail": "Roots retaliate when a nearby ally is hit.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 87,
+        "y": 47.665,
+        "title": "Orchard",
+        "icon": "talents/aec2f1db0192",
+        "detail": "Rooted enemies grow golden fruit. Pick it to restore hearts and send roots to the next target.",
+        "tasks": [
+          "Have 12 mobs ensnared at once."
+        ],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 16,
+        "y": 31.53,
+        "title": "Talon",
+        "icon": "talents/d0ab4a46abd9",
+        "detail": "Dive from flight to carry a small mob.",
+        "tasks": [
+          "Dive from above cloud height and land in wolf form."
+        ],
+        "parents": [
+          27,
+          28
+        ],
+        "any": true,
+        "xp": 4200,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 38,
+        "y": 30.54,
+        "title": "Mooncall",
+        "icon": "talents/00b98b3526ed",
+        "detail": "Howling under a full moon summons three temporary wolves.",
+        "tasks": [
+          "Hunt alongside your wolf companion from dusk until dawn."
+        ],
+        "parents": [
+          28
+        ],
+        "any": false,
+        "xp": 4200,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 62,
+        "y": 30.54,
+        "title": "Seed Vault",
+        "icon": "talents/5fdf19f12714",
+        "detail": "Fruit stores healing until you need it.",
+        "tasks": [
+          "Pick eight golden fruits in one encounter."
+        ],
+        "parents": [
+          29
+        ],
+        "any": false,
+        "xp": 4200,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 84,
+        "y": 31.53,
+        "title": "Strangler",
+        "icon": "talents/ee7b49bd00e3",
+        "detail": "Roots climb walls and pull down spiders.",
+        "tasks": [
+          "Root a cave spider on a wall and harvest its fruit."
+        ],
+        "parents": [
+          29,
+          30
+        ],
+        "any": true,
+        "xp": 4200,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 18,
+        "y": 18,
+        "title": "The Wild Hunt",
+        "icon": "talents/922ab3131954",
+        "detail": "Become a flying forest spirit for 45 seconds. Summon a pack of 12 spectral wolves that can run across the air and pin flying mobs. Recharges in 4 minutes.",
+        "tasks": [
+          "Tame every wolf variant.",
+          "Hunt a phantom while gliding in parrot form."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 6000,
+        "color": "#c1e1ff"
+      },
+      {
+        "id": 24,
+        "x": 82,
+        "y": 18,
+        "title": "World Tree",
+        "icon": "talents/00cb8abdac47",
+        "detail": "Raise a temporary giant tree with climbable branches. For 60 seconds it snares every enemy in 32 blocks and feeds your party golden fruit. Recharges in 5 minutes.",
+        "tasks": [
+          "Grow a grove containing 8 different tree species.",
+          "Defend your grove from 40 enemies in a single night."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 6000,
+        "color": "#85ff94"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "Moonpack",
+        "icon": "talents/60e0bbe037eb",
+        "detail": "Turn your party into a flying pack for one minute. Every ally commands ten wolves and can dive through solid terrain.",
+        "tasks": [
+          "Plant an oak on an End island and sit beneath it as the last leaf grows."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#c1e1ff"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "Yggdrasil",
+        "icon": "talents/00cb8abdac47",
+        "detail": "Raise a world tree for five minutes. Its roots connect your party’s camps across all three dimensions and heal everyone beneath it.",
+        "tasks": [
+          "Plant an oak on an End island and sit beneath it as the last leaf grows."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#85ff94"
+      },
+      {
+        "id": 27,
+        "x": 10,
+        "y": 39.8,
+        "title": "Wind Shear",
+        "icon": "talents/a2ba295fd7a3",
+        "detail": "Flap in parrot form to send incoming arrows off course.",
+        "tasks": [],
+        "parents": [
+          15
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 28,
+        "x": 30,
+        "y": 38.9,
+        "title": "Blood Moon",
+        "icon": "talents/2ce5b705b5d2",
+        "detail": "Wolf attacks mark prey. A diving parrot consumes the mark to summon a second wolf.",
+        "tasks": [],
+        "parents": [
+          15,
+          16
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 29,
+        "x": 70,
+        "y": 38.9,
+        "title": "Espalier",
+        "icon": "talents/925ef3aa11ee",
+        "detail": "Grow fruiting vines up the nearest wall. Party members can climb them while eating.",
+        "tasks": [],
+        "parents": [
+          17,
+          18
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      },
+      {
+        "id": 30,
+        "x": 90,
+        "y": 39.8,
+        "title": "Bramble Gate",
+        "icon": "talents/224c38b25744",
+        "detail": "Join two patches of roots into a thorn wall that allies can pass through.",
+        "tasks": [],
+        "parents": [
+          18
+        ],
+        "any": false,
+        "xp": 2880,
+        "color": "#89afce"
+      }
+    ]
+  },
+  "Bard": {
+    "practice": "Finish songs in combat or match note-block patterns. Earn credit once per performance.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 22,
+        "y": 94,
+        "title": "Echo",
+        "icon": "talents/ee795e6c467e",
+        "detail": "Record the last sound you heard. Play it back to lure nearby mobs toward the source.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 13,
+        "y": 85.63049573011375,
+        "title": "Tuning Fork",
+        "icon": "talents/28a2e9e793da",
+        "detail": "Hear nearby note blocks through walls.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 36,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 43,
+        "y": 82.22179770846375,
+        "title": "Metronome",
+        "icon": "talents/cc8aa1c70a06",
+        "detail": "A perfectly timed hit echoes for half damage.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 36,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 85,
+        "y": 74.53206062268801,
+        "title": "Whistle",
+        "icon": "talents/717ca420dc22",
+        "detail": "Call a tamed mount to your side.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 108,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 24,
+        "y": 75.03083997641345,
+        "title": "Lullaby",
+        "icon": "talents/7bd8250c8437",
+        "detail": "Put nearby passive mobs to sleep.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 108,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 56,
+        "y": 70.06938388221205,
+        "title": "Bass Drop",
+        "icon": "talents/5a9680d1b1dc",
+        "detail": "Landing on a beat knocks back hostile mobs.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 108,
+        "color": "#89afce"
+      },
+      {
+        "id": 6,
+        "x": 74,
+        "y": 61.697736570843404,
+        "title": "Canon",
+        "icon": "talents/54f77eb3e188",
+        "detail": "Record a melody in a jukebox for later playback.",
+        "tasks": [],
+        "parents": [
+          5,
+          3
+        ],
+        "any": false,
+        "xp": 216,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 39,
+        "y": 61.71869265022172,
+        "title": "Soundcheck",
+        "icon": "talents/b1e8389ca437",
+        "detail": "Reveal a cave’s outline with an echo.",
+        "tasks": [],
+        "parents": [
+          4,
+          5
+        ],
+        "any": true,
+        "xp": 216,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 24,
+        "y": 51.333333333333336,
+        "title": "Conductor",
+        "icon": "talents/b0208e1c70a5",
+        "detail": "Link note blocks into a band. Each instrument adds a new effect to your song.",
+        "tasks": [],
+        "parents": [
+          9
+        ],
+        "any": false,
+        "xp": 360,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 76,
+        "y": 51.333333333333336,
+        "title": "Discord",
+        "icon": "talents/0335fc942c31",
+        "detail": "Play a sour note to make hostile mobs swing at each other.",
+        "tasks": [],
+        "parents": [
+          6
+        ],
+        "any": false,
+        "xp": 360,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 12,
+        "y": 42.8544912271672,
+        "title": "Overture",
+        "icon": "talents/5682de87ab21",
+        "detail": "Store a second melody and play both at once. Nearby allies carry your music as they move.",
+        "tasks": [
+          "Perform a melody with 6 distinct instruments."
+        ],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 576,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 38,
+        "y": 40.60148106359923,
+        "title": "Solo",
+        "icon": "talents/01c746230e1a",
+        "detail": "Playing alone creates a spectral accompanist.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 576,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 63,
+        "y": 38.43343698375753,
+        "title": "Mockery",
+        "icon": "talents/bd3b79a67949",
+        "detail": "A sour note interrupts a charging enemy.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 576,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 88,
+        "y": 42.92215852767556,
+        "title": "Pied Piper",
+        "icon": "talents/921d71f500aa",
+        "detail": "Keep a rhythm to lead hostile mobs in a line. Stop playing to send them charging at your target.",
+        "tasks": [
+          "Lead 10 different mobs across a bridge."
+        ],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 576,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 21,
+        "y": 32.55836346187223,
+        "title": "Orchestra",
+        "icon": "talents/2005ba07a467",
+        "detail": "Linked instruments play themselves for 12 seconds.",
+        "tasks": [
+          "Keep six linked instruments playing through one raid wave."
+        ],
+        "parents": [
+          15
+        ],
+        "any": false,
+        "xp": 840,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 43,
+        "y": 28.88846437513042,
+        "title": "Harmony",
+        "icon": "talents/d221c0635887",
+        "detail": "Your second melody inherits the first melody’s range.",
+        "tasks": [
+          "Maintain two melodies while crossing three biomes."
+        ],
+        "parents": [
+          15,
+          16
+        ],
+        "any": false,
+        "xp": 840,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 65,
+        "y": 28.018593464409232,
+        "title": "Stampede",
+        "icon": "talents/d0ab4a46abd9",
+        "detail": "Your followers knock down enemies they pass.",
+        "tasks": [
+          "Lead a procession of 12 mobs into a village bell’s range."
+        ],
+        "parents": [
+          17,
+          18
+        ],
+        "any": false,
+        "xp": 840,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 87,
+        "y": 32.140010285429916,
+        "title": "Earworm",
+        "icon": "talents/da7a228b3ddb",
+        "detail": "Charmed mobs lure another mob when the song ends.",
+        "tasks": [
+          "Charm a pillager into defeating a second pillager."
+        ],
+        "parents": [
+          18
+        ],
+        "any": false,
+        "xp": 840,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 33,
+        "y": 18,
+        "title": "Encore",
+        "icon": "talents/7985253830b0",
+        "detail": "Record 8 seconds of party combat. Spectral copies replay every attack, spell and heal twice while your party keeps fighting. Recharges in 4 minutes.",
+        "tasks": [
+          "Complete a 32-note performance without a missed beat.",
+          "Perform with 4 allies during a dragon fight."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 1200,
+        "color": "#ff9ee4"
+      },
+      {
+        "id": 24,
+        "x": 67,
+        "y": 18,
+        "title": "Riot Anthem",
+        "icon": "talents/c36f11a8ac1e",
+        "detail": "For 30 seconds every ordinary hostile mob within 32 blocks joins your band and fights for you. The final chord launches them skyward. Recharges in 4 minutes.",
+        "tasks": [
+          "Lead 20 mobs through a Nether portal.",
+          "Win a raid using only music and recruited mobs."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 1200,
+        "color": "#ff849e"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "Infinite Chorus",
+        "icon": "talents/d77a029aeceb",
+        "detail": "For 45 seconds every ally gains a spectral orchestra that repeats each action four times, including healing and spells.",
+        "tasks": [
+          "Play the first eight notes of a record backward in an ancient city."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#ff9ee4"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "The Last Dance",
+        "icon": "talents/b13003b8081b",
+        "detail": "Conduct every ordinary hostile mob within 96 blocks for a minute. They guard your allies and attack in time with your music.",
+        "tasks": [
+          "Play the first eight notes of a record backward in an ancient city."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#ff849e"
+      }
+    ]
+  }
+}

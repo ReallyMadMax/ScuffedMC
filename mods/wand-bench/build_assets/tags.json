@@ -1,0 +1,8 @@
+{
+  "block": {
+    "minecraft:mineable/axe": [
+      "steel_heritage:wand_crafting_bench"
+    ]
+  },
+  "item": {}
+}

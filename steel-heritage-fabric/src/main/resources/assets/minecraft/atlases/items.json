@@ -1,0 +1,9 @@
+{
+  "sources": [
+    {
+      "type": "minecraft:single",
+      "resource": "minecraft:entity/projectiles/arrow",
+      "sprite": "steel_heritage:item/wand_projectile"
+    }
+  ]
+}

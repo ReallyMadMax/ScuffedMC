@@ -1,0 +1,24 @@
+[package]
+name = "steel-wand-bench"
+description = "Ancestry Wand Crafting Bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "steel_wand_bench"
+
+[dependencies]
+steel-core.workspace = true
+steel-registry.workspace = true
+steel-utils.workspace = true
+text_components.workspace = true
+
+simdnbt.workspace = true
+
+[build-dependencies]
+steel-registry-codegen.workspace = true
+
+[lints]
+workspace = true

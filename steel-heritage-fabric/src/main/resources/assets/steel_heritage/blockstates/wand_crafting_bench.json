@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "steel_heritage:block/wand_crafting_bench" },
+    "facing=east":  { "model": "steel_heritage:block/wand_crafting_bench", "y": 90 },
+    "facing=south": { "model": "steel_heritage:block/wand_crafting_bench", "y": 180 },
+    "facing=west":  { "model": "steel_heritage:block/wand_crafting_bench", "y": 270 }
+  }
+}

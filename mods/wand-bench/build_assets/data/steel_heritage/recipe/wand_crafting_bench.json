@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [" A ", "ATA", " A "],
+  "key": {
+    "A": "minecraft:amethyst_shard",
+    "T": "minecraft:crafting_table"
+  },
+  "result": { "id": "steel_heritage:wand_crafting_bench", "count": 1 }
+}

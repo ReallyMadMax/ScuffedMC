@@ -1,0 +1,518 @@
+//! Bounded edits in loaded, buildable space. Temporary geometry only occupies
+//! air and expires by comparing its state before removing it.
+use super::super::WorldAabb;
+use super::{
+    Arc, DVec3, Element, Entity, Player, Rune, SECOND, Spell, SyncMutex, Uuid, Weak, World,
+};
+use crate::{
+    behavior::items::BoneMealItem, entity::entities::ItemEntity, inventory::container::Container,
+    player::game_mode::block_breaking::Harvest, world::ConditionalBlockSetResult,
+};
+use Rune::*;
+use steel_registry::{
+    REGISTRY,
+    blocks::{BlockRef, block_state_ext::BlockStateExt, properties::BlockStateProperties},
+    item_stack::ItemStack,
+    recipe::{SingleItemRecipeInput, vanilla_recipe_types},
+    sound_events as sounds, vanilla_blocks as b, vanilla_items as items,
+};
+use steel_utils::{BlockPos, BlockStateId, Direction, Downcast, types::UpdateFlags};
+
+const MAX_EDITS: usize = 256;
+const MAX_ACTIVE: usize = 1024;
+const MAX_RADIUS: f64 = 8.;
+const MAX_SPAN: i32 = 48;
+
+struct Tile {
+    world: Weak<World>,
+    owner: Uuid,
+    pos: BlockPos,
+    state: BlockStateId,
+    until: u64,
+    cover: Option<Arc<Cover>>,
+}
+struct Cover {
+    elements: Vec<Element>,
+    deadline: u64,
+}
+#[derive(Default)]
+pub(super) struct Terrain(SyncMutex<Vec<Tile>>);
+
+fn permitted(p: &Player, w: &World, pos: BlockPos) -> bool {
+    w.is_in_world_bounds(pos)
+        && w.is_loaded(pos)
+        && p.get_abilities().may_build
+        && p.may_interact(w, pos)
+        && !p.block_action_restricted(w, pos)
+        && w.world_border_snapshot()
+            .is_within_bounds(WorldAabb::of_size(pos.get_center(), 1., 1., 1.))
+}
+fn set(w: &Arc<World>, pos: BlockPos, old: BlockStateId, state: BlockStateId) -> bool {
+    w.set_block_if_unchanged(pos, old, state, UpdateFlags::UPDATE_ALL)
+        == ConditionalBlockSetResult::Changed
+}
+fn glass(e: Element) -> BlockRef {
+    use Element::*;
+    match e {
+        Fire => &b::ORANGE_STAINED_GLASS,
+        Water => &b::BLUE_STAINED_GLASS,
+        Ice => &b::LIGHT_BLUE_STAINED_GLASS,
+        Earth => &b::BROWN_STAINED_GLASS,
+        Lightning => &b::YELLOW_STAINED_GLASS,
+        Air => &b::WHITE_STAINED_GLASS,
+        Nature => &b::GREEN_STAINED_GLASS,
+        Venom => &b::LIME_STAINED_GLASS,
+        Void => &b::PURPLE_STAINED_GLASS,
+        Cosmic => &b::MAGENTA_STAINED_GLASS,
+        Dark => &b::BLACK_STAINED_GLASS,
+        Divine | Light => &b::GLASS,
+    }
+}
+pub(super) fn smelt(stack: &mut ItemStack) -> bool {
+    let input = SingleItemRecipeInput::new(stack.copy_with_count(stack.count()));
+    if let Some(recipe) = REGISTRY
+        .recipes
+        .find_match(&vanilla_recipe_types::SMELTING, &input)
+    {
+        let mut output = recipe.data().result.create();
+        let count = stack.count() * output.count();
+        if !output.is_empty() && count <= output.max_stack_size() {
+            output.set_count(count);
+            *stack = output;
+            return true;
+        }
+    }
+    false
+}
+fn convert(s: &Spell, old: BlockRef) -> Option<BlockRef> {
+    use Element::*;
+    for &e in &s.elements {
+        let block = match e {
+            Fire if old == &b::SAND => &b::GLASS,
+            Fire if old == &b::COBBLESTONE => &b::STONE,
+            Fire if old == &b::ICE => &b::WATER,
+            Ice if old == &b::WATER => &b::ICE,
+            Water | Earth if old == &b::LAVA => &b::COBBLESTONE,
+            Water if old == &b::DIRT => &b::MUD,
+            Nature if old == &b::DIRT => &b::GRASS_BLOCK,
+            Earth if old == &b::STONE => &b::COBBLESTONE,
+            _ => continue,
+        };
+        return Some(block);
+    }
+    None
+}
+
+impl super::Wands {
+    pub(crate) fn release_tile(&self, w: &Arc<World>, pos: BlockPos, state: BlockStateId) -> bool {
+        let mut tiles = self.effects.terrain.0.lock();
+        let Some(i) = tiles
+            .iter()
+            .position(|t| t.pos == pos && t.state == state && t.world.ptr_eq(&Arc::downgrade(w)))
+        else {
+            return false;
+        };
+        tiles.swap_remove(i);
+        true
+    }
+    pub(crate) fn clear_tiles(&self) {
+        self.effects.terrain.expire(u64::MAX);
+    }
+}
+const COVER_TICKS: u64 = 12 * SECOND;
+impl Terrain {
+    // Only temporary Wall/Dome panels have elemental durability. The current
+    // bolt always collides, even when it expends the last tick of a panel.
+    pub(super) fn strike(&self, world: &Arc<World>, pos: BlockPos, spell: &Spell, now: u64) {
+        let mut tiles = self.0.lock();
+        let Some(tile) = tiles
+            .iter_mut()
+            .find(|t| t.pos == pos && t.world.ptr_eq(&Arc::downgrade(world)))
+        else {
+            return;
+        };
+        if let Some(cover) = &tile.cover
+            && tile.until > now
+        {
+            let change = (-spell.edge(&cover.elements) * COVER_TICKS as f64).round() as i64;
+            tile.until = tile
+                .until
+                .saturating_add_signed(change)
+                .clamp(now, cover.deadline);
+        }
+    }
+
+    pub(super) fn clear(&self, owner: Uuid) {
+        for tile in self.0.lock().iter_mut().filter(|t| t.owner == owner) {
+            tile.until = 0;
+        }
+        self.expire(0);
+    }
+    pub(super) fn expire(&self, now: u64) {
+        let mut tiles = std::mem::take(&mut *self.0.lock());
+        tiles.retain_mut(|t| {
+            if now < t.until {
+                return true;
+            }
+            let Some(w) = t.world.upgrade() else {
+                return false;
+            };
+            if !w.is_loaded(t.pos) {
+                t.until = now.saturating_add(SECOND);
+                return true;
+            }
+            set(&w, t.pos, t.state, b::AIR.default_state());
+            false
+        });
+        self.0.lock().append(&mut tiles);
+    }
+    pub(super) fn apply(
+        &self,
+        p: &Arc<Player>,
+        w: &Arc<World>,
+        s: &Spell,
+        at: DVec3,
+        dir: DVec3,
+        now: u64,
+    ) {
+        if !p.get_abilities().may_build {
+            return;
+        }
+        let center = BlockPos::from(at + dir * 0.05);
+        if !permitted(p, w, center) {
+            return;
+        }
+        // One spatial cue per impact, even if an entire vein breaks at once.
+        let mut broken = 0_u32;
+        let mut terrain_sound = None;
+        let mut smelted = false;
+        let mut left = MAX_EDITS;
+        let radius = [
+            Excavation,
+            Irrigation,
+            Cultivation,
+            Transmutation,
+            Absorption,
+        ]
+        .into_iter()
+        .map(|r| s.stat(r))
+        .fold(0., f64::max)
+        .min(MAX_RADIUS);
+        if radius > 0. {
+            let extent = radius.ceil() as i32;
+            let mut area = Vec::new();
+            for x in -extent..=extent {
+                for y in -extent..=extent {
+                    for z in -extent..=extent {
+                        let d = x * x + y * y + z * z;
+                        if f64::from(d) <= radius * radius {
+                            area.push((d, center.offset(x, y, z)));
+                        }
+                    }
+                }
+            }
+            area.sort_unstable_by_key(|(d, _)| *d);
+            for (d, pos) in area {
+                if left == 0 {
+                    break;
+                }
+                if !permitted(p, w, pos) {
+                    continue;
+                }
+                let state = w.get_block_state(pos);
+                if state.is_air() || state.has_block_entity() {
+                    continue;
+                }
+                let block = state.get_block();
+                let within = |r| s.has(r) && f64::from(d) <= s.stat(r).powi(2);
+                let (changed, cue) = if within(Irrigation) && block == &b::FARMLAND {
+                    (
+                        set(
+                            w,
+                            pos,
+                            state,
+                            state.set_value(&BlockStateProperties::MOISTURE, 7u8),
+                        ),
+                        &sounds::ITEM_BUCKET_EMPTY,
+                    )
+                } else if within(Cultivation)
+                    && [&b::WHEAT, &b::CARROTS, &b::POTATOES, &b::BEETROOTS].contains(&block)
+                {
+                    (BoneMealItem::grow(w, pos), &sounds::ITEM_BONE_MEAL_USE)
+                } else if within(Absorption) && (block == &b::WATER || block == &b::LAVA) {
+                    (
+                        set(w, pos, state, b::AIR.default_state()),
+                        &sounds::ITEM_BUCKET_FILL,
+                    )
+                } else if within(Transmutation)
+                    && let Some(next) = convert(s, block)
+                {
+                    (
+                        set(w, pos, state, next.default_state()),
+                        &sounds::BLOCK_AMETHYST_BLOCK_RESONATE,
+                    )
+                } else if within(Excavation)
+                    && (0.0..=5.).contains(&block.config.destroy_time)
+                    && (!block.config.requires_correct_tool_for_drops
+                        || ItemStack::new(&items::IRON_PICKAXE).is_correct_tool_for_drops(state))
+                {
+                    let mined = p.block_breaking.lock().break_for_harvest(
+                        p,
+                        w,
+                        pos,
+                        Harvest::Wand,
+                        |mut stack| {
+                            if s.has(Smelting) {
+                                smelted |= smelt(&mut stack);
+                            }
+                            if s.has(Magnet) {
+                                stack = p.inventory.lock().add_or_return(stack);
+                            }
+                            if !stack.is_empty() {
+                                w.pop_resource(pos, stack);
+                            }
+                        },
+                    );
+                    broken += u32::from(mined);
+                    (mined, &sounds::ENTITY_GENERIC_EXPLODE)
+                } else {
+                    continue;
+                };
+                if changed {
+                    terrain_sound.get_or_insert(cue);
+                    left -= 1;
+                }
+            }
+        }
+        if s.has(Smelting) {
+            let size = s.stat(Smelting).min(MAX_RADIUS) * 2.;
+            for entity in w
+                .get_entities_in_aabb_matching(&WorldAabb::of_size(at, size, size, size), |e| {
+                    e.downcast_ref::<ItemEntity>().is_some()
+                })
+                .iter()
+                .take(MAX_EDITS)
+            {
+                if let Some(drop) = entity.downcast_ref::<ItemEntity>()
+                    && drop.get_owner().is_none_or(|id| id == p.uuid())
+                    && permitted(p, w, entity.block_position())
+                {
+                    let mut stack = drop.get_item();
+                    if smelt(&mut stack) {
+                        smelted = true;
+                        drop.set_item(stack);
+                    }
+                }
+            }
+        }
+        if broken > 0 {
+            let weight = (broken as f32).log2().min(6.) / 6.;
+            w.play_block_sound(
+                &sounds::ENTITY_GENERIC_EXPLODE,
+                center,
+                0.55 + weight * 0.4,
+                1.25 - weight * 0.45,
+                None,
+            );
+        } else if let Some(sound) = terrain_sound {
+            w.play_block_sound(sound, center, 0.75, 1.05, None);
+        }
+        if smelted {
+            w.play_block_sound(&sounds::BLOCK_FIRE_EXTINGUISH, center, 0.38, 1.35, None);
+        }
+        self.construct(p, w, s, (at, dir), now, left, false);
+    }
+
+    pub(super) fn deploy(&self, p: &Arc<Player>, w: &Arc<World>, s: &Spell, dir: DVec3, now: u64) {
+        if p.get_abilities().may_build {
+            self.construct(p, w, s, (p.position(), dir), now, MAX_EDITS, true);
+        }
+    }
+
+    fn construct(
+        &self,
+        p: &Arc<Player>,
+        w: &Arc<World>,
+        s: &Spell,
+        placement: (DVec3, DVec3),
+        now: u64,
+        mut left: usize,
+        escort: bool,
+    ) {
+        let (at, dir) = placement;
+        let facing = if dir.x.abs().max(dir.z.abs()) < 1e-8 {
+            p.direction_yaw()
+        } else if dir.x.abs() > dir.z.abs() {
+            if dir.x > 0. {
+                Direction::East
+            } else {
+                Direction::West
+            }
+        } else if dir.z > 0. {
+            Direction::South
+        } else {
+            Direction::North
+        };
+        let (dx, dz) = facing.offset_xz();
+        let cover = ((s.has(Wall) || s.has(Dome)) && !s.has(Permanence)).then(|| {
+            Arc::new(Cover {
+                elements: s.elements.to_vec(),
+                deadline: now + COVER_TICKS + COVER_TICKS * super::affinity::MAJOR as u64 / 100,
+            })
+        });
+        let mut build = |r: Rune, pos: BlockPos, seconds: f64| {
+            if left == 0 || !permitted(p, w, pos) {
+                return;
+            }
+            let current = w.get_block_state(pos);
+            if !current.is_air() {
+                return;
+            }
+            let light = r == Illumination;
+            if !light
+                && !w
+                    .get_entities_in_aabb_matching(
+                        &WorldAabb::of_size(pos.get_center(), 0.99, 0.99, 0.99),
+                        |e| e.as_living_entity().is_some(),
+                    )
+                    .is_empty()
+            {
+                return;
+            }
+            let permanent = !light && s.has(Permanence);
+            let state = if light {
+                b::LIGHT.default_state()
+            } else if r == Staircase {
+                b::STONE_STAIRS
+                    .default_state()
+                    .set_value(&BlockStateProperties::HORIZONTAL_FACING, facing)
+            } else {
+                glass(s.elements[s.left_target()]).default_state()
+            };
+            let payment = if permanent && !p.has_infinite_materials() {
+                let mut inv = p.inventory.lock();
+                let Some(slot) = (0..36).find(|&i| inv.get_item(i).is(&items::GLASS)) else {
+                    return;
+                };
+                Some(inv.remove_item(slot, 1))
+            } else {
+                None
+            };
+            if !permanent
+                && self.0.lock().iter().filter(|t| t.owner == p.uuid()).count() >= MAX_ACTIVE
+            {
+                return;
+            }
+            if set(w, pos, current, state) {
+                left -= 1;
+                if !permanent {
+                    self.0.lock().push(Tile {
+                        world: Arc::downgrade(w),
+                        owner: p.uuid(),
+                        cover: if matches!(r, Wall | Dome) {
+                            cover.as_ref().map(Arc::clone)
+                        } else {
+                            None
+                        },
+                        pos,
+                        state,
+                        until: now + (seconds * SECOND as f64) as u64,
+                    });
+                }
+            } else if let Some(stack) = payment {
+                let rest = p.inventory.lock().add_or_return(stack);
+                if !rest.is_empty() {
+                    w.pop_resource(p.block_position(), rest);
+                }
+            }
+        };
+        let origin = BlockPos::from(at - dir * 0.05);
+        for &r in &s.runes {
+            if escort && !matches!(r, Wall | Dome)
+                || !escort && s.has(Familiar) && matches!(r, Wall | Dome)
+            {
+                continue;
+            }
+            // Keep a defender's panel ahead of its hitbox and leave the rear open.
+            let origin = if escort && r == Wall {
+                origin.offset(dx * 5, 0, dz * 5)
+            } else {
+                origin
+            };
+            if r == Illumination {
+                build(r, origin, s.stat(r));
+                continue;
+            }
+            let size = (s.stat(r).round() as i32).clamp(1, MAX_SPAN);
+            let life = if r == Cage {
+                s.stat(Cage)
+            } else {
+                COVER_TICKS as f64 / SECOND as f64
+            };
+            let mut place = |x: i32, y: i32, z: i32| {
+                build(r, origin.offset(x * dz + z * dx, y, z * dz - x * dx), life)
+            };
+            match r {
+                Wall => {
+                    for i in 0..size {
+                        for y in 0..3 {
+                            place(i - size / 2, y, 0);
+                        }
+                    }
+                }
+                Bridge => {
+                    for i in 0..size {
+                        place(0, -1, i);
+                    }
+                }
+                Pillar => {
+                    for i in 0..size {
+                        place(0, i, 0);
+                    }
+                }
+                Staircase => {
+                    // Start at ground level, one block ahead for a self-cast.
+                    let start = i32::from(origin == p.block_position());
+                    for i in 0..size {
+                        place(0, i, i + start);
+                    }
+                }
+                Platform => {
+                    for x in 0..size {
+                        for z in 0..size {
+                            place(x - size / 2, -1, z - size / 2);
+                        }
+                    }
+                }
+                Cage => {
+                    for x in -1i32..=1 {
+                        for z in -1i32..=1 {
+                            for y in 0..3 {
+                                if x != 0 || z != 0 || y == 2 {
+                                    place(x, y, z);
+                                }
+                            }
+                        }
+                    }
+                }
+                Dome => {
+                    let radius = size.min(MAX_RADIUS as i32).max(if escort { 5 } else { 1 });
+                    for x in -radius..=radius {
+                        for z in -radius..=radius {
+                            if escort && z <= 0 {
+                                continue;
+                            }
+                            for y in 0..=radius {
+                                let d = x * x + y * y + z * z;
+                                if d <= (radius * radius) && d > (radius - 1).pow(2) {
+                                    place(x, y, z);
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}

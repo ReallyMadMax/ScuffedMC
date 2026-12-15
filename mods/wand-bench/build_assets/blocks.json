@@ -1,0 +1,128 @@
+{
+  "shapes": [
+    {
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "id": 1286,
+      "name": "steel_heritage:wand_crafting_bench",
+      "collision_shapes": {
+        "usesOffset": false,
+        "default": [
+          0
+        ],
+        "overwrites": []
+      },
+      "support_shapes": {
+        "usesOffset": false,
+        "default": [
+          0
+        ],
+        "overwrites": []
+      },
+      "outline_shapes": {
+        "usesOffset": false,
+        "default": [
+          0
+        ],
+        "overwrites": []
+      },
+      "occlusion_shapes": {
+        "usesOffset": false,
+        "default": [
+          0
+        ],
+        "overwrites": []
+      },
+      "interaction_shapes": {
+        "usesOffset": false,
+        "default": [],
+        "overwrites": []
+      },
+      "visual_shapes": {
+        "usesOffset": false,
+        "default": [
+          0
+        ],
+        "overwrites": []
+      },
+      "light_properties": {
+        "default": {
+          "lightEmission": 0,
+          "lightDampening": 15,
+          "useShapeForLightOcclusion": false
+        },
+        "overwrites": []
+      },
+      "fluid_state": {
+        "default": {
+          "fluid": "minecraft:empty",
+          "amount": 0,
+          "falling": false
+        },
+        "overwrites": []
+      },
+      "map_color": {
+        "default": 13,
+        "overwrites": []
+      },
+      "randomly_ticking": {
+        "default": false,
+        "overwrites": []
+      },
+      "suffocating": {
+        "default": false,
+        "overwrites": []
+      },
+      "redstone_conductor": {
+        "default": true,
+        "overwrites": []
+      },
+      "behavior_properties": {
+        "hasCollision": true,
+        "canOcclude": true,
+        "explosionResistance": 2.5,
+        "isRandomlyTicking": false,
+        "forceSolidOff": false,
+        "forceSolidOn": false,
+        "pushReaction": "PUSH_PULL",
+        "sound_type": "WOOD",
+        "friction": 0.6,
+        "speedFactor": 1.0,
+        "jumpFactor": 1.0,
+        "bounceRestitution": 0.0,
+        "fallDistanceReduction": 0.0,
+        "dynamicShape": false,
+        "offsetType": "NONE",
+        "maxHorizontalOffset": 0.25,
+        "maxVerticalOffset": 0.2,
+        "destroyTime": 2.5,
+        "ignitedByLava": true,
+        "liquid": false,
+        "isAir": false,
+        "requiresCorrectToolForDrops": false,
+        "instrument": "BASS",
+        "replaceable": false,
+        "lootTable": "steel_heritage:blocks/wand_crafting_bench"
+      },
+      "properties": [
+        "HORIZONTAL_FACING"
+      ],
+      "default_properties": [
+        "enum_Direction_north"
+      ]
+    }
+  ],
+  "errors": []
+}

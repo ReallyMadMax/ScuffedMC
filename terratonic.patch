@@ -1,0 +1,2629 @@
+diff --git a/steel-core/src/heritage/powers/mod.rs b/steel-core/src/heritage/powers/mod.rs
+index 05eb08c20..af0a09347 100644
+--- a/steel-core/src/heritage/powers/mod.rs
++++ b/steel-core/src/heritage/powers/mod.rs
+@@ -343,9 +343,14 @@ impl Heritage {
+         {
+             return;
+         }
+-        if bytes == b"wand" {
++        if bytes == b"wand" || bytes == b"channel" {
+             if self.get(p.uuid()).is_some() {
+-                self.powers.wands.cast(p, p.server().current_tick());
++                let now = p.server().current_tick();
++                if bytes == b"channel" {
++                    self.powers.wands.cast_input(p, now, true);
++                } else {
++                    self.powers.wands.cast(p, now);
++                }
+             }
+             return;
+         }
+diff --git a/steel-core/src/heritage/powers/wand/affinity.rs b/steel-core/src/heritage/powers/wand/affinity.rs
+index 6782e89d5..8f823151f 100644
+--- a/steel-core/src/heritage/powers/wand/affinity.rs
++++ b/steel-core/src/heritage/powers/wand/affinity.rs
+@@ -39,6 +39,9 @@ impl Element {
+     }
+ 
+     pub(super) fn matchup(self, other: Self) -> i32 {
++        if self == Divine || other == Divine {
++            return 0;
++        }
+         self.advantage(other) - other.advantage(self)
+     }
+ }
+diff --git a/steel-core/src/heritage/powers/wand/escort.rs b/steel-core/src/heritage/powers/wand/escort.rs
+index 1c70d1c65..d22686b3f 100644
+--- a/steel-core/src/heritage/powers/wand/escort.rs
++++ b/steel-core/src/heritage/powers/wand/escort.rs
+@@ -145,7 +145,7 @@ impl Post {
+             .iter()
+             .filter_map(|b| {
+                 if !b.world.ptr_eq(&world)
+-                    || matches!(b.stage, super::Stage::Aftershock(_))
++                    || matches!(b.stage, super::Stage::Aftershock(..))
+                     || b.spell.has(Mercy)
+                 {
+                     return None;
+diff --git a/steel-core/src/heritage/powers/wand/impact.rs b/steel-core/src/heritage/powers/wand/impact.rs
+index a432aa15d..8137f952e 100644
+--- a/steel-core/src/heritage/powers/wand/impact.rs
++++ b/steel-core/src/heritage/powers/wand/impact.rs
+@@ -1,7 +1,7 @@
+ use super::super::{LivingEntity, cleanse, effect, hit, push};
+ use super::{
+-    Arc, DVec3, Element, Entity, Player, Rune, Spell, Wood, World, allies, shared, spell_targets,
+-    visible,
++    Arc, DVec3, Element, Entity, ImpactDirection, Player, Rune, Spell, Wood, World, allies,
++    opponents, shared, spell_targets, visible,
+ };
+ use Element::{
+     Air, Cosmic, Dark, Divine, Earth, Fire, Ice, Light, Lightning, Nature, Venom, Void, Water,
+@@ -81,30 +81,96 @@ impl Spell {
+         }
+     }
+ 
+-    pub(super) fn impact(
++    pub(super) fn supports(&self, caster: &Player, other: &Player) -> bool {
++        self.has(Rune::Mercy) || !opponents(caster, other)
++    }
++
++    // A scheduled pulse can fall inside an earlier hit's vanilla cooldown.
++    // Preserve same-tick protection against overlapping splash and forked bolts.
++    pub(super) fn spell_hit(
+         &self,
+         p: &Arc<Player>,
+         w: &World,
++        target: &dyn Entity,
++        amount: f32,
++        pulse: bool,
++    ) -> bool {
++        if (pulse || self.has(Rune::Periodic))
++            && let Some(body) = target.as_living_entity()
++            && let previous @ 11..=19 = body.damage_cooldown_time()
++        {
++            body.set_damage_cooldown_time(0);
++            let applied = hit(p, w, target, amount);
++            body.set_damage_cooldown_time(previous.max(body.damage_cooldown_time()));
++            applied
++        } else {
++            hit(p, w, target, amount)
++        }
++    }
++
++    pub(super) fn burst_fx(
++        &self,
++        w: &World,
+         at: DVec3,
++        hit: ImpactDirection,
+         strength: f32,
+-        hit_dir: DVec3,
+         direct: Option<i32>,
+     ) {
++        let mut cue = self.visual_cue("burst", at, hit.travel, strength);
+         if let Some(id) = direct {
+-            // Pair this impact with the mitigation cue for this player only.
+-            let cue = format!("{} {id}", self.visual_cue("burst", at, hit_dir, strength));
+-            for viewer in allies(w, at, super::FX_RADIUS) {
+-                viewer.send_packet(super::message(&cue));
+-            }
+-        } else {
+-            self.fx(w, "burst", at, hit_dir, strength);
++            // Player hits are paired with a mitigation cue instead of a block face.
++            cue.push_str(&format!(" {id}"));
++        } else if let Some(face) = hit.face {
++            cue.push_str(&format!(" face={}", face.as_str()));
++        }
++        for viewer in allies(w, at, super::FX_RADIUS) {
++            viewer.send_packet(super::message(&cue));
+         }
++    }
++
++    pub(super) fn pulse(
++        &self,
++        p: &Arc<Player>,
++        w: &World,
++        at: DVec3,
++        strength: f32,
++        dir: ImpactDirection,
++    ) {
++        self.apply_impact(p, w, at, strength, dir, None, true);
++    }
++
++    pub(super) fn impact(
++        &self,
++        p: &Arc<Player>,
++        w: &World,
++        at: DVec3,
++        strength: f32,
++        hit_dir: ImpactDirection,
++        direct: Option<i32>,
++    ) {
++        self.apply_impact(p, w, at, strength, hit_dir, direct, false);
++    }
++
++    fn apply_impact(
++        &self,
++        p: &Arc<Player>,
++        w: &World,
++        at: DVec3,
++        strength: f32,
++        hit_dir: ImpactDirection,
++        direct: Option<i32>,
++        pulse: bool,
++    ) {
++        self.burst_fx(w, at, hit_dir, strength, direct);
+         let r = self.radius();
+         if self.has(Rune::Magnet) {
+             shared::magnet(p, w, at, self.magnet_radius());
+         }
+         for ally in allies(w, at, r + 1.) {
+-            if Some(ally.id()) != direct && visible(w, at, ally.bounding_box().center()) {
++            if self.supports(p, &ally)
++                && Some(ally.id()) != direct
++                && visible(w, at, ally.bounding_box().center())
++            {
+                 self.bless(&ally, strength, ally.position().distance(at));
+             }
+         }
+@@ -113,9 +179,12 @@ impl Spell {
+         }
+ 
+         let storm = self.contains(Water) && self.contains(Lightning);
+-        let steam = self.contains(Water) && self.contains(Fire);
+         let reach = if storm { r * 1.75 } else { r };
+         for enemy in spell_targets(w, p, at, reach + 2.) {
++            // Direct player hits already resolved mitigation, damage and effects.
++            if Some(enemy.id()) == direct {
++                continue;
++            }
+             let bounds = enemy.bounding_box();
+             let center = bounds.center();
+             let distance = at.distance(at.clamp(bounds.min_corner(), bounds.max_corner()));
+@@ -123,9 +192,7 @@ impl Spell {
+             if distance > reach || !visible(w, at, center) {
+                 continue;
+             }
+-            let Some(body) = enemy.as_living_entity() else {
+-                continue;
+-            };
++
+             if storm {
+                 self.fx(w, "arc", at, center - at, strength);
+             }
+@@ -133,51 +200,56 @@ impl Spell {
+                 .filter(|&i| local <= self.element_radius(i))
+                 .map(|i| self.element_damage(i))
+                 .sum();
+-            if !hit(p, w, enemy.as_ref(), damage * strength) {
++            if !self.spell_hit(p, w, enemy.as_ref(), damage * strength, pulse) {
+                 continue;
+             }
+-            let mut impulse = DVec3::ZERO;
+-            let outward = (center - at).normalize_or_zero();
+-            for (i, &element) in self.elements.iter().enumerate() {
+-                if local > self.element_radius(i) {
+-                    continue;
++            self.on_hit(enemy.as_ref(), local, center - at);
++        }
++    }
++
++    pub(super) fn on_hit(&self, enemy: &dyn Entity, local: f64, offset: DVec3) {
++        let Some(body) = enemy.as_living_entity() else {
++            return;
++        };
++        let steam = self.contains(Water) && self.contains(Fire);
++        let mut impulse = DVec3::ZERO;
++        let outward = offset.normalize_or_zero();
++        for (i, &element) in self.elements.iter().enumerate() {
++            if local > self.element_radius(i) {
++                continue;
++            }
++            let ticks = self.element_ticks(i, DEBUFF_TICKS);
++            let force = self.element_scale(i);
++            match element {
++                Fire if steam && local <= self.base_radius() => {
++                    effect(body, &effect::BLINDNESS, ticks, 0)
+                 }
+-                let ticks = self.element_ticks(i, DEBUFF_TICKS);
+-                let force = self.element_scale(i);
+-                match element {
+-                    Fire if steam && local <= self.base_radius() => {
+-                        effect(body, &effect::BLINDNESS, ticks, 0)
+-                    }
+-                    Fire => enemy.ignite_for_ticks(ticks),
+-                    Ice => effect(body, &effect::SLOWNESS, ticks, 2),
+-                    Earth => effect(body, &effect::WEAKNESS, ticks, 1),
+-                    Lightning => effect(body, &effect::SLOWNESS, ticks / 4, 5),
+-                    Cosmic => impulse -= outward * (0.8 * force),
+-                    Void => {
+-                        impulse -= outward * force;
+-                        effect(body, &effect::SLOWNESS, ticks, 1);
+-                    }
+-                    Dark => effect(body, &effect::BLINDNESS, ticks, 0),
+-                    Light => effect(body, &effect::GLOWING, ticks * 2, 0),
+-                    Water => {
+-                        enemy.clear_fire();
+-                        impulse += outward * (0.5 * force);
+-                    }
+-                    Air => impulse += DVec3::Y * (0.55 * force),
+-                    Nature => effect(body, &effect::SLOWNESS, ticks * 2, 0),
+-                    Venom => effect(body, &effect::POISON, ticks, 0),
+-                    Divine => effect(body, &effect::WEAKNESS, ticks * 2, 0),
++                Fire => enemy.ignite_for_ticks(ticks),
++                Ice => effect(body, &effect::SLOWNESS, ticks, 2),
++                Earth => effect(body, &effect::WEAKNESS, ticks, 1),
++                Lightning => effect(body, &effect::SLOWNESS, ticks / 4, 5),
++                Cosmic => impulse -= outward * (0.8 * force),
++                Void => {
++                    impulse -= outward * force;
++                    effect(body, &effect::SLOWNESS, ticks, 1);
+                 }
++                Dark => effect(body, &effect::BLINDNESS, ticks, 0),
++                Light => effect(body, &effect::GLOWING, ticks * 2, 0),
++                Water => {
++                    enemy.clear_fire();
++                    impulse += outward * (0.5 * force);
++                }
++                Air => impulse += DVec3::Y * (0.55 * force),
++                Nature => effect(body, &effect::SLOWNESS, ticks * 2, 0),
++                Venom => effect(body, &effect::POISON, ticks, 0),
++                Divine => effect(body, &effect::WEAKNESS, ticks * 2, 0),
+             }
+-            if local <= self.base_radius() && self.has(Rune::Repel) {
+-                impulse += outward + DVec3::Y * 0.25;
+-            }
+-            if impulse.length_squared() > 0.01 {
+-                push(
+-                    enemy.as_ref(),
+-                    (impulse * self.power() as f64).clamp_length_max(1.6),
+-                );
+-            }
++        }
++        if local <= self.base_radius() && self.has(Rune::Repel) {
++            impulse += outward + DVec3::Y * 0.25;
++        }
++        if impulse.length_squared() > 0.01 {
++            push(enemy, (impulse * self.power() as f64).clamp_length_max(1.6));
+         }
+     }
+ }
+diff --git a/steel-core/src/heritage/powers/wand/mod.rs b/steel-core/src/heritage/powers/wand/mod.rs
+index 665db0aff..8002a1ce0 100644
+--- a/steel-core/src/heritage/powers/wand/mod.rs
++++ b/steel-core/src/heritage/powers/wand/mod.rs
+@@ -12,8 +12,8 @@ use super::{
+     Weak, World, allies, barrage, message, nearby, shared,
+ };
+ use recipe::{Element, Rune, Spell, Wood};
+-pub(crate) use recipe::{craft, inventory_slots, is_staff, unpack};
+-use steel_utils::BlockPos;
++pub(crate) use recipe::{craft, inventory_slots, is_staff, is_wand, unpack};
++use steel_utils::{BlockPos, Direction};
+ 
+ const SPARK_RANGE: f64 = 5.;
+ const SEEK_RADIUS: f64 = 8.;
+@@ -34,11 +34,23 @@ pub(crate) struct Wands {
+     flight: SyncMutex<Vec<Bolt>>,
+ }
+ 
++#[derive(Clone, Copy)]
++struct ImpactDirection {
++    travel: DVec3,
++    face: Option<Direction>,
++}
++
++impl From<DVec3> for ImpactDirection {
++    fn from(travel: DVec3) -> Self {
++        Self { travel, face: None }
++    }
++}
++
+ #[derive(Clone, Copy)]
+ enum Stage {
+     Primary,
+     Spark,
+-    Aftershock(u64),
++    Aftershock(u64, Option<Direction>),
+ }
+ 
+ struct Bolt {
+@@ -94,21 +106,42 @@ impl Wands {
+     }
+ 
+     pub(super) fn cast(&self, p: &Arc<Player>, now: u64) {
++        self.cast_input(p, now, false);
++    }
++
++    pub(super) fn cast_input(&self, p: &Arc<Player>, now: u64, held: bool) {
+         use crate::inventory::container::Container;
+         let (spell, result) = {
+             let mut inventory = p.inventory.lock();
+             let item = inventory.get_selected_item_mut();
+             let Some(spell) = Spell::read(item) else {
++                if held {
++                    return;
++                }
+                 drop(inventory);
+                 shared::report(p, "Hold a crafted wand or staff in your main hand");
+                 return;
+             };
++            if held && (!spell.channels() || p.is_crouching()) {
++                return;
++            }
++            if let Some(error) = spell.binding_error() {
++                if held {
++                    return;
++                }
++                drop(inventory);
++                shared::report(p, error);
++                return;
++            }
+             let result = self.pay(p.uuid(), item, &spell, now);
+             if result.is_ok() {
+                 inventory.set_changed();
+             }
+             (spell, result)
+         };
++        if held && result.is_err() {
++            return;
++        }
+         self.sync(p, now);
+         if let Err(error) = result {
+             shared::report(p, &error);
+@@ -128,6 +161,9 @@ impl Wands {
+         let cast = if self_cast { "selfcast" } else { "cast" };
+         spell.fx(&w, cast, eye, aim, 1.);
+         if !spell.has(Rune::OnImpact) {
++            if spell.has(Rune::Barrier) && !spell.has(Rune::Familiar) {
++                self.arm_guard(p, &spell, now);
++            }
+             self.movement(p, &spell, aim, now);
+         }
+         if self_cast {
+@@ -199,9 +235,22 @@ impl Wands {
+ }
+ 
+ fn spell_targets(w: &World, caster: &Player, at: DVec3, radius: f64) -> Vec<Arc<dyn Entity>> {
+-    super::nearby_matching(w, at, radius, |e| {
+-        barrage::hostile(e) || e.base().opposing_familiar(caster)
+-    })
++    let mut targets = super::nearby_matching(w, at, radius, |e| {
++        e.as_player().is_none() && (barrage::hostile(e) || e.base().opposing_familiar(caster))
++    });
++    targets.extend(
++        allies(w, at, radius)
++            .into_iter()
++            .filter(|other| opponents(caster, other))
++            .map(|other| other as Arc<dyn Entity>),
++    );
++    targets.sort_unstable_by(|a, b| {
++        a.position()
++            .distance_squared(at)
++            .total_cmp(&b.position().distance_squared(at))
++    });
++    targets.truncate(super::MAX_TARGETS);
++    targets
+ }
+ 
+ fn opponents(caster: &Player, target: &Player) -> bool {
+@@ -241,25 +290,36 @@ impl Bolt {
+         } else {
+             1.
+         };
+-        if let Stage::Aftershock(due) = self.stage {
++        if let Stage::Aftershock(due, face) = self.stage {
+             if now < due {
+                 return true;
+             }
+             if w.is_loaded(BlockPos::containing(self.pos.x, self.pos.y, self.pos.z)) {
+-                s.fx(&w, "echo", self.pos, DVec3::ZERO, 1.);
+-                s.impact(
++                s.fx(
++                    &w,
++                    "echo",
++                    self.pos,
++                    face.map_or(DVec3::ZERO, |f| f.offset_vec().as_dvec3()),
++                    1.,
++                );
++                s.pulse(
+                     &p,
+                     &w,
+                     self.pos,
+                     0.5 * scale * s.bonus(Rune::Echo) as f32,
+-                    DVec3::ZERO,
+-                    None,
++                    ImpactDirection {
++                        travel: DVec3::ZERO,
++                        face,
++                    },
+                 );
+             }
+             return false;
+         }
+         let seek = s.bonus(Rune::Homing) + s.wood_bonus(Wood::PaleOak);
+-        let speed = s.speed();
++        // Sweep the whole beam using the same blockers and target checks as bolts.
++        let beam = s.channels() && matches!(self.stage, Stage::Primary) && self.inherited.is_none();
++        let speed = if beam { self.left } else { s.speed() };
++        let trail = if beam { "beam" } else { "trail" };
+         let start = self.pos;
+         // Fast bolts can cross the entire seek radius in a single tick.
+         let seek_range = SEEK_RADIUS * s.factor(Rune::Homing, Rune::Reach);
+@@ -300,7 +360,16 @@ impl Bolt {
+         if !w.is_loaded(BlockPos::containing(end.x, end.y, end.z)) {
+             return false;
+         }
+-        let wall = w.clip(start, end, ClipBlockShape::Collider, ClipFluid::None);
++        // Absorption needs a surface to land on even over deep open water.
++        let fluid = if s.has(Rune::Absorption)
++            && self.inherited.is_none()
++            && !matches!(self.stage, Stage::Spark)
++        {
++            ClipFluid::Any
++        } else {
++            ClipFluid::None
++        };
++        let wall = w.clip(start, end, ClipBlockShape::Collider, fluid);
+         let mut stop = wall.location;
+         let mut contact = None;
+         // Keep the phase of trail markings continuous across turns and reflections.
+@@ -321,7 +390,7 @@ impl Bolt {
+         for target in &targets {
+             consider(target.as_ref());
+         }
+-        // Player bodies require direct contact. Hostile familiars can also be tracked.
++        // Interception can also catch a near miss outside the target hitbox.
+         let mut player_hit = None;
+         if !s.has(Rune::Mercy) {
+             let mut players = allies(
+@@ -330,13 +399,8 @@ impl Bolt {
+                 speed.min(self.left) + weave::MAX_INTERCEPT_RADIUS + 1.,
+             );
+             players.retain(|other| opponents(&p, other));
+-            for other in &players {
+-                if !self.visited.contains(&other.id()) {
+-                    consider(other.as_ref());
+-                }
+-            }
+             if let Some(at) = book.intercept(&w, &players, s, start, stop, now) {
+-                s.fx(&w, "trail", start, at - start, traveled as f32);
++                s.fx(&w, trail, start, at - start, traveled as f32);
+                 s.fx(&w, "bounce", at, -self.dir, 1.);
+                 return false;
+             }
+@@ -346,7 +410,7 @@ impl Bolt {
+         }
+         self.left -= start.distance(stop);
+         self.pos = stop;
+-        s.fx(&w, "trail", start, stop - start, traveled as f32);
++        s.fx(&w, trail, start, stop - start, traveled as f32);
+         if contact.is_none() && !wall.miss {
+             if !wall.world_border_hit && !s.has(Rune::Mercy) {
+                 book.effects.terrain.strike(&w, wall.block_pos, s, now);
+@@ -362,11 +426,18 @@ impl Bolt {
+         } else if contact.is_none() && self.left > WALL_GAP {
+             return true;
+         }
++        if beam && contact.is_none() && wall.miss {
++            return false;
++        }
+         let hit_dir = if contact.is_some() || !wall.miss {
+             self.dir
+         } else {
+             DVec3::ZERO
+         };
++        let impact = ImpactDirection {
++            travel: hit_dir,
++            face: (contact.is_none() && !wall.miss).then_some(wall.direction),
++        };
+         let spark = matches!(self.stage, Stage::Spark);
+         let mut strength = scale
+             * if spark {
+@@ -397,7 +468,7 @@ impl Bolt {
+             target.id()
+         });
+         if spark {
+-            s.impact(&p, &w, self.pos, strength, hit_dir, direct);
++            s.impact(&p, &w, self.pos, strength, impact, direct);
+             return false;
+         }
+         if s.has(Rune::OnImpact) && hit_dir == DVec3::ZERO {
+@@ -406,9 +477,9 @@ impl Bolt {
+         if self.inherited.is_some() {
+             // Flight, pierce, relay, split and echo continue normally. Do not re-arm
+             // gates, move the owner, edit terrain, or recursively summon a new caster.
+-            s.impact(&p, &w, self.pos, strength, hit_dir, direct);
++            s.impact(&p, &w, self.pos, strength, impact, direct);
+         } else {
+-            book.resolve_scaled(&p, s, self.pos, direct, hit_dir, now, strength);
++            book.resolve_scaled(&p, s, self.pos, direct, impact, now, strength);
+         }
+         if let Some(id) = contact {
+             self.visited.push(id);
+@@ -436,14 +507,22 @@ impl Bolt {
+             }
+         }
+         if s.has(Rune::Split) {
+-            s.fx(&w, "split", self.pos, DVec3::ZERO, 1.);
++            s.fx(
++                &w,
++                "split",
++                self.pos,
++                impact
++                    .face
++                    .map_or(DVec3::ZERO, |f| f.offset_vec().as_dvec3()),
++                1.,
++            );
+         }
+-        self.finish(now, children);
++        self.finish(now, children, impact.face);
+         false
+     }
+     // Only primary bolts can spawn children. Fork, Relay and Pierce never
+     // multiply a second generation, even when all four slots are filled.
+-    fn finish(&self, now: u64, children: &mut Vec<Bolt>) {
++    fn finish(&self, now: u64, children: &mut Vec<Bolt>, face: Option<Direction>) {
+         let child = |stage, dir, left| Bolt {
+             stage,
+             inherited: self.inherited.as_ref().map(Weak::clone),
+@@ -460,7 +539,11 @@ impl Bolt {
+             visited: self.visited.to_vec(),
+         };
+         if self.spell.has(Rune::Echo) {
+-            children.push(child(Stage::Aftershock(now + ECHO_DELAY), DVec3::ZERO, 0.));
++            children.push(child(
++                Stage::Aftershock(now + ECHO_DELAY, face),
++                DVec3::ZERO,
++                0.,
++            ));
+         }
+         if self.spell.has(Rune::Split) {
+             for i in 0..3 {
+diff --git a/steel-core/src/heritage/powers/wand/recipe.rs b/steel-core/src/heritage/powers/wand/recipe.rs
+index e6b086889..7a38570fa 100644
+--- a/steel-core/src/heritage/powers/wand/recipe.rs
++++ b/steel-core/src/heritage/powers/wand/recipe.rs
+@@ -30,6 +30,13 @@ const KEY: &str = "ancestry_wand_v1";
+ // Older bindings keep their original footprint until rebound at the table.
+ const STAFF_KEY: &str = "ancestry_staff_v1";
+ 
++pub(crate) fn is_wand(stack: &ItemStack) -> bool {
++    stack.is(&i::STICK)
++        && stack
++            .get(CUSTOM_DATA)
++            .is_some_and(|data| data.as_compound().string(KEY).is_some())
++}
++
+ pub(crate) fn is_staff(stack: &ItemStack) -> bool {
+     stack.is(&i::STICK)
+         && stack.get(CUSTOM_DATA).is_some_and(|data| {
+@@ -46,10 +53,12 @@ pub(crate) fn inventory_slots(stack: &ItemStack) -> usize {
+     }
+ }
+ 
++// Keep the serialized arrays and all top-row positions readable for old bindings.
+ const ELEMENTS: usize = 3;
++const MAX_BOUND_ELEMENTS: usize = 2;
+ const MODIFIERS: usize = 4;
+-// Three element sockets, one wood socket and four modifier sockets share capacity.
+-const WAND_CAPACITY: usize = ELEMENTS + 1 + MODIFIERS;
++// Element footprints and modifiers share two four-cell banks. The handle is separate.
++const WAND_CAPACITY: usize = 8;
+ 
+ macro_rules! ingredients {
+     ($kind:ident { $($name:ident $(=> $item:ident)? : $label:literal),+ $(,)? }) => {
+@@ -141,12 +150,16 @@ ingredients!(Rune {
+  OnExpiration=>DEAD_BUSH:"On Expiration",
+  Proximity=>SCULK_SENSOR:"Proximity",
+  DelayedCast=>REDSTONE_TORCH:"Delayed Cast",
+- Periodic:"Periodic", Reservoir:"Mana Reservoir", Wellspring:"Mana Wellspring"
++ Periodic:"Periodic", Reservoir:"Mana Reservoir", Wellspring:"Mana Wellspring",
++ Channel=>END_ROD:"Channel"
+ });
+ 
+ #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+ pub(super) struct Spell {
+     pub wood: Wood,
++    // A plain stick uses oak artwork without the oak bonus or a recoverable plank.
++    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++    plain: bool,
+     pub elements: Vec<Element>,
+     // Preserve the individual color weights. Older wands only stored the sum of ranks.
+     #[serde(default)]
+@@ -191,13 +204,16 @@ impl Spell {
+ 
+     pub(super) fn familiar_health(&self) -> f64 {
+         const COMMON_HP: f64 = 24.;
+-        const UNIQUE_HP: f64 = 72.;
++        const CURVE_END: f64 = 72.;
+         let rank = self.element_tiers[..self.elements.len()]
+             .iter()
+             .map(|tier| tier.steps())
+             .fold(self.guard_tier(Rune::Familiar), u32::max);
++        if rank == Tier::Unique.steps() {
++            return CURVE_END * 10.;
++        }
+         let progress = f64::from(rank) / f64::from(Tier::Unique.steps());
+-        (COMMON_HP * (UNIQUE_HP / COMMON_HP).powf(progress)).round()
++        (COMMON_HP * (CURVE_END / COMMON_HP).powf(progress)).round()
+     }
+ 
+     pub(super) fn guard_tier(&self, rune: Rune) -> u32 {
+@@ -311,6 +327,15 @@ impl Spell {
+     pub(super) fn regen(&self) -> u32 {
+         super::mana::BASE_RATE + self.stat(Rune::Wellspring).round() as u32
+     }
++    // Timed triggers and summoning retain their normal activation and recovery.
++    pub(super) fn channels(&self) -> bool {
++        self.has(Rune::Channel)
++            && !self.has(Rune::Familiar)
++            && !self
++                .runes
++                .iter()
++                .any(|r| r.trigger() && *r != Rune::OnImpact)
++    }
+     pub fn mana(&self) -> u32 {
+         const BASE: u32 = 6;
+         const ELEMENT: u32 = 5;
+@@ -326,7 +351,12 @@ impl Spell {
+                 + self.rank(Rune::Overdrive))
+             + self.steps();
+         let adjusted = (f64::from(cost) * (1. - 0.25 * self.bonus(Rune::Thrift))).ceil() as u32;
+-        adjusted.clamp(1, super::mana::CAP)
++        let normal = adjusted.clamp(1, super::mana::CAP);
++        if self.channels() {
++            normal.div_ceil(5).max(3)
++        } else {
++            normal
++        }
+     }
+     fn range_factor(&self) -> f32 {
+         if self.has(Rune::Surge) { 0.75 } else { 1. }
+@@ -335,7 +365,7 @@ impl Spell {
+         let base = 1.
+             + 0.35 * self.bonus(Rune::Power) as f32
+             + match self.wood {
+-                Wood::Oak => 0.15,
++                Wood::Oak if !self.plain => 0.15,
+                 Wood::Crimson if self.contains(Element::Fire) => 0.6,
+                 Wood::Warped if self.contains(Element::Cosmic) => 0.6,
+                 _ => 0.,
+@@ -367,6 +397,9 @@ impl Spell {
+             .fold(self.base_radius(), f64::max)
+     }
+     pub(crate) fn base_radius(&self) -> f64 {
++        self.radius_before_size() * (1. + self.size_bonus())
++    }
++    fn radius_before_size(&self) -> f64 {
+         let focus = if self.has(Rune::Focus) { 0.75 } else { 1. };
+         (2.5 + 1.25 * (self.bonus(Rune::Size) + self.wood_bonus(Wood::Mangrove)))
+             * (1. + 0.5 * self.bonus(Rune::Bloom))
+@@ -408,6 +441,9 @@ impl Spell {
+     }
+ 
+     pub fn recovery(&self) -> u64 {
++        if self.channels() {
++            return super::SECOND / 5;
++        }
+         const SUMMON_DOWNTIME: u64 = 15 * super::SECOND;
+         let cost = 16
+             + 6 * self.elements.len() as u64
+@@ -441,6 +477,18 @@ impl Spell {
+         let spell: Self = serde_json::from_str(&raw).ok()?;
+         spell.valid().then_some(spell)
+     }
++    pub(super) fn over_element_limit(&self) -> bool {
++        self.elements.len() > MAX_BOUND_ELEMENTS
++    }
++
++    pub(super) fn binding_error(&self) -> Option<&'static str> {
++        if self.elements.len() > 1 && self.contains(Element::Divine) {
++            return Some("Divine must be the only element. Edit this wand at the bench.");
++        }
++        self.over_element_limit()
++            .then_some("Two elements maximum. Remove one at the wand bench.")
++    }
++
+     fn valid(&self) -> bool {
+         (1..=ELEMENTS).contains(&self.elements.len()) && self.runes.len() <= MODIFIERS
+     }
+@@ -474,8 +522,16 @@ impl Spell {
+             TextComponent::plain(format!("{name} {form}")).color(self.wood_tier.color()),
+         );
+         let mut lines = vec![
+-            TextComponent::plain(format!("{:?} · {}", self.wood_tier, self.wood.label()))
+-                .color(self.wood_tier.color()),
++            TextComponent::plain(format!(
++                "{:?} · {}",
++                self.wood_tier,
++                if self.plain {
++                    "Plain handle"
++                } else {
++                    self.wood.label()
++                }
++            ))
++            .color(self.wood_tier.color()),
+         ];
+         if staff {
+             lines
+@@ -488,6 +544,10 @@ impl Spell {
+         for (index, (r, tier)) in self.runes.iter().zip(self.tiers).enumerate() {
+             let scale = self.modifier_scale(index);
+             let detail = match r {
++                Rune::Channel if self.channels() => {
++                    format!(" · Hold use or wand key · {} mana/pulse", self.mana())
++                }
++                Rune::Channel => " · Single activation with familiar or timed trigger".into(),
+                 Rune::Surge => format!(" +{:.0}% damage / −25% range", 50. * scale),
+                 Rune::Focus => format!(" +{:.0}% range / −25% radius", 50. * scale),
+                 Rune::Bloom => format!(" +{:.0}% radius / −25% damage", 50. * scale),
+@@ -577,6 +637,10 @@ pub(crate) fn craft(grid: &[ItemStack]) -> Option<ItemStack> {
+         return element_rune::inscribe(grid).or_else(|| rarity::inscribe(grid));
+     }
+     let (spell, used_slots) = resolve(grid)?;
++    // resolve also validates legacy contents for unpacking, which must stay lossless.
++    if spell.binding_error().is_some() {
++        return None;
++    }
+     storage::bind(grid, spell.item(used_slots)?)
+ }
+ 
+@@ -591,8 +655,13 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
+     {
+         return None;
+     }
+-    let (Material::Wood(wood), wood_tier) = Material::read(plank)? else {
+-        return None;
++    let (wood, wood_tier) = if plank.is_empty() {
++        (Wood::Oak, Tier::Common)
++    } else {
++        let (Material::Wood(wood), tier) = Material::read(plank)? else {
++            return None;
++        };
++        (wood, tier)
+     };
+     let mut tiers = [Tier::Common; MODIFIERS];
+     let mut runes = Vec::new();
+@@ -606,8 +675,7 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
+     let mut elements = Vec::new();
+     let mut element_tiers = [Tier::Common; ELEMENTS];
+     let mut element_slots = [0; ELEMENTS];
+-    // Charge the wood once, regardless of its tier. The center stick is the base.
+-    let mut used_slots = 1 + runes.len();
++    let mut used_slots = runes.len();
+     for stack in [a, b, c].into_iter().filter(|s| !s.is_empty()) {
+         let (element, rank) = element_rune::ingredient(stack)?;
+         let footprint = rune_slots(stack);
+@@ -623,6 +691,7 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
+         directed: true,
+         exponential: true,
+         wood,
++        plain: plank.is_empty(),
+         wood_tier,
+         tiers,
+         runes,
+diff --git a/steel-core/src/heritage/powers/wand/recipe/catalog.rs b/steel-core/src/heritage/powers/wand/recipe/catalog.rs
+index edc33f199..4bd71047a 100644
+--- a/steel-core/src/heritage/powers/wand/recipe/catalog.rs
++++ b/steel-core/src/heritage/powers/wand/recipe/catalog.rs
+@@ -49,6 +49,7 @@ fn wand_playtest_catalog() {
+         }
+     }
+     for modifiers in [
++        vec![Rune::Channel],
+         vec![Rune::Reservoir],
+         vec![Rune::Wellspring],
+         vec![Rune::Reservoir, Rune::Wellspring, Rune::Haste, Rune::Split],
+@@ -104,3 +105,58 @@ fn wand_playtest_catalog() {
+         std::fs::write(path, bytes).unwrap();
+     }
+ }
++
++#[test]
++fn three_element_bindings_are_recoverable_but_cannot_be_recrafted() {
++    steel_registry::init_vanilla_registry();
++    let mut grid: [ItemStack; 9] = std::array::from_fn(|_| ItemStack::empty());
++    grid[4] = ItemStack::new(&i::STICK);
++    for (index, kind) in [Element::Fire, Element::Ice, Element::Air]
++        .into_iter()
++        .enumerate()
++    {
++        grid[index] = element(kind, Tier::Common);
++    }
++    assert!(craft(&grid).is_none());
++    let (old, used) = resolve(&grid).unwrap();
++    let mut bench: [ItemStack; 9] = std::array::from_fn(|_| ItemStack::empty());
++    bench[4] = storage::bind(&grid, old.item(used).unwrap()).unwrap();
++    assert!(Spell::read(&bench[4]).unwrap().over_element_limit());
++    let mut recovered = unpack(&bench).unwrap();
++    for index in 0..3 {
++        assert!(ItemStack::matches(&grid[index], &recovered[index]));
++        let removed = std::mem::take(&mut recovered[index]);
++        let pair = craft(&recovered).unwrap();
++        assert!(!Spell::read(&pair).unwrap().over_element_limit());
++        recovered[index] = removed;
++    }
++    grid[0] = element(Element::Fire, Tier::Common);
++    grid[1] = element(Element::Fire, Tier::Common);
++    grid[2] = element(Element::Fire, Tier::Common);
++    assert!(craft(&grid).is_none());
++}
++
++#[test]
++fn divine_is_solo_and_old_pairs_can_be_recovered() {
++    steel_registry::init_vanilla_registry();
++    let mut grid: [ItemStack; 9] = std::array::from_fn(|_| ItemStack::empty());
++    grid[4] = ItemStack::new(&i::STICK);
++    grid[0] = element(Element::Divine, Tier::Common);
++    grid[5] = rarity::sigil(Material::Rune(Rune::Sanctuary), Tier::Common).unwrap();
++    assert!(craft(&grid).is_some());
++    for &other in Element::ALL {
++        grid[2] = element(other, Tier::Common);
++        assert!(craft(&grid).is_none());
++        grid.swap(0, 2);
++        assert!(craft(&grid).is_none());
++        grid.swap(0, 2);
++    }
++    let (old, used) = resolve(&grid).unwrap();
++    let mut bench: [ItemStack; 9] = std::array::from_fn(|_| ItemStack::empty());
++    bench[4] = storage::bind(&grid, old.item(used).unwrap()).unwrap();
++    assert!(Spell::read(&bench[4]).unwrap().binding_error().is_some());
++    let mut recovered = unpack(&bench).unwrap();
++    assert!(ItemStack::matches(&grid[2], &recovered[2]));
++    recovered[2] = ItemStack::empty();
++    assert!(craft(&recovered).is_some());
++}
+diff --git a/steel-core/src/heritage/powers/wand/recipe/links.rs b/steel-core/src/heritage/powers/wand/recipe/links.rs
+index 2cb9e7302..dd53edc10 100644
+--- a/steel-core/src/heritage/powers/wand/recipe/links.rs
++++ b/steel-core/src/heritage/powers/wand/recipe/links.rs
+@@ -64,6 +64,9 @@ impl Spell {
+     }
+ 
+     pub(super) fn incoming(&self, target: usize, kind: Rune) -> f64 {
++        if kind == Size {
++            return self.size_bonus();
++        }
+         if self.directed && target > 0 && self.runes[target - 1] == kind {
+             self.boost_at(target - 1)
+         } else {
+@@ -87,8 +90,22 @@ impl Spell {
+         self.unlinked_damage(i) * self.element_factor(i, Power) as f32
+     }
+ 
++    // Each run of Size contributes once, at the end of its booster chain.
++    // All area modifiers and elements share this bonus, independent of order.
++    pub(super) fn size_bonus(&self) -> f64 {
++        if !self.directed {
++            return 0.;
++        }
++        self.runes
++            .iter()
++            .enumerate()
++            .filter(|(i, r)| **r == Size && self.runes.get(i + 1) != Some(&Size))
++            .map(|(i, _)| self.boost_at(i))
++            .sum()
++    }
++
+     pub(crate) fn element_radius(&self, i: usize) -> f64 {
+-        self.base_radius() * self.element_factor(i, Reach) * self.element_factor(i, Size)
++        self.base_radius() * self.element_factor(i, Reach)
+     }
+ 
+     pub(crate) fn element_ticks(&self, i: usize, base: i32) -> i32 {
+@@ -125,7 +142,11 @@ impl Spell {
+             let j = i + 1;
+             let mult = 1. + self.boost_at(i);
+             let e = self.left_target();
+-            let target = self.runes.get(j).copied();
++            let target = self.runes.get(j).copied().filter(|next| {
++                kind != Size
++                    || matches!(*next, Size | Magnet)
++                    || next.stat().is_some_and(|(source, _, _)| source == Size)
++            });
+             let name = target.map_or_else(|| self.elements[e].label(), Rune::label);
+             let scaled = |label, base: f64| (label, base, base * mult);
+             let (label, old, new) = match (kind, target) {
+@@ -134,7 +155,12 @@ impl Spell {
+                     f64::from(self.unlinked_damage(e)),
+                     f64::from(self.element_damage(e)),
+                 ),
+-                (Reach | Size, None) => (
++                (Size, None) => (
++                    "Blast radius (blocks)",
++                    self.radius_before_size() * (1. + self.size_bonus() - self.boost_at(i)),
++                    self.base_radius(),
++                ),
++                (Reach, None) => (
+                     "Radius (blocks)",
+                     self.base_radius(),
+                     self.element_radius(e),
+@@ -162,7 +188,9 @@ impl Spell {
+                 (Reach, Some(Homing)) => scaled("Seek (blocks)", SEEK_RADIUS),
+                 (Reach, Some(Split)) => scaled("Spark travel (blocks)", SPARK_RANGE),
+                 (Reach | Size, Some(Magnet)) => {
+-                    scaled("Pickup bonus (blocks)", 3. * self.modifier_scale(j))
++                    let base = 3. * self.modifier_scale(j);
++                    let new = base * (1. + self.incoming(j, Reach) + self.size_bonus());
++                    ("Pickup bonus (blocks)", new - base * self.boost_at(i), new)
+                 }
+                 (Power, Some(Echo)) => scaled("Repeat strength (%)", 50. * self.modifier_scale(j)),
+                 (Power, Some(Split)) => scaled("Spark strength (%)", 30. * self.modifier_scale(j)),
+@@ -185,7 +213,12 @@ impl Spell {
+                         && source == kind =>
+                 {
+                     let new = self.stat_at(j);
+-                    (label, new / mult, new)
++                    let before = if kind == Size {
++                        new * (1. - self.boost_at(i) / (1. + self.size_bonus()))
++                    } else {
++                        new / mult
++                    };
++                    (label, before, new)
+                 }
+                 _ => ("", 0., 0.),
+             };
+diff --git a/steel-core/src/heritage/powers/wand/spirits.rs b/steel-core/src/heritage/powers/wand/spirits.rs
+index 487715187..d7d387c47 100644
+--- a/steel-core/src/heritage/powers/wand/spirits.rs
++++ b/steel-core/src/heritage/powers/wand/spirits.rs
+@@ -574,7 +574,7 @@ impl Spirit {
+                 w,
+                 end,
+                 strength / s.damage().max(1.),
+-                (end - start).normalize_or_zero(),
++                (end - start).normalize_or_zero().into(),
+                 None,
+             );
+         } else {
+@@ -767,7 +767,7 @@ mod tests {
+             assert_eq!(hp, spell(rank, rank).familiar_health());
+             last = hp;
+         }
+-        for (tier, hp) in [("Common", 24.), ("Unique", 72.)] {
++        for (tier, hp) in [("Common", 24.), ("Unique", 720.)] {
+             let s = spell(tier, "Common");
+             let mut spirit =
+                 Spirit::new(&owner, w, &s, Familiar, owner.position(), 0., None).unwrap();
+diff --git a/steel-core/src/heritage/powers/wand/terrain.rs b/steel-core/src/heritage/powers/wand/terrain.rs
+index 7af026e91..6fa0f41c3 100644
+--- a/steel-core/src/heritage/powers/wand/terrain.rs
++++ b/steel-core/src/heritage/powers/wand/terrain.rs
+@@ -14,9 +14,9 @@ use steel_registry::{
+     blocks::{BlockRef, block_state_ext::BlockStateExt, properties::BlockStateProperties},
+     item_stack::ItemStack,
+     recipe::{SingleItemRecipeInput, vanilla_recipe_types},
+-    vanilla_blocks as b, vanilla_items as items,
++    sound_events as sounds, vanilla_blocks as b, vanilla_items as items,
+ };
+-use steel_utils::{BlockPos, BlockStateId, Downcast, types::UpdateFlags};
++use steel_utils::{BlockPos, BlockStateId, Direction, Downcast, types::UpdateFlags};
+ 
+ const MAX_EDITS: usize = 256;
+ const MAX_ACTIVE: usize = 1024;
+@@ -68,7 +68,7 @@ fn glass(e: Element) -> BlockRef {
+         Divine | Light => &b::GLASS,
+     }
+ }
+-pub(super) fn smelt(stack: &mut ItemStack) {
++pub(super) fn smelt(stack: &mut ItemStack) -> bool {
+     let input = SingleItemRecipeInput::new(stack.copy_with_count(stack.count()));
+     if let Some(recipe) = REGISTRY
+         .recipes
+@@ -79,8 +79,10 @@ pub(super) fn smelt(stack: &mut ItemStack) {
+         if !output.is_empty() && count <= output.max_stack_size() {
+             output.set_count(count);
+             *stack = output;
++            return true;
+         }
+     }
++    false
+ }
+ fn convert(s: &Spell, old: BlockRef) -> Option<BlockRef> {
+     use Element::*;
+@@ -180,6 +182,10 @@ impl Terrain {
+         if !permitted(p, w, center) {
+             return;
+         }
++        // One spatial cue per impact, even if an entire vein breaks at once.
++        let mut broken = 0_u32;
++        let mut terrain_sound = None;
++        let mut smelted = false;
+         let mut left = MAX_EDITS;
+         let radius = [
+             Excavation,
+@@ -219,36 +225,45 @@ impl Terrain {
+                 }
+                 let block = state.get_block();
+                 let within = |r| s.has(r) && f64::from(d) <= s.stat(r).powi(2);
+-                let changed = if within(Irrigation) && block == &b::FARMLAND {
+-                    set(
+-                        w,
+-                        pos,
+-                        state,
+-                        state.set_value(&BlockStateProperties::MOISTURE, 7u8),
++                let (changed, cue) = if within(Irrigation) && block == &b::FARMLAND {
++                    (
++                        set(
++                            w,
++                            pos,
++                            state,
++                            state.set_value(&BlockStateProperties::MOISTURE, 7u8),
++                        ),
++                        &sounds::ITEM_BUCKET_EMPTY,
+                     )
+                 } else if within(Cultivation)
+                     && [&b::WHEAT, &b::CARROTS, &b::POTATOES, &b::BEETROOTS].contains(&block)
+                 {
+-                    BoneMealItem::grow(w, pos)
++                    (BoneMealItem::grow(w, pos), &sounds::ITEM_BONE_MEAL_USE)
+                 } else if within(Absorption) && (block == &b::WATER || block == &b::LAVA) {
+-                    set(w, pos, state, b::AIR.default_state())
++                    (
++                        set(w, pos, state, b::AIR.default_state()),
++                        &sounds::ITEM_BUCKET_FILL,
++                    )
+                 } else if within(Transmutation)
+                     && let Some(next) = convert(s, block)
+                 {
+-                    set(w, pos, state, next.default_state())
++                    (
++                        set(w, pos, state, next.default_state()),
++                        &sounds::BLOCK_AMETHYST_BLOCK_RESONATE,
++                    )
+                 } else if within(Excavation)
+                     && (0.0..=5.).contains(&block.config.destroy_time)
+                     && (!block.config.requires_correct_tool_for_drops
+                         || ItemStack::new(&items::IRON_PICKAXE).is_correct_tool_for_drops(state))
+                 {
+-                    p.block_breaking.lock().break_for_harvest(
++                    let mined = p.block_breaking.lock().break_for_harvest(
+                         p,
+                         w,
+                         pos,
+                         Harvest::Wand,
+                         |mut stack| {
+                             if s.has(Smelting) {
+-                                smelt(&mut stack);
++                                smelted |= smelt(&mut stack);
+                             }
+                             if s.has(Magnet) {
+                                 stack = p.inventory.lock().add_or_return(stack);
+@@ -257,11 +272,14 @@ impl Terrain {
+                                 w.pop_resource(pos, stack);
+                             }
+                         },
+-                    )
++                    );
++                    broken += u32::from(mined);
++                    (mined, &sounds::ENTITY_GENERIC_EXPLODE)
+                 } else {
+-                    false
++                    continue;
+                 };
+                 if changed {
++                    terrain_sound.get_or_insert(cue);
+                     left -= 1;
+                 }
+             }
+@@ -280,11 +298,28 @@ impl Terrain {
+                     && permitted(p, w, entity.block_position())
+                 {
+                     let mut stack = drop.get_item();
+-                    smelt(&mut stack);
+-                    drop.set_item(stack);
++                    if smelt(&mut stack) {
++                        smelted = true;
++                        drop.set_item(stack);
++                    }
+                 }
+             }
+         }
++        if broken > 0 {
++            let weight = (broken as f32).log2().min(6.) / 6.;
++            w.play_block_sound(
++                &sounds::ENTITY_GENERIC_EXPLODE,
++                center,
++                0.55 + weight * 0.4,
++                1.25 - weight * 0.45,
++                None,
++            );
++        } else if let Some(sound) = terrain_sound {
++            w.play_block_sound(sound, center, 0.75, 1.05, None);
++        }
++        if smelted {
++            w.play_block_sound(&sounds::BLOCK_FIRE_EXTINGUISH, center, 0.38, 1.35, None);
++        }
+         self.construct(p, w, s, (at, dir), now, left, false);
+     }
+ 
+@@ -305,6 +340,20 @@ impl Terrain {
+         escort: bool,
+     ) {
+         let (at, dir) = placement;
++        let facing = if dir.x.abs().max(dir.z.abs()) < 1e-8 {
++            p.direction_yaw()
++        } else if dir.x.abs() > dir.z.abs() {
++            if dir.x > 0. {
++                Direction::East
++            } else {
++                Direction::West
++            }
++        } else if dir.z > 0. {
++            Direction::South
++        } else {
++            Direction::North
++        };
++        let (dx, dz) = facing.offset_xz();
+         let cover = ((s.has(Wall) || s.has(Dome)) && !s.has(Permanence)).then(|| {
+             Arc::new(Cover {
+                 elements: s.elements.to_vec(),
+@@ -333,6 +382,10 @@ impl Terrain {
+             let permanent = !light && s.has(Permanence);
+             let state = if light {
+                 b::LIGHT.default_state()
++            } else if r == Staircase {
++                b::STONE_STAIRS
++                    .default_state()
++                    .set_value(&BlockStateProperties::HORIZONTAL_FACING, facing)
+             } else {
+                 glass(s.elements[s.left_target()]).default_state()
+             };
+@@ -374,16 +427,6 @@ impl Terrain {
+             }
+         };
+         let origin = BlockPos::from(at - dir * 0.05);
+-        let aim = if dir == DVec3::ZERO {
+-            p.look_angle()
+-        } else {
+-            dir
+-        };
+-        let (dx, dz) = if aim.x.abs() > aim.z.abs() {
+-            (aim.x.signum() as i32, 0)
+-        } else {
+-            (0, aim.z.signum() as i32)
+-        };
+         for &r in &s.runes {
+             if escort && !matches!(r, Wall | Dome)
+                 || !escort && s.has(Familiar) && matches!(r, Wall | Dome)
+@@ -428,8 +471,10 @@ impl Terrain {
+                     }
+                 }
+                 Staircase => {
++                    // Start at ground level, one block ahead for a self-cast.
++                    let start = i32::from(origin == p.block_position());
+                     for i in 0..size {
+-                        place(0, i - 1, i);
++                        place(0, i, i + start);
+                     }
+                 }
+                 Platform => {
+diff --git a/steel-core/src/heritage/powers/wand/tests.rs b/steel-core/src/heritage/powers/wand/tests.rs
+index 64fa30e26..e0e2993e7 100644
+--- a/steel-core/src/heritage/powers/wand/tests.rs
++++ b/steel-core/src/heritage/powers/wand/tests.rs
+@@ -89,7 +89,7 @@ fn swept_ice_bolt_hits_hostile_and_mercy_only_blesses_players() {
+         w,
+         p.position() + DVec3::Y + p.look_angle() * 2.,
+         1.,
+-        DVec3::ZERO,
++        DVec3::ZERO.into(),
+         None,
+     );
+     assert!(p.has_mob_effect(effects::SPEED));
+@@ -250,7 +250,6 @@ fn highest_cost_volley_fits_one_pool_and_children_are_terminal() {
+     init_vanilla_registry();
+     let mut input = grid();
+     input[0] = ItemStack::new(&i::BLAZE_POWDER);
+-    input[2] = ItemStack::new(&i::FEATHER);
+     for (slot, source) in [
+         (3, &i::OAK_PLANKS),
+         (5, &i::BREEZE_ROD),
+@@ -260,7 +259,7 @@ fn highest_cost_volley_fits_one_pool_and_children_are_terminal() {
+     ] {
+         input[slot] = graded(ItemStack::new(source), ItemStack::new(&i::NETHERITE_BLOCK));
+     }
+-    for slot in &mut input[..3] {
++    for slot in &mut input[..2] {
+         *slot = graded(std::mem::take(slot), ItemStack::new(&i::ECHO_SHARD));
+     }
+     let spell = Arc::new(Spell::read(&craft(&input).unwrap()).unwrap());
+@@ -287,7 +286,7 @@ fn highest_cost_volley_fits_one_pool_and_children_are_terminal() {
+         relay: false,
+     };
+     let mut children = Vec::new();
+-    primary.finish(2, &mut children);
++    primary.finish(2, &mut children, Some(Direction::North));
+     assert_eq!(
+         children
+             .iter()
+@@ -298,7 +297,7 @@ fn highest_cost_volley_fits_one_pool_and_children_are_terminal() {
+     assert_eq!(
+         children
+             .iter()
+-            .filter(|b| matches!(b.stage, Stage::Aftershock(_)))
++            .filter(|b| matches!(b.stage, Stage::Aftershock(_, Some(Direction::North))))
+             .count(),
+         1
+     );
+@@ -339,10 +338,11 @@ fn element_runes_reserve_space_and_rebind_without_losing_divine() {
+         assert!(!bag.can_place_item(index, &ItemStack::new(&i::STONE)));
+     }
+     let mut wand = grid();
++    wand[1] = ItemStack::empty();
+     wand[0] = bag.get_item(9).copy_with_count(1);
+-    wand[2] = ItemStack::new(&i::GOLD_INGOT);
++    wand[2] = ItemStack::new(&i::GLOWSTONE_DUST);
+     let spell = Spell::read(&craft(&wand).unwrap()).unwrap();
+-    assert!(spell.contains(Element::Void) && spell.contains(Element::Divine));
++    assert!(spell.contains(Element::Void) && spell.contains(Element::Light));
+     wand[0] = ItemStack::new(&i::OBSIDIAN);
+     let raw = Spell::read(&craft(&wand).unwrap()).unwrap();
+     assert_eq!(spell.mana(), raw.mana() + 7);
+@@ -376,6 +376,44 @@ fn wand_visuals_keep_flight_compact_and_describe_modified_impacts() {
+     assert_eq!(hit.split_whitespace().nth(7), Some("1.00"));
+ }
+ 
++#[test]
++fn optional_handle_preserves_the_real_ingredients_and_four_modifiers() {
++    init_vanilla_registry();
++    let mut input = grid();
++    input[1] = graded(
++        ItemStack::new(&i::BLAZE_POWDER),
++        ItemStack::new(&i::NETHERITE_BLOCK),
++    );
++    for slot in &mut input[5..] {
++        *slot = ItemStack::new(&i::SLIME_BALL);
++    }
++    for wood in [
++        ItemStack::empty(),
++        ItemStack::new(&i::OAK_PLANKS),
++        ItemStack::new(&i::DARK_OAK_PLANKS),
++    ] {
++        input[3] = wood;
++        let mut bench = std::array::from_fn::<_, 9, _>(|_| ItemStack::empty());
++        bench[4] = craft(&input).unwrap();
++        let spell = Spell::read(&bench[4]).unwrap();
++        assert_eq!(spell.rank(Rune::Bounce), 4);
++        assert_eq!(
++            spell.power(),
++            if input[3].is(&i::OAK_PLANKS) {
++                1.15
++            } else {
++                1.
++            }
++        );
++        assert_eq!(is_staff(&bench[4]), input[3].is(&i::DARK_OAK_PLANKS));
++        let restored = unpack(&bench).unwrap();
++        assert_eq!(restored[3].is_empty(), input[3].is_empty());
++        assert_eq!(Spell::read(&craft(&restored).unwrap()).unwrap(), spell);
++    }
++    input[3] = ItemStack::new(&i::DIAMOND);
++    assert!(craft(&input).is_none());
++}
++
+ #[test]
+ fn wand_capacity_charges_footprints_on_craft_and_rebind() {
+     init_vanilla_registry();
+@@ -386,7 +424,8 @@ fn wand_capacity_charges_footprints_on_craft_and_rebind() {
+     );
+     input[1] = graded(ItemStack::new(&i::FEATHER), ItemStack::new(&i::GOLD_BLOCK));
+     input[5] = ItemStack::new(&i::DIAMOND);
+-    // Unique + Legendary + wood + Power fills the wand.
++    // Unique + Legendary + Power + Fork fills the wand. Wood is free.
++    input[8] = ItemStack::new(&i::QUARTZ);
+     let wand = craft(&input).unwrap();
+     assert_eq!(Spell::read(&wand).unwrap().element_slots, [4, 2, 0]);
+     input[6] = ItemStack::new(&i::SLIME_BALL);
+@@ -405,13 +444,15 @@ fn wand_capacity_charges_footprints_on_craft_and_rebind() {
+     );
+     assert!(craft(&input).is_none());
+     input[2] = ItemStack::new(&i::OBSIDIAN);
+-    assert!(craft(&input).is_some());
++    assert!(craft(&input).is_none());
+     input[2] = ItemStack::empty();
+     input[1] = graded(
+         ItemStack::new(&i::FEATHER),
+         ItemStack::new(&i::NETHERITE_BLOCK),
+     );
+     assert!(craft(&input).is_none());
++    input[8] = ItemStack::empty();
++    assert!(craft(&input).is_some());
+ }
+ 
+ #[test]
+@@ -586,7 +627,7 @@ fn rune_sigil(r: Rune) -> ItemStack {
+ #[test]
+ fn all_ordered_modifier_pairs_bind_unpack_and_resolve() {
+     init_vanilla_registry();
+-    assert_eq!(Rune::ALL.len(), 79);
++    assert_eq!(Rune::ALL.len(), 80);
+     assert_eq!(Wood::ALL.len(), 12);
+     assert_eq!(Element::ALL.len(), 13);
+     let mut input = grid();
+@@ -610,6 +651,29 @@ fn all_ordered_modifier_pairs_bind_unpack_and_resolve() {
+     }
+ }
+ 
++#[test]
++fn barrier_protects_before_flight_and_does_not_refill_on_arrival() {
++    init_vanilla_registry();
++    init_behaviors();
++    init_entities();
++    let fixture = fresh_test_world("wand_raise");
++    let w = &fixture.world;
++    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
++    let p = TestPlayerBuilder::new(Arc::clone(w), "Shield", next_entity_id()).build();
++    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
++    let _ = p.mark_joined_world();
++    p.teleport_to(DVec3::new(8., 64., 8.)).unwrap();
++    let book = Wands::default();
++    let mut input = grid();
++    input[5] = ItemStack::new(&i::GLASS);
++    let s = Arc::new(Spell::read(&craft(&input).unwrap()).unwrap());
++    book.launch(&p, Arc::clone(&s), 0, false);
++    assert_eq!(book.defend(&p, 8., false, None, 0), 2.);
++    book.resolve(&p, &s, p.position(), None, DVec3::Z, 1);
++    assert_eq!(book.defend(&p, 8., false, None, 1), 8.);
++    book.reset(p.uuid());
++}
++
+ #[test]
+ fn delayed_periodic_cast_is_finite_and_interception_and_barrier_stack() {
+     init_vanilla_registry();
+@@ -782,6 +846,34 @@ fn every_modifier_has_a_live_world_cast_path() {
+     }
+ }
+ 
++#[test]
++fn bound_wands_and_staves_stay_in_the_main_hand() {
++    use crate::player::player_inventory::PlayerInventory;
++    init_vanilla_registry();
++    let mut input = grid();
++    for handle in [
++        ItemStack::empty(),
++        ItemStack::new(&i::OAK_PLANKS),
++        ItemStack::new(&i::DARK_OAK_PLANKS),
++    ] {
++        input[3] = handle;
++        let wand = craft(&input).unwrap();
++        let mut bag = PlayerInventory::new();
++        assert!(!bag.can_place_item(PlayerInventory::SLOT_OFFHAND, &wand));
++        bag.set_item(0, wand.clone());
++        bag.set_offhand_item(ItemStack::new(&i::SHIELD));
++        assert!(!bag.swap_hands());
++        assert_eq!(bag.get_selected_item(), &wand);
++        assert!(bag.get_offhand_item().is(&i::SHIELD));
++        // Existing saves can still move a legacy offhand binding back out.
++        bag.set_item(0, ItemStack::new(&i::STICK));
++        bag.set_offhand_item(wand.clone());
++        assert!(bag.swap_hands());
++        assert_eq!(bag.get_selected_item(), &wand);
++        assert!(bag.get_offhand_item().is(&i::STICK));
++    }
++}
++
+ #[test]
+ fn staff_owns_two_cells_but_only_one_stack_and_rebinds() {
+     use crate::player::player_inventory::PlayerInventory;
+@@ -822,3 +914,340 @@ fn staff_owns_two_cells_but_only_one_stack_and_rebinds() {
+ 
+ mod defense;
+ mod stress;
++
++#[test]
++fn gunpowder_expands_all_elements_in_any_socket_and_keeps_links() {
++    init_vanilla_registry();
++    let mut input = grid();
++    input[0] = ItemStack::new(&i::BLAZE_POWDER);
++    let plain = Spell::read(&craft(&input).unwrap()).unwrap();
++    assert_eq!(plain.radius(), 2.5);
++    for socket in 5..9 {
++        for slot in &mut input[5..] {
++            *slot = ItemStack::new(&i::SLIME_BALL);
++        }
++        input[socket] = ItemStack::new(&i::GUNPOWDER);
++        let spell = Spell::read(&craft(&input).unwrap()).unwrap();
++        assert_eq!(spell.element_radius(0), 3.75);
++        assert_eq!(spell.element_radius(1), 3.75);
++        assert_eq!(spell.damage(), plain.damage());
++        assert_eq!(spell.range(), plain.range());
++        let cue = spell.visual_cue("burst", DVec3::ZERO, DVec3::ZERO, 1.);
++        assert_eq!(cue.split_whitespace().nth(9), Some("3.75"));
++    }
++    input[8] = ItemStack::new(&i::IRON_PICKAXE);
++    input[7] = ItemStack::new(&i::GUNPOWDER);
++    let mining = Spell::read(&craft(&input).unwrap()).unwrap();
++    assert_eq!(mining.radius(), 3.75);
++    assert_eq!(mining.stat(Rune::Excavation), 2.25);
++    input[8] = ItemStack::new(&i::GUNPOWDER);
++    assert_eq!(
++        Spell::read(&craft(&input).unwrap()).unwrap().radius(),
++        4.375
++    );
++    input[7] = graded(
++        ItemStack::new(&i::GUNPOWDER),
++        ItemStack::new(&i::NETHERITE_BLOCK),
++    );
++    input[8] = ItemStack::new(&i::SLIME_BALL);
++    assert_eq!(Spell::read(&craft(&input).unwrap()).unwrap().radius(), 15.);
++}
++
++#[test]
++fn gunpowder_hits_a_mob_outside_the_original_blast() {
++    init_vanilla_registry();
++    init_behaviors();
++    init_entities();
++    let fixture = fresh_test_world("wand_size_radius");
++    let w = &fixture.world;
++    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
++    let p = TestPlayerBuilder::new(Arc::clone(w), "Weaver", next_entity_id()).build();
++    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
++    let _ = p.mark_joined_world();
++    p.teleport_to(DVec3::new(8., 64., 8.)).unwrap();
++    let target = |distance| {
++        let mob = Arc::new(ZombieEntity::new(
++            &steel_registry::vanilla_entities::ZOMBIE,
++            next_entity_id(),
++            p.position() + DVec3::X * distance,
++            Arc::downgrade(w),
++        ));
++        w.try_add_entity(Arc::<ZombieEntity>::clone(&mob)).unwrap();
++        mob
++    };
++    let near = target(3.5);
++    let far = target(4.5);
++    let mut input = grid();
++    input[6] = ItemStack::new(&i::SLIME_BALL);
++    let burst = |grid: &[ItemStack]| {
++        Spell::read(&craft(grid).unwrap()).unwrap().impact(
++            &p,
++            w,
++            p.position() + DVec3::Y,
++            1.,
++            DVec3::ZERO.into(),
++            None,
++        );
++    };
++    let hp = near.get_health();
++    burst(&input);
++    assert_eq!(near.get_health(), hp);
++    input[5] = ItemStack::new(&i::GUNPOWDER);
++    burst(&input);
++    assert!(near.get_health() < hp);
++    assert!(near.has_mob_effect(effects::SLOWNESS));
++    assert_eq!(far.get_health(), hp);
++}
++
++#[test]
++fn size_scales_every_area_stat_in_each_order_without_double_counting() {
++    init_vanilla_registry();
++    for &r in Rune::ALL {
++        if !matches!(r.stat(), Some((Rune::Size, _, _))) && r != Rune::Magnet {
++            continue;
++        }
++        let read = |runes: &[Rune]| {
++            let mut input = grid();
++            for (slot, &kind) in input[5..].iter_mut().zip(runes) {
++                *slot = rune_sigil(kind);
++            }
++            let spell = Spell::read(&craft(&input).unwrap()).unwrap();
++            if r == Rune::Magnet {
++                spell.bonus(r)
++            } else {
++                spell.stat(r)
++            }
++        };
++        let base = read(&[r]);
++        for order in [
++            [Rune::Size, r, Rune::Haste],
++            [r, Rune::Size, Rune::Haste],
++            [Rune::Size, Rune::Haste, r],
++            [r, Rune::Haste, Rune::Size],
++        ] {
++            assert!((read(&order) - base * 1.5).abs() < 1e-6, "{order:?}");
++        }
++        assert!((read(&[Rune::Size, r, Rune::Size]) - base * 2.).abs() < 1e-6);
++        assert!((read(&[r, Rune::Size, Rune::Size]) - base * 1.75).abs() < 1e-6);
++    }
++}
++
++#[test]
++fn sponge_hits_liquid_and_drains_the_expanded_radius_with_size_last() {
++    use steel_registry::blocks::block_state_ext::BlockStateExt;
++    use steel_registry::vanilla_blocks as b;
++    use steel_utils::types::UpdateFlags;
++    init_vanilla_registry();
++    init_behaviors();
++    init_entities();
++    let fixture = fresh_test_world("wand_sponge_size");
++    let w = &fixture.world;
++    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
++    let p = TestPlayerBuilder::new(Arc::clone(w), "Drain", next_entity_id()).build();
++    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
++    let _ = p.mark_joined_world();
++    p.teleport_to(DVec3::new(8.5, 64., 8.5)).unwrap();
++    let eye = p.position() + DVec3::Y * p.get_eye_height();
++    let center = BlockPos::from(eye + p.look_angle() * 3.);
++    let side = p.look_angle().cross(DVec3::Y);
++    let edge = BlockPos::from(center.get_center() + side * 4.);
++    let outside = BlockPos::from(center.get_center() + side * 5.);
++    let book = Wands::default();
++    let mut input = grid();
++    input[5] = ItemStack::new(&i::SPONGE);
++    for (now, boosted) in [(0, false), (100, true)] {
++        for pos in [center, edge, outside] {
++            w.set_block(pos, b::WATER.default_state(), UpdateFlags::UPDATE_ALL);
++        }
++        if boosted {
++            input[7] = ItemStack::new(&i::GUNPOWDER);
++        }
++        let spell = Arc::new(Spell::read(&craft(&input).unwrap()).unwrap());
++        assert_eq!(spell.stat(Rune::Absorption), if boosted { 4.5 } else { 3. });
++        book.launch(&p, spell, now, false);
++        for tick in now + 1..=now + 5 {
++            book.tick(tick);
++        }
++        assert!(w.get_block_state(center).is_air(), "shot missed the liquid");
++        assert_eq!(w.get_block_state(edge).is_air(), boosted);
++        assert_eq!(w.get_block_state(outside).get_block(), &b::WATER);
++    }
++    book.reset(p.uuid());
++}
++
++#[test]
++fn offensive_splash_and_storm_recheck_pvp_and_mercy_each_pulse() {
++    use steel_registry::vanilla_game_rules::PVP;
++    init_vanilla_registry();
++    init_behaviors();
++    init_entities();
++    let fixture = fresh_test_world("wand_storm_players");
++    let w = &fixture.world;
++    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
++    let join = |name, pos| {
++        let player = TestPlayerBuilder::new(Arc::clone(w), name, next_entity_id()).build();
++        assert!(w.add_player(Arc::clone(&player), ResetReason::InitialJoin));
++        let _ = player.mark_joined_world();
++        player.teleport_to(pos).unwrap();
++        player.set_client_loaded(true);
++        player
++    };
++    let p = join("Rain", DVec3::new(8., 64., 3.));
++    let at = DVec3::new(8., 65., 9.);
++    let q = join("Rival", at + DVec3::X * 1.5 - DVec3::Y);
++    let mut grid = grid();
++    grid[5] = rune_sigil(Rune::Weathercall);
++    let s = Arc::new(Spell::read(&craft(&grid).unwrap()).unwrap());
++    let book = Wands::default();
++    let health = q.get_health();
++    assert!(w.set_game_rule(&PVP, true));
++    assert_eq!(
++        spell_targets(w, &p, at, 10.)
++            .iter()
++            .map(|e| e.id())
++            .collect::<Vec<_>>(),
++        [q.id()]
++    );
++    book.resolve(&p, &s, at, None, DVec3::ZERO, 0);
++    assert_eq!(q.get_health(), health - s.damage());
++    assert!(q.has_mob_effect(effects::SLOWNESS));
++    assert!(!q.has_mob_effect(effects::SPEED));
++    let before = q.get_health();
++    book.tick(1);
++    assert_eq!(q.get_health(), before);
++    for n in 1..=2 {
++        q.set_damage_cooldown_time(15);
++        book.tick(n * SECOND);
++        assert_eq!(q.get_health(), before - n as f32 * s.damage() * 0.25);
++        assert!(q.damage_cooldown_time() >= 15);
++    }
++    let remaining = q.get_health();
++    assert!(w.set_game_rule(&PVP, false));
++    q.set_damage_cooldown_time(0);
++    book.tick(3 * SECOND);
++    assert_eq!(q.get_health(), remaining);
++    assert!(spell_targets(w, &p, at, 10.).is_empty());
++    book.reset(p.uuid());
++    assert!(w.set_game_rule(&PVP, true));
++    grid[6] = ItemStack::new(&i::HONEYCOMB);
++    let mercy = Arc::new(Spell::read(&craft(&grid).unwrap()).unwrap());
++    book.resolve(&p, &mercy, at, None, DVec3::ZERO, 100);
++    book.tick(100 + SECOND);
++    assert_eq!(q.get_health(), remaining);
++    assert!(q.has_mob_effect(effects::SPEED));
++    assert_eq!(p.get_health(), p.get_max_health());
++    book.reset(p.uuid());
++}
++
++#[test]
++fn staircase_faces_uphill_in_every_direction_and_expires() {
++    use steel_registry::{
++        blocks::{
++            block_state_ext::BlockStateExt,
++            properties::{BlockStateProperties, Half},
++        },
++        vanilla_blocks as b,
++    };
++    use steel_utils::Direction;
++    init_vanilla_registry();
++    init_behaviors();
++    init_entities();
++    let fixture = fresh_test_world("wand_stairs");
++    let w = &fixture.world;
++    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
++    let p = TestPlayerBuilder::new(Arc::clone(w), "Steps", next_entity_id()).build();
++    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
++    let _ = p.mark_joined_world();
++    p.teleport_to(DVec3::new(8.5, 64., 8.5)).unwrap();
++    let book = Wands::default();
++    let mut input = grid();
++    input[5] = ItemStack::new(&i::STONE_STAIRS);
++    let spell = Arc::new(Spell::read(&craft(&input).unwrap()).unwrap());
++    let origin = BlockPos::new(8, 70, 8);
++    for (n, dir) in [
++        Direction::East,
++        Direction::South,
++        Direction::West,
++        Direction::North,
++    ]
++    .into_iter()
++    .enumerate()
++    {
++        let now = n as u64 * 20 * SECOND;
++        let (x, z) = dir.offset_xz();
++        book.resolve(
++            &p,
++            &spell,
++            origin.get_center(),
++            None,
++            dir.offset_vec().as_dvec3(),
++            now,
++        );
++        for i in 0..5 {
++            let state = w.get_block_state(origin.offset(i * x, i, i * z));
++            assert_eq!(state.get_block(), &b::STONE_STAIRS);
++            assert_eq!(state.get_value(&BlockStateProperties::HALF), Half::Bottom);
++            assert_eq!(
++                state.get_value(&BlockStateProperties::HORIZONTAL_FACING),
++                dir
++            );
++        }
++        book.tick(now + 12 * SECOND);
++        for i in 0..5 {
++            assert!(w.get_block_state(origin.offset(i * x, i, i * z)).is_air());
++        }
++    }
++    book.launch(&p, spell, 100 * SECOND, true);
++    let first = p.direction_yaw().relative(p.block_position());
++    assert_eq!(w.get_block_state(first).get_block(), &b::STONE_STAIRS);
++    book.reset(p.uuid());
++}
++
++#[test]
++fn channel_requires_binding_pays_each_pulse_and_stops_on_release() {
++    init_vanilla_registry();
++    init_behaviors();
++    init_entities();
++    let fixture = fresh_test_world("ancestry_channel");
++    let w = &fixture.world;
++    for z in -2..=2 {
++        for x in -2..=2 {
++            insert_ready_full_chunk(w, ChunkPos::new(x, z));
++        }
++    }
++    let p = TestPlayerBuilder::new(Arc::clone(w), "Channel", next_entity_id()).build();
++    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
++    let _ = p.mark_joined_world();
++    p.teleport_to(DVec3::new(8., 64., 8.)).unwrap();
++    let mob = Arc::new(ZombieEntity::new(
++        &steel_registry::vanilla_entities::ZOMBIE,
++        next_entity_id(),
++        p.position() + p.look_angle() * 9.,
++        Arc::downgrade(w),
++    ));
++    w.try_add_entity(Arc::<ZombieEntity>::clone(&mob)).unwrap();
++    let book = Wands::default();
++    let mut input = grid();
++    p.inventory.lock().set_selected_item(craft(&input).unwrap());
++    book.cast_input(&p, 1, true);
++    assert!(book.flight.lock().is_empty());
++    input[5] = ItemStack::new(&i::END_ROD);
++    let wand = craft(&input).unwrap();
++    let spell = Spell::read(&wand).unwrap();
++    assert!(spell.channels());
++    assert_eq!((spell.recovery(), spell.mana()), (4, 4));
++    p.inventory.lock().set_selected_item(wand);
++    book.cast(&p, 2);
++    book.cast_input(&p, 3, true);
++    assert_eq!(book.flight.lock().len(), 1);
++    book.tick(3);
++    assert!(mob.has_mob_effect(effects::SLOWNESS));
++    assert!(book.flight.lock().is_empty());
++    book.cast_input(&p, 6, true);
++    assert_eq!(book.flight.lock().len(), 1);
++    book.tick(7);
++    for tick in 8..20 {
++        book.tick(tick);
++        assert!(book.flight.lock().is_empty());
++    }
++}
+diff --git a/steel-core/src/heritage/powers/wand/tests/defense.rs b/steel-core/src/heritage/powers/wand/tests/defense.rs
+index 87a33886b..a3ce0184e 100644
+--- a/steel-core/src/heritage/powers/wand/tests/defense.rs
++++ b/steel-core/src/heritage/powers/wand/tests/defense.rs
+@@ -104,7 +104,16 @@ fn counter_circle_and_signatures_are_balanced() {
+                 _ => panic!("invalid matchup"),
+             }] += 1;
+         }
+-        assert_eq!(counts, [1, 2, 7, 2, 1]);
++        assert_eq!(e.matchup(Divine), 0);
++        let expected = match e {
++            Divine => [0, 0, 13, 0, 0],
++            Cosmic => [1, 2, 8, 2, 0],
++            Void => [0, 2, 8, 2, 1],
++            Venom | Dark => [1, 2, 8, 1, 1],
++            Light | Lightning => [1, 1, 8, 2, 1],
++            _ => [1, 2, 7, 2, 1],
++        };
++        assert_eq!(counts, expected, "{e:?}");
+         let (next, _, modifier) = e.affinities();
+         assert!(!modifiers.contains(&modifier));
+         modifiers.push(modifier);
+diff --git a/steel-core/src/heritage/powers/wand/tests/stress.rs b/steel-core/src/heritage/powers/wand/tests/stress.rs
+index 9ef44369d..f17b0f2e0 100644
+--- a/steel-core/src/heritage/powers/wand/tests/stress.rs
++++ b/steel-core/src/heritage/powers/wand/tests/stress.rs
+@@ -50,7 +50,11 @@ fn check(s: &Spell) {
+         assert!(stat.is_finite() && stat >= 0., "{s:?}");
+     }
+     assert!((1..=mana::CAP).contains(&s.mana()));
+-    assert!(s.recovery() >= 8);
++    if s.channels() {
++        assert_eq!(s.recovery(), SECOND / 5);
++    } else {
++        assert!(s.recovery() >= 8);
++    }
+ }
+ 
+ #[test]
+@@ -158,6 +162,12 @@ fn ordered_elements_and_unique_modifier_pairs() {
+             for c in std::iter::once(None).chain(Element::ALL.iter().copied().map(Some)) {
+                 if let Some(c) = c {
+                     input[2] = stone(c, "Epic");
++                    assert!(craft(&input).is_none());
++                    continue;
++                }
++                if a == Element::Divine || b == Element::Divine {
++                    assert!(craft(&input).is_none());
++                    continue;
+                 }
+                 input[3] = sigil("Wood", "Mangrove", "Unique");
+                 for (slot, r) in ["Scatter", "Fork", "Echo", "Split"].iter().enumerate() {
+@@ -165,14 +175,16 @@ fn ordered_elements_and_unique_modifier_pairs() {
+                 }
+                 let s = Spell::read(&craft(&input).unwrap()).unwrap();
+                 check(&s);
+-                assert_eq!(s.elements.len(), 2 + usize::from(c.is_some()));
++                assert_eq!(s.elements.len(), 2);
+                 assert_eq!(s.extra_bolts(), 3);
+                 count += 1;
+             }
+         }
+     }
+-    eprintln!("{count} ordered element pairs/triples");
++    eprintln!("{count} ordered pairs and all third elements rejected");
+     input = grid();
++    // A four-cell Unique plus one Common leaves space for exactly three modifiers.
++    input[0] = stone(Element::Ice, "Common");
+     input[1] = stone(Element::Fire, "Unique");
+     input[3] = sigil("Wood", "Crimson", "Unique");
+     input[8] = sigil("Rune", "Power", "Unique");
+@@ -190,8 +202,8 @@ fn ordered_elements_and_unique_modifier_pairs() {
+     }
+ }
+ 
+-// All four sockets fit beside three one-cell runes. Reuse their bound layout
+-// so this checks ordering and numeric resolution without reserializing 35M items.
++// All four sockets fit beside two one-cell runes. Reuse their bound layout
++// so this checks ordering and numeric resolution without reserializing 41M items.
+ #[test]
+ #[ignore = "exhaustive four-modifier stat sweep"]
+ fn four_modifier_orders() {
+@@ -199,7 +211,6 @@ fn four_modifier_orders() {
+     let mut input = grid();
+     input[0] = stone(Element::Water, "Epic");
+     input[1] = stone(Element::Lightning, "Epic");
+-    input[2] = stone(Element::Fire, "Epic");
+     input[3] = sigil("Wood", "Mangrove", "Unique");
+     for slot in &mut input[5..] {
+         *slot = sigil("Rune", "Power", "Unique");
+diff --git a/steel-core/src/heritage/powers/wand/weave.rs b/steel-core/src/heritage/powers/wand/weave.rs
+index cbc90febf..14967598c 100644
+--- a/steel-core/src/heritage/powers/wand/weave.rs
++++ b/steel-core/src/heritage/powers/wand/weave.rs
+@@ -3,7 +3,7 @@
+ use super::super::{LivingEntity, dispel, effect, hit, island, push, techniques};
+ use super::{
+     Arc, DVec3, Entity, FxHashMap, Player, Rune, SECOND, Spell, SyncMutex, Uuid, Wands, Weak,
+-    World, allies, barrage, nearby, opponents, spirits, terrain, visible,
++    World, allies, barrage, nearby, opponents, spell_targets, spirits, terrain, visible,
+ };
+ use crate::entity::RemovalReason;
+ use Rune::*;
+@@ -69,7 +69,7 @@ enum Task {
+         remaining: u8,
+     },
+     Recall,
+-    Field(Rune),
++    Field(Rune, Option<steel_utils::Direction>),
+     Spirit(spirits::Spirit),
+ }
+ impl Effects {
+@@ -290,8 +290,14 @@ impl Wands {
+         ) as f32;
+         // Normal player damage already applies Fortification and Barrier. Return
+         // damage only, never a second cast with its own triggers or reflection.
+-        if hit(caster, &world, target.as_ref(), damage * (1. + edge))
+-            && let Some((guard, fraction)) = defense
++        let health = target.get_health();
++        if !spell.spell_hit(caster, &world, target.as_ref(), damage * (1. + edge), false) {
++            return;
++        }
++        if target.get_health() < health {
++            spell.on_hit(target.as_ref(), 0., target.position() - caster.position());
++        }
++        if let Some((guard, fraction)) = defense
+             && fraction > 0.
+             && opponents(target, caster)
+         {
+@@ -408,6 +414,40 @@ impl Wands {
+         }
+     }
+ 
++    pub(super) fn arm_guard(&self, a: &Arc<Player>, s: &Arc<Spell>, now: u64) {
++        let w = a.get_world();
++        let pct = |r| s.stat(r) as f32 / 100.;
++        self.effects.guards.lock().insert(
++            a.uuid(),
++            Guard {
++                spell: Arc::clone(s),
++                capacity: s.stat(Barrier) as f32,
++                owner: Arc::downgrade(a),
++                world: Arc::downgrade(&w),
++                until: now + s.duration(WINDOW as i32) as u64,
++                barrier: s.stat(Barrier) as f32,
++                reduction: pct(Fortification).min(0.9),
++                wind: pct(SecondWind).min(1.),
++                reflection: pct(Reflection),
++                thorns: pct(Thorns),
++                charges: s.stat(Interception).round() as u32,
++                counter: None,
++            },
++        );
++        if s.has(Barrier) {
++            let at = a.position();
++            let cue = format!(
++                "{} {} {} 0 1 0 0",
++                s.visual_cue("raise", at, a.look_angle(), 1.),
++                a.id(),
++                s.guard_tier(Barrier)
++            );
++            for viewer in allies(&w, at, super::FX_RADIUS) {
++                viewer.send_packet(super::message(&cue));
++            }
++        }
++    }
++
+     pub(super) fn resolve(
+         &self,
+         p: &Arc<Player>,
+@@ -417,7 +457,7 @@ impl Wands {
+         dir: DVec3,
+         now: u64,
+     ) {
+-        self.resolve_scaled(p, s, at, direct, dir, now, 1.);
++        self.resolve_scaled(p, s, at, direct, dir.into(), now, 1.);
+     }
+ 
+     pub(super) fn resolve_scaled(
+@@ -426,7 +466,7 @@ impl Wands {
+         s: &Arc<Spell>,
+         at: DVec3,
+         direct: Option<i32>,
+-        dir: DVec3,
++        dir: super::ImpactDirection,
+         now: u64,
+         strength: f32,
+     ) {
+@@ -471,12 +511,13 @@ impl Wands {
+         } else {
+             Vec::new()
+         };
+-        self.effects.terrain.apply(p, &w, s, at, dir, now);
++        self.effects.terrain.apply(p, &w, s, at, dir.travel, now);
+         s.impact(p, &w, at, strength, dir, direct);
+         if s.has(Ward) {
+             let until = now + s.buff_ticks(Ward, super::impact::BUFF_TICKS) as u64;
+             for a in allies(&w, at, s.base_radius() + 1.) {
+-                if Some(a.id()) != direct
++                if s.supports(p, &a)
++                    && Some(a.id()) != direct
+                     && a.get_absorption_amount() > 0.
+                     && visible(&w, at, a.bounding_box().center())
+                 {
+@@ -504,30 +545,20 @@ impl Wands {
+             .any(|&r| s.has(r))
+         {
+             let mut recipients = allies(&w, at, s.base_radius() + 1.);
+-            recipients
+-                .retain(|a| Some(a.id()) != direct && visible(&w, at, a.bounding_box().center()));
+-            if !recipients.iter().any(|a| a.id() == p.id()) {
++            recipients.retain(|a| {
++                s.supports(p, a)
++                    && Some(a.id()) != direct
++                    && visible(&w, at, a.bounding_box().center())
++            });
++            // The caster's barrier was armed on launch. A late impact or
++            // extra bolt must never refill a spent shield.
++            if s.has(Barrier) && !s.has(OnImpact) {
++                recipients.retain(|a| a.id() != p.id());
++            } else if !recipients.iter().any(|a| a.id() == p.id()) {
+                 recipients.push(Arc::clone(p));
+             }
+             for a in recipients {
+-                let pct = |r| s.stat(r) as f32 / 100.;
+-                self.effects.guards.lock().insert(
+-                    a.uuid(),
+-                    Guard {
+-                        spell: Arc::clone(s),
+-                        capacity: s.stat(Barrier) as f32,
+-                        owner: Arc::downgrade(&a),
+-                        world: Arc::downgrade(&w),
+-                        until: now + s.duration(WINDOW as i32) as u64,
+-                        barrier: s.stat(Barrier) as f32,
+-                        reduction: pct(Fortification).min(0.9),
+-                        wind: pct(SecondWind).min(1.),
+-                        reflection: pct(Reflection),
+-                        thorns: pct(Thorns),
+-                        charges: s.stat(Interception).round() as u32,
+-                        counter: None,
+-                    },
+-                );
++                self.arm_guard(&a, s, now);
+             }
+         }
+         for r in [Sanctuary, Purification, Weathercall, Totem] {
+@@ -539,7 +570,18 @@ impl Wands {
+             } else {
+                 s.duration(WINDOW as i32) as u64
+             };
+-            self.effects.add(p, s, at, now, now + life, Task::Field(r));
++            // The initial impact already dealt damage. Start the storm a second
++            // later and include the final pulse at the end of its lifetime.
++            let storm = r == Weathercall;
++            let first = if storm { now + SECOND } else { now };
++            self.effects.add(
++                p,
++                s,
++                at,
++                first,
++                now + life + u64::from(storm),
++                Task::Field(r, dir.face),
++            );
+         }
+         for r in [Familiar, Sentinel, Swarm, Decoy, Possession, Resurrection] {
+             if !s.has(r) || r == Resurrection && !fallen.iter().any(|e| !e.is_alive()) {
+@@ -683,10 +725,9 @@ impl Wands {
+                     let ready = match *kind {
+                         OnKill | OnDamage => signal.is_some(),
+                         CriticalHealth => p.get_health() <= p.get_max_health() * CRITICAL,
+-                        Proximity => nearby(&w, at, s.stat(Proximity)).iter().any(|e| {
+-                            barrage::hostile(e.as_ref())
+-                                && visible(&w, at, e.bounding_box().center())
+-                        }),
++                        Proximity => spell_targets(&w, &p, at, s.stat(Proximity))
++                            .iter()
++                            .any(|e| visible(&w, at, e.bounding_box().center())),
+                         _ => true,
+                     };
+                     if ready {
+@@ -699,7 +740,7 @@ impl Wands {
+                     }
+                     *remaining > 0
+                 }
+-                Task::Field(r) => {
++                Task::Field(r, face) => {
+                     if !w.is_loaded(BlockPos::from(at)) {
+                         return false;
+                     }
+@@ -714,9 +755,18 @@ impl Wands {
+                         } else {
+                             SECOND
+                         };
+-                    s.fx(&w, "burst", at, DVec3::Y, 0.4);
++                    s.burst_fx(
++                        &w,
++                        at,
++                        super::ImpactDirection {
++                            travel: DVec3::Y,
++                            face: *face,
++                        },
++                        0.4,
++                        None,
++                    );
+                     for a in allies(&w, at, radius) {
+-                        if !visible(&w, at, a.bounding_box().center()) {
++                        if !s.supports(&p, &a) || !visible(&w, at, a.bounding_box().center()) {
+                             continue;
+                         }
+                         match *r {
+@@ -735,16 +785,14 @@ impl Wands {
+                         }
+                     }
+                     if *r == Weathercall && !s.has(Mercy) {
+-                        for e in nearby(&w, at, radius)
++                        for point in spell_targets(&w, &p, at, radius)
+                             .into_iter()
+-                            .filter(|e| barrage::hostile(e.as_ref()))
++                            .map(|e| e.bounding_box().center())
++                            .filter(|&point| visible(&w, at, point))
+                             .take(3)
+                         {
+-                            let point = e.bounding_box().center();
+-                            if visible(&w, at + DVec3::Y * 3., point) {
+-                                s.fx(&w, "arc", point + DVec3::Y * 3., -DVec3::Y * 3., 1.);
+-                                s.impact(&p, &w, point, 0.25, -DVec3::Y, None);
+-                            }
++                            s.fx(&w, "arc", point + DVec3::Y * 3., -DVec3::Y * 3., 1.);
++                            s.pulse(&p, &w, point, 0.25, (-DVec3::Y).into());
+                         }
+                     }
+                     true
+diff --git a/steel-core/src/inventory/menu/behavior.rs b/steel-core/src/inventory/menu/behavior.rs
+index 45c68dd1b..5e01d448c 100644
+--- a/steel-core/src/inventory/menu/behavior.rs
++++ b/steel-core/src/inventory/menu/behavior.rs
+@@ -460,7 +460,10 @@ impl MenuBehavior {
+                 }
+                 let target = slot.get_item(guard).clone();
+ 
+-                if target.is_empty() && slot.may_place(item_stack) {
++                if target.is_empty()
++                    && slot.may_place(item_stack)
++                    && slot.fits_player_inventory(guard, item_stack)
++                {
+                     let max_stack_size = slot.get_max_stack_size_for_item(guard, item_stack);
+                     let to_place = item_stack.count.min(max_stack_size);
+                     slot.set_by_player(guard, item_stack.split(to_place), &ItemStack::empty());
+@@ -808,6 +811,7 @@ impl MenuBehavior {
+ 
+                 if can_item_quick_replace(&slot_item, &self.carried, true)
+                     && slot.may_place(&self.carried)
++                    && slot.fits_player_inventory(&guard, &self.carried)
+                     && (self.quickcraft == Some(DragKind::Clone)
+                         || self.carried.count > self.quickcraft_slots.len() as i32)
+                     && can_drag_to(slot_index)
+@@ -862,6 +866,7 @@ impl MenuBehavior {
+ 
+                 if can_item_quick_replace(&slot_item, &self.carried, true)
+                     && slot.may_place(&self.carried)
++                    && slot.fits_player_inventory(&guard, &self.carried)
+                     && (kind == DragKind::Clone
+                         || self.carried.count >= quickcraft_slots.len() as i32)
+                     && can_drag_to(slot_index)
+@@ -922,7 +927,10 @@ impl MenuBehavior {
+ 
+         if slot_item.is_empty() {
+             // Empty slot: place carried items if allowed.
+-            if !carried.is_empty() && slot.may_place(&carried) {
++            if !carried.is_empty()
++                && slot.may_place(&carried)
++                && slot.fits_player_inventory(&guard, &carried)
++            {
+                 let requested = if button == MouseButton::Left {
+                     carried.count
+                 } else {
+@@ -952,7 +960,10 @@ impl MenuBehavior {
+             }
+         } else if ItemStack::is_same_item_same_components(&slot_item, &carried) {
+             // Same item type: stack if the slot accepts it.
+-            if slot.may_pickup(&guard, player) && slot.may_place(&carried) {
++            if slot.may_pickup(&guard, player)
++                && slot.may_place(&carried)
++                && slot.fits_player_inventory(&guard, &carried)
++            {
+                 let requested = if button == MouseButton::Left {
+                     carried.count
+                 } else {
+@@ -989,7 +1000,10 @@ impl MenuBehavior {
+             }
+         } else {
+             // Different items: swap if both operations are allowed.
+-            if slot.may_pickup(&guard, player) && slot.may_place(&carried) {
++            if slot.may_pickup(&guard, player)
++                && slot.may_place(&carried)
++                && slot.fits_player_inventory(&guard, &carried)
++            {
+                 if carried.count <= slot.get_max_stack_size_for_item(&guard, &carried) {
+                     slot.set_by_player(&mut guard, carried, &slot_item);
+                     self.carried = slot_item;
+diff --git a/steel-core/src/inventory/menu/kind.rs b/steel-core/src/inventory/menu/kind.rs
+index f8b1aeba1..e7166d2c2 100644
+--- a/steel-core/src/inventory/menu/kind.rs
++++ b/steel-core/src/inventory/menu/kind.rs
+@@ -79,6 +79,12 @@ pub trait MenuKind: ErasedType + Send + Sync {
+     ) {
+     }
+ 
++    /// Finish an in-progress edit before the remaining inputs are returned.
++    /// Implementations must consume the inputs belonging to the returned item.
++    fn finish_edit(&mut self) -> Option<ItemStack> {
++        None
++    }
++
+     /// Extra cleanup on close beyond [`Menu::removed`].
+     fn removed(&mut self, _behavior: &mut MenuBehavior, _player: &Player) {}
+ 
+diff --git a/steel-core/src/inventory/menu/kinds/crafting_menu.rs b/steel-core/src/inventory/menu/kinds/crafting_menu.rs
+index 5772aac5a..d31343c9f 100644
+--- a/steel-core/src/inventory/menu/kinds/crafting_menu.rs
++++ b/steel-core/src/inventory/menu/kinds/crafting_menu.rs
+@@ -6,6 +6,7 @@
+ //! - Slots 10-36: Main inventory (27)
+ //! - Slots 37-45: Hotbar (9)
+ 
++use crate::heritage::powers::wand;
+ use crate::recipe_book::place::{self, PostPlaceAction, RecipePlacement};
+ use std::sync::Arc;
+ 
+@@ -75,12 +76,15 @@ fn build_crafting(
+     let crafting_container = CraftingContainer::new(3, 3).into_shared();
+     let result_container = ResultContainer::new().into_shared();
+ 
+-    let handler = CraftingHandler::new(
++    let mut handler = CraftingHandler::new(
+         Arc::clone(&crafting_container),
+         Arc::clone(&result_container),
+         3,
+     );
+ 
++    handler.wand_only = block_pos.is_some_and(|(_, block)| {
++        block.key.namespace == "steel_heritage" && block.key.path == "wand_crafting_bench"
++    });
+     let mut builder = MenuBuilder::new(&vanilla_menu_types::CRAFTING, container_id);
+     let result = builder.crafting_result_slot(handler.clone());
+     let grid = builder.section_all(crafting_container);
+@@ -101,6 +105,7 @@ fn build_crafting(
+     builder.drain(grid);
+ 
+     builder.build(CraftingKind {
++        editing: None,
+         result_container,
+         result,
+         player,
+@@ -111,6 +116,7 @@ fn build_crafting(
+ 
+ /// Per-menu crafting state: result container, table position, and recipe handler.
+ pub struct CraftingKind {
++    editing: Option<ItemStack>,
+     /// The result container.
+     result_container: Shared<ResultContainer>,
+     /// The result (slot 0).
+@@ -136,6 +142,9 @@ impl MenuKind for CraftingKind {
+         request: RecipePlacement,
+         player: &Player,
+     ) -> Option<PostPlaceAction> {
++        if self.handler.wand_only {
++            return None;
++        }
+         Some(place::place_crafting_recipe(
+             behavior,
+             player,
+@@ -155,6 +164,38 @@ impl MenuKind for CraftingKind {
+         })
+     }
+ 
++    fn finish_edit(&mut self) -> Option<ItemStack> {
++        let original = self.editing.take()?;
++        let preview = self.result_container.lock().get_item(0).clone();
++        let grid = self.handler.crafting_container();
++        let mut table = grid.lock();
++        // The preview alone cannot authorize a return. Check the live inputs
++        // again so a taken result or a partial edit cannot duplicate the wand.
++        let mut saved = std::array::from_fn::<_, 9, _>(|_| ItemStack::empty());
++        saved[4] = original;
++        let unchanged = wand::unpack(&saved)?
++            .iter()
++            .zip(table.items())
++            .all(|(a, b)| {
++                (a.is_empty() && b.is_empty()) || ItemStack::is_same_item_same_components(a, b)
++            });
++        // An untouched legacy wand can be returned intact even when its
++        // ingredient count is no longer legal for new recipes.
++        let result = if unchanged {
++            std::mem::take(&mut saved[4])
++        } else {
++            let result = wand::craft(table.items())?;
++            if !wand::is_wand(&result) || !ItemStack::matches(&result, &preview) {
++                return None;
++            }
++            result
++        };
++        for i in 0..9 {
++            table.remove_item(i, 1);
++        }
++        Some(result)
++    }
++
+     /// Clears the virtual result on close. The grid is drained by [`Menu::removed`].
+     fn removed(&mut self, _behavior: &mut MenuBehavior, _player: &Player) {
+         self.result_container.lock().set_item(0, ItemStack::empty());
+@@ -177,10 +218,14 @@ impl MenuKind for CraftingKind {
+             .is_some_and(|s| s.heritage.is_some())
+             && let Some(table) =
+                 guard.get_typed_mut::<CraftingContainer>(self.handler.crafting_id())
+-            && let Some(inputs) = crate::heritage::powers::wand::unpack(table.items())
+         {
+-            for (slot, item) in inputs.into_iter().enumerate() {
+-                table.set_item(slot, item);
++            if let Some(inputs) = wand::unpack(table.items()) {
++                self.editing = Some(table.get_item(4).clone());
++                for (slot, item) in inputs.into_iter().enumerate() {
++                    table.set_item(slot, item);
++                }
++            } else if table.get_item(4).is_empty() {
++                self.editing = None;
+             }
+         }
+         self.handler.update_result(guard, player);
+diff --git a/steel-core/src/inventory/menu/kinds/crafting_menu/tests.rs b/steel-core/src/inventory/menu/kinds/crafting_menu/tests.rs
+index 59bcfd81a..bce4b14ca 100644
+--- a/steel-core/src/inventory/menu/kinds/crafting_menu/tests.rs
++++ b/steel-core/src/inventory/menu/kinds/crafting_menu/tests.rs
+@@ -548,3 +548,124 @@ fn a_table_menu_is_invalid_without_its_table() {
+ 
+     assert!(!table_menu.still_valid(&player));
+ }
++
++fn wand_grid() -> [ItemStack; 9] {
++    let mut grid = std::array::from_fn(|_| ItemStack::empty());
++    grid[0] = ItemStack::new(&vanilla_items::SNOWBALL);
++    grid[4] = ItemStack::new(&vanilla_items::STICK);
++    grid
++}
++
++fn seed_wand_menu(menu: &mut Menu, original: Option<ItemStack>, grid: &[ItemStack; 9]) {
++    let kind = menu.kind_mut().downcast_mut::<CraftingKind>().unwrap();
++    kind.editing = original;
++    let table = kind.handler.crafting_container();
++    for (index, stack) in grid.iter().enumerate() {
++        table.lock().set_item(index, stack.clone());
++    }
++    set_result_silently(
++        menu,
++        super::wand::craft(grid).unwrap_or_else(ItemStack::empty),
++    );
++}
++
++#[test]
++fn closing_an_unchanged_wand_preserves_custom_data_once() {
++    let (_world, player, mut menu) = crafting_fixture("wand_close_original");
++    let grid = wand_grid();
++    let mut original = super::wand::craft(&grid).unwrap();
++    original.set(
++        steel_registry::data_components::vanilla_components::CUSTOM_NAME,
++        text_components::TextComponent::plain("Winter"),
++    );
++    seed_wand_menu(&mut menu, Some(original.clone()), &grid);
++    menu.removed(&player);
++    menu.removed(&player);
++    let inv = player.inventory.lock();
++    assert_eq!(inv.get_item(0), &original);
++    assert!(inv.items()[1..].iter().all(ItemStack::is_empty));
++}
++
++#[test]
++fn closing_a_valid_edit_binds_one_of_each_and_returns_surplus() {
++    let (_world, player, mut menu) = crafting_fixture("wand_close_update");
++    let mut grid = wand_grid();
++    let original = super::wand::craft(&grid).unwrap();
++    grid[3] = ItemStack::new(&vanilla_items::DARK_OAK_PLANKS);
++    grid[6] = ItemStack::with_count(&vanilla_items::GUNPOWDER, 5);
++    let expected = super::wand::craft(&grid).unwrap();
++    seed_wand_menu(&mut menu, Some(original), &grid);
++    menu.removed(&player);
++    let inv = player.inventory.lock();
++    assert_eq!(inv.get_item(0), &expected);
++    assert_eq!(
++        inv.get_item(2),
++        &ItemStack::with_count(&vanilla_items::GUNPOWDER, 4)
++    );
++    assert_eq!(inv.items().iter().filter(|s| !s.is_empty()).count(), 2);
++}
++
++#[test]
++fn closing_a_new_or_incomplete_recipe_only_returns_loose_items() {
++    let (_world, player, mut menu) = crafting_fixture("wand_close_loose");
++    let mut grid = wand_grid();
++    seed_wand_menu(&mut menu, None, &grid);
++    menu.removed(&player);
++    assert!(
++        player
++            .inventory
++            .lock()
++            .get_item(0)
++            .is(&vanilla_items::SNOWBALL)
++    );
++    assert!(
++        player
++            .inventory
++            .lock()
++            .get_item(1)
++            .is(&vanilla_items::STICK)
++    );
++    player.inventory.lock().clear_content();
++    let original = super::wand::craft(&grid).unwrap();
++    grid[0] = ItemStack::empty();
++    seed_wand_menu(&mut menu, Some(original), &grid);
++    menu.removed(&player);
++    let inv = player.inventory.lock();
++    assert_eq!(inv.get_item(0), &ItemStack::new(&vanilla_items::STICK));
++    assert!(inv.items()[1..].iter().all(ItemStack::is_empty));
++}
++
++#[test]
++fn closing_wand_with_full_inventory_drops_one_assembled_item() {
++    let (world, player, mut menu) = crafting_fixture("wand_close_full");
++    let grid = wand_grid();
++    let original = super::wand::craft(&grid).unwrap();
++    seed_wand_menu(&mut menu, Some(original.clone()), &grid);
++    for slot in 0..36 {
++        player
++            .inventory
++            .lock()
++            .set_item(slot, ItemStack::with_count(&vanilla_items::STONE, 64));
++    }
++    menu.removed(&player);
++    let dropped = world
++        .world
++        .get_entities_in_aabb_matching(&WorldAabb::new(-2., 62., -2., 2., 68., 2.), |entity| {
++            entity.entity_type() == &vanilla_entities::ITEM
++        });
++    assert_eq!(dropped.len(), 1);
++    let item = dropped[0].as_ref().downcast_ref::<ItemEntity>().unwrap();
++    assert_eq!(item.get_item(), original);
++}
++
++#[test]
++fn wand_bench_rejects_normal_recipes() {
++    let (_world, player, mut menu) = crafting_fixture("wand_only");
++    menu.kind_mut()
++        .downcast_mut::<CraftingKind>()
++        .unwrap()
++        .handler
++        .wand_only = true;
++    seed_crafting_input(&mut menu, &player, 1);
++    assert!(result_stack(&menu).is_empty());
++}
+diff --git a/steel-core/src/inventory/menu/mod.rs b/steel-core/src/inventory/menu/mod.rs
+index 3faf55dce..715320345 100644
+--- a/steel-core/src/inventory/menu/mod.rs
++++ b/steel-core/src/inventory/menu/mod.rs
+@@ -267,11 +267,19 @@ impl Menu {
+         let return_to_inventory = player.returns_menu_items_to_inventory();
+ 
+         let carried = mem::take(self.behavior.carried_mut());
+-        if !carried.is_empty() {
++        for item in self
++            .kind
++            .finish_edit()
++            .into_iter()
++            .chain(std::iter::once(carried))
++        {
++            if item.is_empty() {
++                continue;
++            }
+             if return_to_inventory {
+-                player.add_item_or_drop(carried, Prediction::ServerOnly);
++                player.add_item_or_drop(item, Prediction::ServerOnly);
+             } else {
+-                let _ = player.drop_item(carried, false, Prediction::ServerOnly);
++                let _ = player.drop_item(item, false, Prediction::ServerOnly);
+             }
+         }
+         self.layout
+@@ -598,6 +606,9 @@ impl Menu {
+             let Some(slot) = self.behavior().slots().get(slot_index) else {
+                 return;
+             };
++            if !stack.is_empty() && !slot.fits_player_inventory(&guard, &stack) {
++                return;
++            }
+             let previous = slot.get_item(&guard).clone();
+             slot.set_by_player(&mut guard, stack, &previous);
+             self.handle_container_changes(&mut guard, player);
+@@ -746,6 +757,11 @@ impl Menu {
+         };
+         let source_item = inventory.get_item(inventory_slot).clone();
+ 
++        if !inventory.can_place_item(inventory_slot, &target_item)
++            || !target_slot.fits_player_inventory(&guard, &source_item)
++        {
++            return;
++        }
+         if source_item.is_empty() && target_item.is_empty() {
+             return;
+         }
+diff --git a/steel-core/src/inventory/slots/crafting_slots.rs b/steel-core/src/inventory/slots/crafting_slots.rs
+index f75bb04bf..56503a733 100644
+--- a/steel-core/src/inventory/slots/crafting_slots.rs
++++ b/steel-core/src/inventory/slots/crafting_slots.rs
+@@ -22,6 +22,7 @@ pub struct CraftingHandler {
+     crafting_container: Shared<CraftingContainer>,
+     result_container: Shared<ResultContainer>,
+     grid_size: usize,
++    pub(crate) wand_only: bool,
+ }
+ 
+ impl CraftingHandler {
+@@ -47,6 +48,7 @@ impl CraftingHandler {
+             crafting_container,
+             result_container,
+             grid_size,
++            wand_only: false,
+         }
+     }
+ 
+@@ -92,7 +94,10 @@ impl ResultHandler for CraftingHandler {
+         // Vanilla `slotChangedCraftingGrid`: a recipe `setRecipeUsed` refuses (an unknown
+         // recipe under `doLimitedCrafting`) gives no result.
+         let world = player.get_world();
+-        let result_stack = match recipe_manager::find_recipe(crafting, &world) {
++        let result_stack = match (!self.wand_only)
++            .then(|| recipe_manager::find_recipe(crafting, &world))
++            .flatten()
++        {
+             None => Self::wand(crafting, player),
+             recipe => recipe
+                 .and_then(|recipe| REGISTRY.recipes.by_key(recipe.key()))
+@@ -119,7 +124,9 @@ impl ResultHandler for CraftingHandler {
+             let crafting = guard
+                 .get_typed::<CraftingContainer>(self.crafting_id())
+                 .expect("crafting container not locked");
+-            recipe_manager::find_recipe(crafting, &player.get_world())
++            (!self.wand_only)
++                .then(|| recipe_manager::find_recipe(crafting, &player.get_world()))
++                .flatten()
+                 .and_then(|recipe| REGISTRY.recipes.by_key(recipe.key()))
+                 .map(|recipe| {
+                     let items: Vec<ItemStack> = (0..crafting.get_container_size())
+@@ -138,19 +145,23 @@ impl ResultHandler for CraftingHandler {
+             let crafting = guard
+                 .get_typed::<CraftingContainer>(self.crafting_id())
+                 .expect("crafting container not locked");
+-            recipe_manager::get_remaining_items(crafting, &player.get_world()).or_else(|| {
+-                let output = Self::wand(crafting, player)?;
+-                let positioned = crafting.as_positioned_input();
+-                // Binding stores the entire input, including a Cleanse milk bucket.
+-                // Returning its empty bucket here would duplicate one on every edit.
+-                let remaining =
+-                    if output.has(steel_registry::data_components::vanilla_components::CONTAINER) {
++            (!self.wand_only)
++                .then(|| recipe_manager::get_remaining_items(crafting, &player.get_world()))
++                .flatten()
++                .or_else(|| {
++                    let output = Self::wand(crafting, player)?;
++                    let positioned = crafting.as_positioned_input();
++                    // Binding stores the entire input, including a Cleanse milk bucket.
++                    // Returning its empty bucket here would duplicate one on every edit.
++                    let remaining = if output
++                        .has(steel_registry::data_components::vanilla_components::CONTAINER)
++                    {
+                         Vec::new()
+                     } else {
+                         recipe_manager::default_remainders(&positioned.input)
+                     };
+-                Some((remaining, positioned))
+-            })
++                    Some((remaining, positioned))
++                })
+         };
+ 
+         let Some((remainders, positioned)) = remainders_and_positioned else {
+diff --git a/steel-core/src/inventory/slots/slot.rs b/steel-core/src/inventory/slots/slot.rs
+index 171854970..6001baaee 100644
+--- a/steel-core/src/inventory/slots/slot.rs
++++ b/steel-core/src/inventory/slots/slot.rs
+@@ -109,6 +109,18 @@ pub trait Slot: ErasedType + Send + Sync {
+         true
+     }
+ 
++    /// Player rune footprints depend on neighboring slots in the locked inventory.
++    fn fits_player_inventory(&self, guard: &ContainerLockGuard, stack: &ItemStack) -> bool {
++        let Some((id, index)) = self.storage().physical_key() else {
++            return true;
++        };
++        guard
++            .get_typed::<crate::player::player_inventory::PlayerInventory>(id)
++            .is_none_or(|inv| {
++                crate::inventory::container::Container::can_place_item(inv, index, stack)
++            })
++    }
++
+     /// Returns true if items can be picked up from this slot.
+     fn may_pickup(&self, _guard: &ContainerLockGuard, _player: &Player) -> bool {
+         true
+@@ -218,7 +230,8 @@ pub trait Slot: ErasedType + Send + Sync {
+         mut input: ItemStack,
+         amount: i32,
+     ) -> ItemStack {
+-        if input.is_empty() || !self.may_place(&input) {
++        if input.is_empty() || !self.may_place(&input) || !self.fits_player_inventory(guard, &input)
++        {
+             return input;
+         }
+ 
+diff --git a/steel-core/src/player/player_inventory/container.rs b/steel-core/src/player/player_inventory/container.rs
+index db47a3e4d..136c8013c 100644
+--- a/steel-core/src/player/player_inventory/container.rs
++++ b/steel-core/src/player/player_inventory/container.rs
+@@ -109,6 +109,9 @@ static EMPTY_ITEM: LazyLock<ItemStack> = LazyLock::new(ItemStack::empty);
+ pub struct InvalidHotbarSlot;
+ 
+ impl Container for PlayerInventory {
++    fn can_place_item(&self, slot: usize, stack: &ItemStack) -> bool {
++        self.fits(slot, stack)
++    }
+     fn items(&self) -> &[ItemStack] {
+         &self.items
+     }
+@@ -190,7 +193,7 @@ impl Container for PlayerInventory {
+                 }
+                 return true;
+             }
+-            if self.items[slot].is_empty() {
++            if self.items[slot].is_empty() && self.fits(slot, stack) {
+                 let to_place = stack.count().min(max_size);
+                 self.items[slot] = stack.split(to_place);
+                 changed = true;
+diff --git a/steel-core/src/player/player_inventory/equipment.rs b/steel-core/src/player/player_inventory/equipment.rs
+index 7010d76c9..eb98a183f 100644
+--- a/steel-core/src/player/player_inventory/equipment.rs
++++ b/steel-core/src/player/player_inventory/equipment.rs
+@@ -181,7 +181,10 @@ impl PlayerInventory {
+     ///
+     /// Returns true when the visible hand contents changed.
+     pub fn swap_hands(&mut self) -> bool {
+-        if ItemStack::matches(self.get_selected_item(), self.get_offhand_item()) {
++        if !self.fits(Self::SLOT_OFFHAND, self.get_selected_item())
++            || !self.fits(self.selected.into(), self.get_offhand_item())
++            || ItemStack::matches(self.get_selected_item(), self.get_offhand_item())
++        {
+             return false;
+         }
+ 
+diff --git a/steel-core/src/player/player_inventory/rune_space.rs b/steel-core/src/player/player_inventory/rune_space.rs
+index 32846a979..ac271c624 100644
+--- a/steel-core/src/player/player_inventory/rune_space.rs
++++ b/steel-core/src/player/player_inventory/rune_space.rs
+@@ -1,7 +1,7 @@
+ //! Only the top-left stack exists. Compute reservations from nearby anchors so
+ //! removals, saves and drops never create phantom items or need a second store.
+ use super::PlayerInventory;
+-use crate::heritage::powers::wand::inventory_slots;
++use crate::heritage::powers::wand::{inventory_slots, is_wand};
+ use steel_registry::item_stack::ItemStack;
+ 
+ impl PlayerInventory {
+@@ -20,6 +20,9 @@ impl PlayerInventory {
+     }
+ 
+     pub(super) fn fits(&self, slot: usize, stack: &ItemStack) -> bool {
++        if slot == Self::SLOT_OFFHAND && is_wand(stack) {
++            return false;
++        }
+         let size = inventory_slots(stack);
+         if slot >= Self::INVENTORY_SIZE {
+             return size == 1;

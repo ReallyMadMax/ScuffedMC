@@ -1,0 +1,1410 @@
+{
+  "Mining": {
+    "practice": "Break naturally generated stone or ore. Ores count five times.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 49,
+        "y": 94,
+        "title": "Stone Song",
+        "icon": "talents/49a3d193a260",
+        "detail": "Tap stone with your pickaxe to hear the direction of a nearby ore vein. The pitch rises as you approach.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 13,
+        "y": 86,
+        "title": "Knock Test",
+        "icon": "talents/b24d9a81c7df",
+        "detail": "Hear hollow spaces behind a wall.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 900,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 49,
+        "y": 86,
+        "title": "Magnet",
+        "icon": "talents/08d23292a24e",
+        "detail": "Drops fly to you from 8 blocks away.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 900,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 87,
+        "y": 86,
+        "title": "Cave Lamp",
+        "icon": "talents/6d845ace1293",
+        "detail": "Place a torch from your hotbar when a tunnel gets dark.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 900,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 10,
+        "y": 78,
+        "title": "Sifter",
+        "icon": "talents/67626e17048d",
+        "detail": "Sift gravel for raw metal fragments.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 2700,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 30,
+        "y": 78,
+        "title": "Coal Chute",
+        "icon": "talents/921d71f500aa",
+        "detail": "Send mined coal straight to a linked furnace.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 2700,
+        "color": "#89afce"
+      },
+      {
+        "id": 6,
+        "x": 50,
+        "y": 78,
+        "title": "Sounding",
+        "icon": "talents/a81d53a00938",
+        "detail": "Tap the floor to measure the drop below it.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 2700,
+        "color": "#89afce"
+      },
+      {
+        "id": 7,
+        "x": 70,
+        "y": 78,
+        "title": "Canary",
+        "icon": "talents/1083757d8622",
+        "detail": "Your pick sings when lava is two blocks ahead.",
+        "tasks": [],
+        "parents": [
+          3
+        ],
+        "any": false,
+        "xp": 2700,
+        "color": "#89afce"
+      },
+      {
+        "id": 8,
+        "x": 90,
+        "y": 78,
+        "title": "Handholds",
+        "icon": "talents/44763f005ada",
+        "detail": "Carve climbable footholds in stone.",
+        "tasks": [],
+        "parents": [
+          3
+        ],
+        "any": false,
+        "xp": 2700,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 10,
+        "y": 62,
+        "title": "Echo Map",
+        "icon": "talents/54f77eb3e188",
+        "detail": "Reveal nearby abandoned mineshaft rails.",
+        "tasks": [],
+        "parents": [
+          27
+        ],
+        "any": false,
+        "xp": 5400,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 32,
+        "y": 62,
+        "title": "Silk Pocket",
+        "icon": "talents/3574513644ec",
+        "detail": "Store one freshly mined block in your pick.",
+        "tasks": [],
+        "parents": [
+          27,
+          28
+        ],
+        "any": true,
+        "xp": 5400,
+        "color": "#89afce"
+      },
+      {
+        "id": 11,
+        "x": 68,
+        "y": 62,
+        "title": "Lava Plug",
+        "icon": "talents/9302ac7b0bb3",
+        "detail": "Automatically patch a breached lava pocket with cobblestone.",
+        "tasks": [],
+        "parents": [
+          28,
+          29
+        ],
+        "any": true,
+        "xp": 5400,
+        "color": "#89afce"
+      },
+      {
+        "id": 12,
+        "x": 90,
+        "y": 62,
+        "title": "Lift",
+        "icon": "talents/5174c15b5e4e",
+        "detail": "Launch a minecart up a vertical shaft.",
+        "tasks": [],
+        "parents": [
+          29
+        ],
+        "any": false,
+        "xp": 5400,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 25,
+        "y": 54,
+        "title": "Fault Line",
+        "icon": "talents/5e408b63f549",
+        "detail": "Sneak while mining to extract the entire connected vein, paying durability for each block.",
+        "tasks": [],
+        "parents": [
+          9,
+          10
+        ],
+        "any": true,
+        "xp": 9000,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 75,
+        "y": 54,
+        "title": "Bore",
+        "icon": "talents/95b2663190c3",
+        "detail": "Mine a 3×3 tunnel. Stop automatically at ore, liquids or player builds.",
+        "tasks": [],
+        "parents": [
+          11,
+          12
+        ],
+        "any": true,
+        "xp": 9000,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 14,
+        "y": 46,
+        "title": "Crystal Lens",
+        "icon": "talents/cc8aa1c70a06",
+        "detail": "Place an amethyst shard in a wall to reveal ore silhouettes within 12 blocks for 10 seconds.",
+        "tasks": [
+          "Find 8 ore types in one underground trip."
+        ],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 14400,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 36,
+        "y": 46,
+        "title": "Surveyor",
+        "icon": "talents/64c7d89724ce",
+        "detail": "Pin three veins on your compass.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 14400,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 64,
+        "y": 46,
+        "title": "Switchyard",
+        "icon": "talents/21806357f6fd",
+        "detail": "Route loaded minecarts to a named chest.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 14400,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 86,
+        "y": 46,
+        "title": "Railwright",
+        "icon": "talents/1fe0d499b524",
+        "detail": "Your bore lays rails from your inventory, lights the tunnel and bridges small gaps.",
+        "tasks": [
+          "Build a continuous 1,000-block minecart route."
+        ],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 14400,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 12,
+        "y": 30,
+        "title": "Geode",
+        "icon": "talents/2d3d6d48688a",
+        "detail": "Crystal scans reveal hidden amethyst clusters.",
+        "tasks": [
+          "Reveal two separate diamond veins with one lens."
+        ],
+        "parents": [
+          30
+        ],
+        "any": false,
+        "xp": 21000,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 38,
+        "y": 30,
+        "title": "Smelter",
+        "icon": "talents/62c8efa6203d",
+        "detail": "Convert a mined vein into ingots by spending coal.",
+        "tasks": [
+          "Extract 32 raw gold in one Fault Line sweep."
+        ],
+        "parents": [
+          30
+        ],
+        "any": false,
+        "xp": 21000,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 62,
+        "y": 30,
+        "title": "Express",
+        "icon": "talents/200bc2692652",
+        "detail": "Minecarts keep their speed uphill.",
+        "tasks": [
+          "Ride a self-built rail across a lava lake."
+        ],
+        "parents": [
+          31
+        ],
+        "any": false,
+        "xp": 21000,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 88,
+        "y": 30,
+        "title": "Tunnel Rat",
+        "icon": "talents/68b3c1fee3a9",
+        "detail": "Crouch to ride through one-block-high tunnels.",
+        "tasks": [
+          "Bore a rail tunnel through three underground biomes."
+        ],
+        "parents": [
+          31
+        ],
+        "any": false,
+        "xp": 21000,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 26,
+        "y": 18,
+        "title": "Heart of Gold",
+        "icon": "talents/1f1c1e1bc050",
+        "detail": "Strike a bell underground to pull up to 128 exposed ore blocks within 32 blocks into your inventory. Fortune applies to every drop. Once per Minecraft day.",
+        "tasks": [
+          "Mine 100 diamond ore without using the lens.",
+          "Recover 32 ancient debris in one Nether expedition."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 30000,
+        "color": "#ffe46e"
+      },
+      {
+        "id": 24,
+        "x": 74,
+        "y": 18,
+        "title": "Deep Roads",
+        "icon": "talents/2a1f84325652",
+        "detail": "Summon a spectral locomotive that bores a 5×5 tunnel up to 256 blocks long, bridges lava and delivers the drops into linked chests. Recharges in 10 minutes.",
+        "tasks": [
+          "Ride 5,000 blocks without leaving a minecart.",
+          "Bore a tunnel between two Nether fortresses."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 30000,
+        "color": "#6de4ea"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "Midas Vein",
+        "icon": "talents/cc306f21b481",
+        "detail": "For 60 seconds a single tap harvests every connected natural ore vein in the chunk, tripling its drops and routing them home.",
+        "tasks": [
+          "Ride a minecart past a block of each ore while carrying a silent bell."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#ffe46e"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "The Underway",
+        "icon": "talents/2a1f84325652",
+        "detail": "Lay a permanent instant-travel link between two of your rail stations, even across dimensions. Maintain up to five links.",
+        "tasks": [
+          "Ride a minecart past a block of each ore while carrying a silent bell."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#6de4ea"
+      },
+      {
+        "id": 27,
+        "x": 16,
+        "y": 70,
+        "title": "Ore Cart",
+        "icon": "talents/1656f25bee1f",
+        "detail": "Link your pick to a minecart chest. Ore drops jump directly into the cart.",
+        "tasks": [],
+        "parents": [
+          4,
+          5
+        ],
+        "any": true,
+        "xp": 5400,
+        "color": "#89afce"
+      },
+      {
+        "id": 28,
+        "x": 50,
+        "y": 70,
+        "title": "Test Shaft",
+        "icon": "talents/331fac7a8d82",
+        "detail": "Send a pulse straight down to locate the next cave floor and warn of any lava.",
+        "tasks": [],
+        "parents": [
+          5,
+          6,
+          7
+        ],
+        "any": true,
+        "xp": 5400,
+        "color": "#89afce"
+      },
+      {
+        "id": 29,
+        "x": 84,
+        "y": 70,
+        "title": "Pitons",
+        "icon": "talents/ec035c831ec9",
+        "detail": "Hammer in a climbing anchor that any player can use to rappel down a shaft.",
+        "tasks": [],
+        "parents": [
+          7,
+          8
+        ],
+        "any": true,
+        "xp": 5400,
+        "color": "#89afce"
+      },
+      {
+        "id": 30,
+        "x": 25,
+        "y": 38,
+        "title": "Prism",
+        "icon": "talents/c04db0514afd",
+        "detail": "Focus your lens through a crystal to see a vein’s size before breaking the first block.",
+        "tasks": [],
+        "parents": [
+          15,
+          16
+        ],
+        "any": false,
+        "xp": 14400,
+        "color": "#89afce"
+      },
+      {
+        "id": 31,
+        "x": 75,
+        "y": 38,
+        "title": "Junction",
+        "icon": "talents/8062b9d94e19",
+        "detail": "Place a sign on a rail fork to direct your bore toward a named station.",
+        "tasks": [],
+        "parents": [
+          17,
+          18
+        ],
+        "any": false,
+        "xp": 14400,
+        "color": "#89afce"
+      }
+    ]
+  },
+  "Survival": {
+    "practice": "Travel through new chunks on foot, cook meals or survive a night outdoors.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 74,
+        "y": 94,
+        "title": "Bedroll",
+        "icon": "talents/921d71f500aa",
+        "detail": "Pack a campfire into a portable campsite. Place it to pitch a tent with a cooking pot and a bed.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 42,
+        "y": 84.45714285714286,
+        "title": "Flint Kit",
+        "icon": "talents/64c84a31b63d",
+        "detail": "Light a campfire in the rain.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 135,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 82,
+        "y": 83.25714285714287,
+        "title": "Waymark",
+        "icon": "talents/8062b9d94e19",
+        "detail": "Mark a return route on your compass.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 135,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 55,
+        "y": 75.46428571428572,
+        "title": "Scavenger",
+        "icon": "talents/506ee0bd220e",
+        "detail": "Break tall grass to uncover edible roots.",
+        "tasks": [],
+        "parents": [
+          1,
+          2
+        ],
+        "any": true,
+        "xp": 405,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 18,
+        "y": 74.11428571428573,
+        "title": "Smoke Signal",
+        "icon": "talents/9302ac7b0bb3",
+        "detail": "Your camp emits a beacon visible beyond the treeline.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 405,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 11,
+        "y": 64.62142857142857,
+        "title": "Hot Pot",
+        "icon": "talents/df1a7bf62c12",
+        "detail": "Cook a meal for four in one cauldron.",
+        "tasks": [],
+        "parents": [
+          4
+        ],
+        "any": false,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 6,
+        "x": 87,
+        "y": 73.86428571428573,
+        "title": "Star Chart",
+        "icon": "talents/2d3d6d48688a",
+        "detail": "Read your coordinates from the night sky.",
+        "tasks": [],
+        "parents": [
+          2
+        ],
+        "any": false,
+        "xp": 405,
+        "color": "#89afce"
+      },
+      {
+        "id": 8,
+        "x": 86,
+        "y": 64.77142857142857,
+        "title": "Vault",
+        "icon": "talents/b3145fa3d25b",
+        "detail": "Sprint over fences without stopping.",
+        "tasks": [],
+        "parents": [
+          6
+        ],
+        "any": false,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 35,
+        "y": 65.82142857142857,
+        "title": "Pantry",
+        "icon": "talents/ae2ce81982e9",
+        "detail": "Retrieve a meal from a linked campsite.",
+        "tasks": [],
+        "parents": [
+          4,
+          3
+        ],
+        "any": true,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 62,
+        "y": 65.97142857142858,
+        "title": "Trail Mix",
+        "icon": "talents/2ce5b705b5d2",
+        "detail": "Combine three foods into a ration that grants their effects.",
+        "tasks": [],
+        "parents": [
+          3
+        ],
+        "any": false,
+        "xp": 810,
+        "color": "#89afce"
+      },
+      {
+        "id": 11,
+        "x": 63,
+        "y": 47.63571428571429,
+        "title": "Rope Swing",
+        "icon": "talents/08d23292a24e",
+        "detail": "Swing from a hanging vine to clear gaps.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 12,
+        "x": 86,
+        "y": 46.485714285714295,
+        "title": "Safe Landing",
+        "icon": "talents/2913f961d73d",
+        "detail": "Deploy a hay bale beneath you during a long fall.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 22,
+        "y": 57.42857142857143,
+        "title": "Hearth",
+        "icon": "talents/d5af178121c1",
+        "detail": "Meals shared at your camp grant an extra row of temporary hearts until sunrise.",
+        "tasks": [],
+        "parents": [
+          5,
+          9
+        ],
+        "any": false,
+        "xp": 1350,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 78,
+        "y": 57.42857142857143,
+        "title": "Trailblazer",
+        "icon": "talents/41cadec8a884",
+        "detail": "Sprint off a ledge to leave a temporary leaf bridge your party can follow.",
+        "tasks": [],
+        "parents": [
+          10,
+          8
+        ],
+        "any": true,
+        "xp": 1350,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 12,
+        "y": 46.38571428571429,
+        "title": "Caravan",
+        "icon": "talents/49d89d2471e8",
+        "detail": "Pack your entire campsite into a llama caravan, including its chests and crafting stations.",
+        "tasks": [
+          "Cook 12 distinct meals in 6 biomes."
+        ],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 38,
+        "y": 47.68571428571429,
+        "title": "Camp Host",
+        "icon": "talents/bd3b79a67949",
+        "detail": "Let allies set a temporary return point at your tent.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 61,
+        "y": 38.59285714285715,
+        "title": "Tailwind",
+        "icon": "talents/925ef3aa11ee",
+        "detail": "A leaf bridge gives followers a burst of speed.",
+        "tasks": [],
+        "parents": [
+          11
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 87,
+        "y": 37.292857142857144,
+        "title": "Windrunner",
+        "icon": "talents/cc8aa1c70a06",
+        "detail": "Chain wall jumps and double jumps. Landing on leaves resets every jump.",
+        "tasks": [
+          "Cross a ravine at least 30 blocks wide without placing blocks."
+        ],
+        "parents": [
+          12
+        ],
+        "any": false,
+        "xp": 2160,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 15,
+        "y": 37.392857142857146,
+        "title": "Pack Train",
+        "icon": "talents/960138f71fe7",
+        "detail": "Summon straggling caravan animals to your camp.",
+        "tasks": [
+          "Lead three loaded llamas through a Nether portal and back."
+        ],
+        "parents": [
+          15
+        ],
+        "any": false,
+        "xp": 3150,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 35,
+        "y": 38.392857142857146,
+        "title": "Night Watch",
+        "icon": "talents/a81d53a00938",
+        "detail": "A campfire warns you when mobs approach.",
+        "tasks": [
+          "Feed six different travelers at the same camp."
+        ],
+        "parents": [
+          16
+        ],
+        "any": false,
+        "xp": 3150,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 66,
+        "y": 29.2,
+        "title": "Springboard",
+        "icon": "talents/6e5c6c6f4d80",
+        "detail": "Launch yourself from a wall twice in succession.",
+        "tasks": [
+          "Chain five wall jumps across a ravine without landing."
+        ],
+        "parents": [
+          17
+        ],
+        "any": false,
+        "xp": 3150,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 86,
+        "y": 28.2,
+        "title": "Cloudstep",
+        "icon": "talents/28d4deb6f19d",
+        "detail": "Land on a temporary platform after gliding.",
+        "tasks": [
+          "Cross a 60-block gap using only jumps and leaf bridges."
+        ],
+        "parents": [
+          17,
+          18
+        ],
+        "any": true,
+        "xp": 3150,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 25,
+        "y": 18,
+        "title": "Homeward",
+        "icon": "talents/9749190526fb",
+        "detail": "Open a two-way campfire portal to your home for 60 seconds. Bring your party, mounts and cargo across dimensions. Once per Minecraft day.",
+        "tasks": [
+          "Camp in all three dimensions.",
+          "Lead a loaded llama caravan 3,000 blocks without losing a llama."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 4500,
+        "color": "#ff8171"
+      },
+      {
+        "id": 24,
+        "x": 83,
+        "y": 18,
+        "title": "Skybound",
+        "icon": "talents/1560ff683804",
+        "detail": "Run on air for 60 seconds. Every step leaves a cloud platform that allies can use for 15 seconds. Recharges in 5 minutes.",
+        "tasks": [
+          "Reach build height from sea level without flying.",
+          "Visit 30 distinct biomes on foot."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 4500,
+        "color": "#9bcfff"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "Wandering Inn",
+        "icon": "talents/5f128aba8c4e",
+        "detail": "Unfold a pocket dimension for your party with safe beds, storage and doors back to every registered camp. It lasts until the next dawn.",
+        "tasks": [
+          "Light the same campfire under the open sky in all three dimensions."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#ff8171"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "King of Clouds",
+        "icon": "talents/af2be6f5e84e",
+        "detail": "Lift your party onto a steerable island of clouds for five minutes. Fly it through storms and carry builds and mounts along.",
+        "tasks": [
+          "Light the same campfire under the open sky in all three dimensions."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#9bcfff"
+      }
+    ]
+  },
+  "Enchanting": {
+    "practice": "Enchant gear, combine books or reclaim enchantments. Higher tiers grant more progress.",
+    "nodes": [
+      {
+        "id": 0,
+        "x": 50,
+        "y": 94,
+        "title": "Read Runes",
+        "icon": "talents/54f77eb3e188",
+        "detail": "Reveal every enchantment in a table offer. Sneak to pin one offer while you enchant another item.",
+        "tasks": [],
+        "parents": [],
+        "any": false,
+        "xp": 0,
+        "color": "#89afce"
+      },
+      {
+        "id": 1,
+        "x": 17,
+        "y": 87.32,
+        "title": "Ink Well",
+        "icon": "talents/165e043b9a88",
+        "detail": "Extract XP from an unwanted enchanted book.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 54,
+        "color": "#89afce"
+      },
+      {
+        "id": 2,
+        "x": 50,
+        "y": 86,
+        "title": "Glossary",
+        "icon": "talents/91fb894c420f",
+        "detail": "Identify a curse before trading for a book.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 54,
+        "color": "#89afce"
+      },
+      {
+        "id": 3,
+        "x": 83,
+        "y": 87.32,
+        "title": "Catalyst",
+        "icon": "talents/1f613eb416b9",
+        "detail": "Use amethyst to reroll one table offer.",
+        "tasks": [],
+        "parents": [
+          0
+        ],
+        "any": false,
+        "xp": 54,
+        "color": "#89afce"
+      },
+      {
+        "id": 4,
+        "x": 12,
+        "y": 79.52,
+        "title": "Footnote",
+        "icon": "talents/28d4deb6f19d",
+        "detail": "Name enchanted gear without spending levels.",
+        "tasks": [],
+        "parents": [
+          1
+        ],
+        "any": false,
+        "xp": 162,
+        "color": "#89afce"
+      },
+      {
+        "id": 5,
+        "x": 34,
+        "y": 78.64,
+        "title": "Index",
+        "icon": "talents/3b1347c4e90e",
+        "detail": "Search a nearby library by enchantment.",
+        "tasks": [],
+        "parents": [
+          1,
+          2
+        ],
+        "any": false,
+        "xp": 162,
+        "color": "#89afce"
+      },
+      {
+        "id": 6,
+        "x": 66,
+        "y": 78.64,
+        "title": "Binding",
+        "icon": "talents/b5be2d14d872",
+        "detail": "Merge two identical books in a lectern.",
+        "tasks": [],
+        "parents": [
+          2,
+          3
+        ],
+        "any": false,
+        "xp": 162,
+        "color": "#89afce"
+      },
+      {
+        "id": 7,
+        "x": 88,
+        "y": 79.52,
+        "title": "Arc Lamp",
+        "icon": "talents/8dd0e5f2dfb2",
+        "detail": "Charge a lamp with XP to power your table.",
+        "tasks": [],
+        "parents": [
+          3
+        ],
+        "any": false,
+        "xp": 162,
+        "color": "#89afce"
+      },
+      {
+        "id": 9,
+        "x": 13,
+        "y": 63.48,
+        "title": "Palimpsest",
+        "icon": "talents/2d3d6d48688a",
+        "detail": "Replace a curse with a random beneficial enchantment.",
+        "tasks": [],
+        "parents": [
+          4
+        ],
+        "any": false,
+        "xp": 324,
+        "color": "#89afce"
+      },
+      {
+        "id": 10,
+        "x": 36,
+        "y": 62.56,
+        "title": "Folio",
+        "icon": "talents/2913f961d73d",
+        "detail": "Store nine enchanted books in one catalog.",
+        "tasks": [],
+        "parents": [
+          27
+        ],
+        "any": false,
+        "xp": 324,
+        "color": "#89afce"
+      },
+      {
+        "id": 11,
+        "x": 64,
+        "y": 62.56,
+        "title": "Conduit",
+        "icon": "talents/b01666b69c69",
+        "detail": "Transfer levels between two willing players.",
+        "tasks": [],
+        "parents": [
+          27
+        ],
+        "any": false,
+        "xp": 324,
+        "color": "#89afce"
+      },
+      {
+        "id": 12,
+        "x": 87,
+        "y": 63.48,
+        "title": "Seal",
+        "icon": "talents/bcf154146085",
+        "detail": "Protect one enchantment when using a grindstone.",
+        "tasks": [],
+        "parents": [
+          7
+        ],
+        "any": false,
+        "xp": 324,
+        "color": "#89afce"
+      },
+      {
+        "id": 13,
+        "x": 32,
+        "y": 54,
+        "title": "Bookbinder",
+        "icon": "talents/384c3e0ee1bc",
+        "detail": "Lift a chosen enchantment off an item and seal it into a blank book. The item survives.",
+        "tasks": [],
+        "parents": [
+          9,
+          10
+        ],
+        "any": false,
+        "xp": 540,
+        "color": "#89afce"
+      },
+      {
+        "id": 14,
+        "x": 68,
+        "y": 54,
+        "title": "Runesmith",
+        "icon": "talents/8ae3880e1d85",
+        "detail": "Socket a tool with a second enchantment loadout. Sneak and swap hands to change it.",
+        "tasks": [],
+        "parents": [
+          11,
+          12
+        ],
+        "any": false,
+        "xp": 540,
+        "color": "#89afce"
+      },
+      {
+        "id": 15,
+        "x": 12,
+        "y": 47.52,
+        "title": "Marginalia",
+        "icon": "talents/d5af178121c1",
+        "detail": "Bind an extra enchantment to your Heritage Item. Swap it at a lectern without paying levels.",
+        "tasks": [
+          "Collect 20 different enchantments in one library."
+        ],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 864,
+        "color": "#89afce"
+      },
+      {
+        "id": 16,
+        "x": 34,
+        "y": 46.64,
+        "title": "Ex Libris",
+        "icon": "talents/d45dcceafd3f",
+        "detail": "Recall a dropped enchanted book to its shelf.",
+        "tasks": [],
+        "parents": [
+          13
+        ],
+        "any": false,
+        "xp": 864,
+        "color": "#89afce"
+      },
+      {
+        "id": 17,
+        "x": 66,
+        "y": 46.64,
+        "title": "Hot Swap",
+        "icon": "talents/5682de87ab21",
+        "detail": "Switch tool loadouts automatically when you start mining.",
+        "tasks": [],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 864,
+        "color": "#89afce"
+      },
+      {
+        "id": 18,
+        "x": 88,
+        "y": 47.52,
+        "title": "Resonance",
+        "icon": "talents/08d23292a24e",
+        "detail": "Gear that shares an enchantment with your held tool grants one extra level to that enchantment.",
+        "tasks": [
+          "Equip 4 pieces of gear sharing the same maximum-level enchantment."
+        ],
+        "parents": [
+          14
+        ],
+        "any": false,
+        "xp": 864,
+        "color": "#89afce"
+      },
+      {
+        "id": 19,
+        "x": 12,
+        "y": 31.52,
+        "title": "Appendix",
+        "icon": "talents/9196249497e2",
+        "detail": "Store an extra passive effect in a lectern.",
+        "tasks": [
+          "Bind a max-rank enchantment to your Heritage Item."
+        ],
+        "parents": [
+          28
+        ],
+        "any": false,
+        "xp": 1260,
+        "color": "#89afce"
+      },
+      {
+        "id": 20,
+        "x": 34,
+        "y": 30.64,
+        "title": "Illumination",
+        "icon": "talents/4581018b98a9",
+        "detail": "Read your library remotely through a held book.",
+        "tasks": [
+          "Shelve 24 distinct enchantments around one lectern."
+        ],
+        "parents": [
+          28
+        ],
+        "any": false,
+        "xp": 1260,
+        "color": "#89afce"
+      },
+      {
+        "id": 21,
+        "x": 66,
+        "y": 30.64,
+        "title": "Amplifier",
+        "icon": "talents/93dd59960fde",
+        "detail": "Resonance also affects your offhand.",
+        "tasks": [
+          "Trigger Resonance on three separate tools in one expedition."
+        ],
+        "parents": [
+          29
+        ],
+        "any": false,
+        "xp": 1260,
+        "color": "#89afce"
+      },
+      {
+        "id": 22,
+        "x": 88,
+        "y": 31.52,
+        "title": "Feedback",
+        "icon": "talents/921d71f500aa",
+        "detail": "A broken enchanted tool releases its remaining XP.",
+        "tasks": [
+          "Use two loadouts on one tool in each dimension."
+        ],
+        "parents": [
+          29
+        ],
+        "any": false,
+        "xp": 1260,
+        "color": "#89afce"
+      },
+      {
+        "id": 23,
+        "x": 29,
+        "y": 18,
+        "title": "Forbidden Page",
+        "icon": "talents/dc3bc1da16b7",
+        "detail": "Bind one pair of normally incompatible enchantments to your Heritage Item. Switch the pair at an enchanting table for a Nether Star.",
+        "tasks": [
+          "Collect every protection enchantment at maximum rank.",
+          "Sacrifice a full set of enchanted netherite armor."
+        ],
+        "parents": [
+          19,
+          20
+        ],
+        "any": false,
+        "xp": 1800,
+        "color": "#e39bff"
+      },
+      {
+        "id": 24,
+        "x": 71,
+        "y": 18,
+        "title": "Overchannel",
+        "icon": "talents/7bfe3b9691fb",
+        "detail": "Double every enchantment level on your equipped gear for 45 seconds. Each activation consumes 10 XP levels. Recharges in 5 minutes.",
+        "tasks": [
+          "Spend 100 levels at an anvil without breaking it.",
+          "Defeat the dragon wearing only enchanted gold armor."
+        ],
+        "parents": [
+          21,
+          22
+        ],
+        "any": false,
+        "xp": 1800,
+        "color": "#93edff"
+      },
+      {
+        "id": 25,
+        "x": 24,
+        "y": 6.8,
+        "title": "Worldscript",
+        "icon": "talents/6911652c0065",
+        "detail": "Write one forbidden enchantment combination into every party member’s equipped gear until the next sunrise.",
+        "tasks": [
+          "Read a blank book at a lectern surrounded by four active beacons."
+        ],
+        "parents": [
+          23
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#e39bff"
+      },
+      {
+        "id": 26,
+        "x": 76,
+        "y": 6.8,
+        "title": "Arcane Flood",
+        "icon": "talents/0263b5502782",
+        "detail": "Triple all party enchantments for 90 seconds. During the surge tools never lose durability and bows consume no arrows.",
+        "tasks": [
+          "Read a blank book at a lectern surrounded by four active beacons."
+        ],
+        "parents": [
+          24
+        ],
+        "any": false,
+        "xp": 0,
+        "color": "#93edff"
+      },
+      {
+        "id": 27,
+        "x": 50,
+        "y": 70,
+        "title": "Cipher",
+        "icon": "talents/b1e8389ca437",
+        "detail": "Spend a lapis shard to translate one rune on a book and reveal its next upgrade.",
+        "tasks": [],
+        "parents": [
+          5,
+          6
+        ],
+        "any": true,
+        "xp": 324,
+        "color": "#89afce"
+      },
+      {
+        "id": 28,
+        "x": 22,
+        "y": 39.12,
+        "title": "Errata",
+        "icon": "talents/54f77eb3e188",
+        "detail": "Undo your most recent book binding at a lectern before using the item.",
+        "tasks": [],
+        "parents": [
+          15,
+          16
+        ],
+        "any": false,
+        "xp": 864,
+        "color": "#89afce"
+      },
+      {
+        "id": 29,
+        "x": 78,
+        "y": 39.12,
+        "title": "Capacitor",
+        "icon": "talents/850404dde561",
+        "detail": "Bank the next Resonance pulse in a crystal and release it during a tool swap.",
+        "tasks": [],
+        "parents": [
+          17,
+          18
+        ],
+        "any": false,
+        "xp": 864,
+        "color": "#89afce"
+      }
+    ]
+  }
+}

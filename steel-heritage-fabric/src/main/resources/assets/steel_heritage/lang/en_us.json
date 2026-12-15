@@ -1,0 +1,16 @@
+{
+  "block.steel_heritage.wand_crafting_bench": "Wand Crafting Bench",
+  "key.ancestry.tree": "Ancestry skill tree",
+  "key.ancestry.cast": "Cast selected Ancestry skill",
+  "key.ancestry.wand": "Cast held wand",
+  "subtitle.ancestry.cast": "Talent stirs",
+  "subtitle.ancestry.wand_launch": "Spell released",
+  "subtitle.ancestry.wand_impact": "Spell hits",
+  "subtitle.ancestry.major": "Major talent surges",
+  "subtitle.ancestry.crown": "Crown talent erupts",
+  "subtitle.ancestry.guard_absorb": "Barrier absorbs hit",
+  "subtitle.ancestry.guard_fracture": "Barrier cracks",
+  "subtitle.ancestry.guard_shatter": "Barrier shatters",
+  "subtitle.ancestry.guard_ironclad": "Armor locks and rumbles",
+  "subtitle.ancestry.guard_reflect": "Magic rebounds"
+}

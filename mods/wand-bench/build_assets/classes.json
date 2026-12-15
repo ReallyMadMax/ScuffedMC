@@ -1,0 +1,20 @@
+{
+  "blocks": [
+    {
+      "name": "steel_heritage:wand_crafting_bench",
+      "class": "BenchBlock",
+      "java_class": "steel.heritage.WandBench$BenchBlock",
+      "vanilla_class": "HorizontalDirectionalBlock"
+    }
+  ],
+  "items": [
+    {
+      "name": "steel_heritage:wand_crafting_bench",
+      "class": "BlockItem",
+      "java_class": "net.minecraft.world.item.BlockItem",
+      "vanilla_class": "BlockItem",
+      "block": "steel_heritage:wand_crafting_bench"
+    }
+  ],
+  "entities": []
+}

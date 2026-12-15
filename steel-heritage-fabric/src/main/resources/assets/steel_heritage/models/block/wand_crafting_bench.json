@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "steel_heritage:block/wand_bench_side",
+    "up": "steel_heritage:block/wand_bench_top",
+    "down": "steel_heritage:block/wand_bench_bottom",
+    "north": "steel_heritage:block/wand_bench_front",
+    "south": "steel_heritage:block/wand_bench_back",
+    "east": "steel_heritage:block/wand_bench_side",
+    "west": "steel_heritage:block/wand_bench_side"
+  }
+}

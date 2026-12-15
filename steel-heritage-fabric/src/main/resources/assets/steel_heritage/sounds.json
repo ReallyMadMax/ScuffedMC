@@ -1,0 +1,1128 @@
+{
+  "cast.archer_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/archer_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.archer_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/archer_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.archer_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/archer_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.archer_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/archer_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.archer_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/archer_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.fighter_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/fighter_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.fighter_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/fighter_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.fighter_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/fighter_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.fighter_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/fighter_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.fighter_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/fighter_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.mage_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mage_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.mage_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mage_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.mage_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mage_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.mage_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mage_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.mage_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mage_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.assassin_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/assassin_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.assassin_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/assassin_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.assassin_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/assassin_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.assassin_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/assassin_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.assassin_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/assassin_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.cleric_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/cleric_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.cleric_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/cleric_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.cleric_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/cleric_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.cleric_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/cleric_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.cleric_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/cleric_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.paladin_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/paladin_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.paladin_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/paladin_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.paladin_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/paladin_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.paladin_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/paladin_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.paladin_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/paladin_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.druid_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/druid_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.druid_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/druid_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.druid_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/druid_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.druid_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/druid_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.druid_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/druid_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.bard_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/bard_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.bard_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/bard_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.bard_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/bard_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.bard_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/bard_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.bard_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/bard_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.mining_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mining_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.mining_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mining_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.mining_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mining_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.mining_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mining_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.mining_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/mining_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.survival_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/survival_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.survival_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/survival_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.survival_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/survival_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.survival_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/survival_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.survival_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/survival_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.enchanting_crown": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/enchanting_crown",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.enchanting_crown_alt": {
+    "subtitle": "subtitle.ancestry.crown",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/enchanting_crown_alt",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "cast.enchanting_major": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/enchanting_major",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.enchanting_major_alt": {
+    "subtitle": "subtitle.ancestry.major",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/enchanting_major_alt",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.enchanting_cast": {
+    "subtitle": "subtitle.ancestry.cast",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/enchanting_cast",
+        "attenuation_distance": 24
+      }
+    ]
+  },
+  "cast.guard_absorb": {
+    "subtitle": "subtitle.ancestry.guard_absorb",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/guard_absorb",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.guard_fracture": {
+    "subtitle": "subtitle.ancestry.guard_fracture",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/guard_fracture",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.guard_shatter": {
+    "subtitle": "subtitle.ancestry.guard_shatter",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/guard_shatter",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.guard_ironclad": {
+    "subtitle": "subtitle.ancestry.guard_ironclad",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/guard_ironclad",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "cast.guard_reflect": {
+    "subtitle": "subtitle.ancestry.guard_reflect",
+    "sounds": [
+      {
+        "name": "steel_heritage:cast/guard_reflect",
+        "attenuation_distance": 36
+      }
+    ]
+  },
+  "wand.launch.fire": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_fire_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_fire_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_fire_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.ice": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_ice_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_ice_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_ice_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.earth": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_earth_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_earth_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_earth_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.lightning": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_lightning_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_lightning_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_lightning_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.cosmic": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_cosmic_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_cosmic_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_cosmic_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.void": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_void_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_void_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_void_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.dark": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_dark_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_dark_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_dark_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.light": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_light_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_light_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_light_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.divine": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_divine_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_divine_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_divine_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.water": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_water_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_water_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_water_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.air": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_air_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_air_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_air_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.nature": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_nature_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_nature_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_nature_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.launch.venom": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/launch_venom_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_venom_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/launch_venom_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_launch"
+  },
+  "wand.impact.fire": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_fire_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_fire_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_fire_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.ice": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_ice_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_ice_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_ice_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.earth": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_earth_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_earth_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_earth_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.lightning": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_lightning_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_lightning_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_lightning_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.cosmic": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_cosmic_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_cosmic_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_cosmic_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.void": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_void_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_void_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_void_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.dark": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_dark_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_dark_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_dark_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.light": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_light_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_light_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_light_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.divine": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_divine_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_divine_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_divine_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.water": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_water_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_water_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_water_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.air": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_air_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_air_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_air_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.nature": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_nature_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_nature_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_nature_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.impact.venom": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/impact_venom_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_venom_1",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/impact_venom_2",
+        "attenuation_distance": 48
+      }
+    ],
+    "subtitle": "subtitle.ancestry.wand_impact"
+  },
+  "wand.accent.bounce": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_bounce_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_bounce_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.pierce": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_pierce_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_pierce_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.split": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_split_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_split_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.relay": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_relay_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_relay_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.echo": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_echo_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_echo_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.power": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_power_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_power_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.summon": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_summon_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_summon_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.mend": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_mend_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_mend_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.ward": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_ward_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_ward_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.build": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_build_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_build_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.trap": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_trap_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_trap_1",
+        "attenuation_distance": 48
+      }
+    ]
+  },
+  "wand.accent.surge": {
+    "sounds": [
+      {
+        "name": "steel_heritage:wand/accent_surge_0",
+        "attenuation_distance": 48
+      },
+      {
+        "name": "steel_heritage:wand/accent_surge_1",
+        "attenuation_distance": 48
+      }
+    ]
+  }
+}
