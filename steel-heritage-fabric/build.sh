@@ -23,4 +23,4 @@ java -cp "build/tools:build/classes:src/main/resources:$cp_game" AnimateRunes "s
 java -cp build/tools BakeRarity "build/classes/$gui/rarity_layers.png"
 java -cp "build/tools:build/classes:src/main/resources:$cp_game" BakeWands build/classes/assets/steel_heritage
 java tools/BakeBench.java concepts/wand-bench.jpeg build/classes/assets/steel_heritage
-jar --create --file build/ancestry-0.1.7+26.3.jar -C build/classes . -C src/main/resources .
+jar --create --file build/ancestry-0.1.8+26.3.jar -C build/classes . -C src/main/resources .

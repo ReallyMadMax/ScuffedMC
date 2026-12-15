@@ -353,10 +353,12 @@ fn spell_targets(w: &World, caster: &Player, at: DVec3, radius: f64) -> Vec<Arc<
     targets
 }
 
+// Collision and targeting are independent of health loss. Player::hurt
+// still enforces Creative immunity after guards and contact are resolved.
 fn opponents(caster: &Player, target: &Player) -> bool {
     caster.uuid() != target.uuid()
+        && !target.is_spectator()
         && !caster.is_allied_to(target)
-        && !target.abilities.lock().invulnerable
         && caster.can_harm_player(target)
 }
 

@@ -5,7 +5,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.level.BlockAndLightGetter;
-import net.minecraft.world.level.lighting.LevelLightEngine;
+import net.minecraft.world.level.Level;
 
 /** Visual darkness only. Never edit world lighting or replace light-emitting blocks. */
 public final class DarkFields {
@@ -19,22 +19,21 @@ public final class DarkFields {
         }
     }
     // Workers only see immutable snapshots while rebuilding terrain.
-    private record Snapshot(LevelLightEngine engine, Field[] fields) {}
+    private record Snapshot(ClientLevel world, Field[] fields) {}
     private static final ArrayList<Field> active=new ArrayList<>();
     private static volatile Snapshot visible;
-    private static LevelLightEngine engine;
+    private static ClientLevel world;
     private static long now;
 
     private static void publish(){
-        visible=active.isEmpty()?null:new Snapshot(engine,active.toArray(Field[]::new));
+        visible=active.isEmpty()?null:new Snapshot(world,active.toArray(Field[]::new));
     }
 
     static void tick(ClientLevel level,long tick){
         now=tick;
-        var current=level==null?null:level.getLightEngine();
-        if(current!=engine){
+        if(level!=world){
             active.clear();
-            engine=current;
+            world=level;
             visible=null;
         }
         // Publish all changes before scheduling section rebuilds, including overlapping casts.
@@ -101,7 +100,9 @@ public final class DarkFields {
 
     public static int shade(BlockAndLightGetter view,BlockPos pos,int packed){
         Snapshot snap=visible;
-        if(snap==null || packed==0 || view.getLightEngine()!=snap.engine)return packed;
+        // Sodium's LevelSlice deliberately throws from getLightEngine(). Terrain
+        // workers already have packed light, so only check identity for real levels.
+        if(snap==null || packed==0 || (view instanceof Level && view!=snap.world))return packed;
         double scale=1;
         for(Field field:snap.fields){
             if(field.radius==0)continue;

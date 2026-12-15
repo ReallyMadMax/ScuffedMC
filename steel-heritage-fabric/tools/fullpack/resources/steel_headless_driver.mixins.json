@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "steelheadless.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["MinecraftMixin","ProbeMixin","SoundProbe","LocalProbe"],
+  "injectors": { "defaultRequire": 1 }
+}

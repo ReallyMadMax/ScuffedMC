@@ -595,7 +595,7 @@ index a432aa15d..fdaab2676 100644
      }
  }
 diff --git a/steel-core/src/heritage/powers/wand/mod.rs b/steel-core/src/heritage/powers/wand/mod.rs
-index 665db0aff..a5b231bce 100644
+index 665db0aff..e827209ab 100644
 --- a/steel-core/src/heritage/powers/wand/mod.rs
 +++ b/steel-core/src/heritage/powers/wand/mod.rs
 @@ -12,8 +12,8 @@ use super::{
@@ -830,7 +830,7 @@ index 665db0aff..a5b231bce 100644
          self.update(now);
          // Effects may trigger another ability. Never hold the queue lock across world calls.
          let mut bolts = std::mem::take(&mut *self.flight.lock());
-@@ -192,16 +315,42 @@ impl Wands {
+@@ -192,22 +315,50 @@ impl Wands {
              return;
          }
          let mut children = Vec::new();
@@ -876,8 +876,17 @@ index 665db0aff..a5b231bce 100644
 +    targets
  }
  
++// Collision and targeting are independent of health loss. Player::hurt
++// still enforces Creative immunity after guards and contact are resolved.
  fn opponents(caster: &Player, target: &Player) -> bool {
-@@ -215,7 +364,58 @@ fn visible(w: &World, a: DVec3, b: DVec3) -> bool {
+     caster.uuid() != target.uuid()
++        && !target.is_spectator()
+         && !caster.is_allied_to(target)
+-        && !target.abilities.lock().invulnerable
+         && caster.can_harm_player(target)
+ }
+ 
+@@ -215,7 +366,58 @@ fn visible(w: &World, a: DVec3, b: DVec3) -> bool {
      w.clip(a, b, ClipBlockShape::Collider, ClipFluid::None).miss
  }
  
@@ -936,7 +945,7 @@ index 665db0aff..a5b231bce 100644
      fn advance(&mut self, now: u64, children: &mut Vec<Bolt>, book: &Wands) -> bool {
          let (Some(p), Some(w)) = (self.caster.upgrade(), self.world.upgrade()) else {
              return false;
-@@ -230,36 +430,65 @@ impl Bolt {
+@@ -230,36 +432,65 @@ impl Bolt {
              return false;
          }
          let s = &self.spell;
@@ -1019,7 +1028,7 @@ index 665db0aff..a5b231bce 100644
          let start = self.pos;
          // Fast bolts can cross the entire seek radius in a single tick.
          let seek_range = SEEK_RADIUS * s.factor(Rune::Homing, Rune::Reach);
-@@ -283,7 +512,20 @@ impl Bolt {
+@@ -283,7 +514,20 @@ impl Bolt {
              spell_targets(&w, &p, start, scan)
          };
          targets.retain(|target| !self.visited.contains(&target.id()));
@@ -1041,7 +1050,7 @@ index 665db0aff..a5b231bce 100644
              for target in &targets {
                  let center = target.bounding_box().center();
                  if center.distance_squared(start) > seek_range * seek_range {
-@@ -296,11 +538,26 @@ impl Bolt {
+@@ -296,11 +540,26 @@ impl Bolt {
                  }
              }
          }
@@ -1071,7 +1080,7 @@ index 665db0aff..a5b231bce 100644
          let mut stop = wall.location;
          let mut contact = None;
          // Keep the phase of trail markings continuous across turns and reflections.
-@@ -308,8 +565,13 @@ impl Bolt {
+@@ -308,8 +567,13 @@ impl Bolt {
              Stage::Spark => SPARK_RANGE * s.factor(Rune::Split, Rune::Reach),
              _ => s.range(),
          } - self.left;
@@ -1086,7 +1095,7 @@ index 665db0aff..a5b231bce 100644
              if barrage::crosses(bounds, start, stop) && visible(&w, start, bounds.center()) {
                  let along = (bounds.center() - start)
                      .dot(self.dir)
-@@ -321,59 +583,130 @@ impl Bolt {
+@@ -321,59 +585,130 @@ impl Bolt {
          for target in &targets {
              consider(target.as_ref());
          }
@@ -1241,7 +1250,7 @@ index 665db0aff..a5b231bce 100644
          let victim = player_hit.as_deref().map(|p| p as &dyn Entity).or_else(|| {
              targets
                  .iter()
-@@ -384,7 +717,12 @@ impl Bolt {
+@@ -384,7 +719,12 @@ impl Bolt {
          if raw > 0.
              && let Some(victim) = victim
          {
@@ -1255,7 +1264,7 @@ index 665db0aff..a5b231bce 100644
              if left <= 0. {
                  return false;
              }
-@@ -397,7 +735,7 @@ impl Bolt {
+@@ -397,7 +737,7 @@ impl Bolt {
              target.id()
          });
          if spark {
@@ -1264,7 +1273,7 @@ index 665db0aff..a5b231bce 100644
              return false;
          }
          if s.has(Rune::OnImpact) && hit_dir == DVec3::ZERO {
-@@ -406,9 +744,9 @@ impl Bolt {
+@@ -406,9 +746,9 @@ impl Bolt {
          if self.inherited.is_some() {
              // Flight, pierce, relay, split and echo continue normally. Do not re-arm
              // gates, move the owner, edit terrain, or recursively summon a new caster.
@@ -1276,7 +1285,7 @@ index 665db0aff..a5b231bce 100644
          }
          if let Some(id) = contact {
              self.visited.push(id);
-@@ -436,15 +774,30 @@ impl Bolt {
+@@ -436,15 +776,30 @@ impl Bolt {
              }
          }
          if s.has(Rune::Split) {
@@ -1310,7 +1319,7 @@ index 665db0aff..a5b231bce 100644
              stage,
              inherited: self.inherited.as_ref().map(Weak::clone),
              dir,
-@@ -460,7 +813,11 @@ impl Bolt {
+@@ -460,7 +815,11 @@ impl Bolt {
              visited: self.visited.to_vec(),
          };
          if self.spell.has(Rune::Echo) {
@@ -1323,7 +1332,7 @@ index 665db0aff..a5b231bce 100644
          }
          if self.spell.has(Rune::Split) {
              for i in 0..3 {
-@@ -497,7 +854,11 @@ impl Spell {
+@@ -497,7 +856,11 @@ impl Spell {
              delta.x,
              delta.y,
              delta.z,
@@ -1336,7 +1345,7 @@ index 665db0aff..a5b231bce 100644
          );
          if phase == "trail" {
              let mut marks = String::new();
-@@ -515,7 +876,9 @@ impl Spell {
+@@ -515,7 +878,9 @@ impl Spell {
              if !marks.is_empty() {
                  text.push_str(&format!(" {strength_or_distance:.3} {marks}"));
              }
@@ -3235,7 +3244,7 @@ index 64fa30e26..53a43387b 100644
 +    }
 +}
 diff --git a/steel-core/src/heritage/powers/wand/tests/defense.rs b/steel-core/src/heritage/powers/wand/tests/defense.rs
-index 87a33886b..45ecfea78 100644
+index 87a33886b..e6bea43fe 100644
 --- a/steel-core/src/heritage/powers/wand/tests/defense.rs
 +++ b/steel-core/src/heritage/powers/wand/tests/defense.rs
 @@ -73,13 +73,52 @@ fn wand_duel_respects_cover_pvp_and_interception() {
@@ -3339,7 +3348,7 @@ index 87a33886b..45ecfea78 100644
      assert_eq!(book.defend(&owner, 10., true, None, 0), 10.);
      assert_eq!(shot(DVec3::Z, 0), 10.);
      let mut last = body.position();
-@@ -483,3 +539,333 @@ fn twin_familiars_share_a_cast_and_recovery_across_wands() {
+@@ -483,3 +539,349 @@ fn twin_familiars_share_a_cast_and_recovery_across_wands() {
      book.tick(90 * SECOND);
      assert_eq!(count(), 0);
  }
@@ -3373,6 +3382,22 @@ index 87a33886b..45ecfea78 100644
 +        book.panel_hit(&attacker, w, start + offset * x, end + offset * x, 1)
 +            .is_some()
 +    };
++    defender.abilities.lock().invulnerable = true;
++    assert!(opponents(&attacker, &defender));
++    assert!(
++        spell_targets(w, &attacker, end, 4.)
++            .iter()
++            .any(|e| e.id() == defender.id())
++    );
++    let hp = defender.get_health();
++    book.bolt_damage(&attacker, &defender, &ice(&[]), 1., 1);
++    assert_eq!(defender.get_health(), hp);
++    assert!(intersects(0.));
++    assert!(book.panel_hit(&defender, w, start, end, 1).is_none());
++    assert!(w.set_game_rule(&PVP, false));
++    assert!(!intersects(0.));
++    assert!(w.set_game_rule(&PVP, true));
++    defender.abilities.lock().invulnerable = false;
 +    assert!(intersects(0.99));
 +    assert!(!intersects(1.25));
 +    for runes in [[Rune::Size, Rune::Barrier], [Rune::Barrier, Rune::Size]] {
@@ -3768,7 +3793,7 @@ index 9ef44369d..60bbb9ff9 100644
      for slot in &mut input[5..] {
          *slot = sigil("Rune", "Power", "Unique");
 diff --git a/steel-core/src/heritage/powers/wand/weave.rs b/steel-core/src/heritage/powers/wand/weave.rs
-index cbc90febf..82790288f 100644
+index cbc90febf..14ab67764 100644
 --- a/steel-core/src/heritage/powers/wand/weave.rs
 +++ b/steel-core/src/heritage/powers/wand/weave.rs
 @@ -1,12 +1,17 @@
@@ -3875,7 +3900,19 @@ index cbc90febf..82790288f 100644
      fn signal(&self, p: &Player, kind: Rune, at: DVec3) {
          let mut signals = self.signals.lock();
          if !signals
-@@ -151,15 +203,18 @@ impl Wands {
+@@ -139,7 +191,10 @@ impl Wands {
+         attacker: Option<i32>,
+         now: u64,
+     ) -> f32 {
+-        self.effects.signal(p, OnDamage, p.position());
++        let immune = p.abilities.lock().invulnerable;
++        if !immune {
++            self.effects.signal(p, OnDamage, p.position());
++        }
+         let mut guards = self.effects.guards.lock();
+         let Some(g) = guards
+             .get_mut(&p.uuid())
+@@ -151,17 +206,20 @@ impl Wands {
              g.charges -= 1;
              return 0.;
          }
@@ -3897,9 +3934,12 @@ index cbc90febf..82790288f 100644
 +            0.
 +        };
          left -= take;
-         if g.wind > 0. && p.get_health() - left <= p.get_max_health() * CRITICAL {
+-        if g.wind > 0. && p.get_health() - left <= p.get_max_health() * CRITICAL {
++        if !immune && g.wind > 0. && p.get_health() - left <= p.get_max_health() * CRITICAL {
              left -= p.get_max_health() * std::mem::take(&mut g.wind);
-@@ -170,7 +225,7 @@ impl Wands {
+             left = left.max(p.get_health() - p.get_max_health());
+         }
+@@ -170,7 +228,7 @@ impl Wands {
          if damage > 0. && (take > 0. || g.reduction > 0.) {
              let spell = Arc::clone(&g.spell);
              let remaining = if take > 0. {
@@ -3908,7 +3948,7 @@ index cbc90febf..82790288f 100644
              } else {
                  -1.
              };
-@@ -248,6 +303,13 @@ impl Wands {
+@@ -248,6 +306,13 @@ impl Wands {
          let mut guards = self.effects.guards.lock();
          let guard = guards.get_mut(&id)?;
          guard.charges = guard.charges.checked_sub(1)?;
@@ -3922,7 +3962,7 @@ index cbc90febf..82790288f 100644
          Some(start + dir * distance)
      }
  
-@@ -280,42 +342,22 @@ impl Wands {
+@@ -280,42 +345,28 @@ impl Wands {
              .lock()
              .get(&target.uuid())
              .filter(|g| g.until > now && g.world.ptr_eq(&Arc::downgrade(&world)))
@@ -3953,9 +3993,10 @@ index cbc90febf..82790288f 100644
 -                caster.as_ref(),
 -                damage * fraction * (1. - edge),
 -            );
-+        // Normal player damage already applies Fortification.
-+        let health = target.get_health();
-+        if !spell.spell_hit(caster, &world, target.as_ref(), damage * (1. + edge), false) {
++        // Creative ignores damage before Player::hurt reaches Fortification
++        // and Thorns. Resolve the contact once without spending health.
++        if target.abilities.lock().invulnerable {
++            self.defend(target, damage * (1. + edge), false, Some(caster.id()), now);
 +            return;
          }
 -    }
@@ -3971,12 +4012,17 @@ index cbc90febf..82790288f 100644
 -        );
 -        for viewer in allies(world, from, super::FX_RADIUS) {
 -            viewer.send_packet(super::message(&cue));
++        // Normal player damage already applies Fortification.
++        let health = target.get_health();
++        if !spell.spell_hit(caster, &world, target.as_ref(), damage * (1. + edge), false) {
++            return;
++        }
 +        if target.get_health() < health {
 +            spell.on_hit(target.as_ref(), 0., target.position() - caster.position());
          }
      }
  
-@@ -408,16 +450,37 @@ impl Wands {
+@@ -408,16 +459,37 @@ impl Wands {
          }
      }
  
@@ -4016,7 +4062,7 @@ index cbc90febf..82790288f 100644
      }
  
      pub(super) fn resolve_scaled(
-@@ -426,7 +489,7 @@ impl Wands {
+@@ -426,7 +498,7 @@ impl Wands {
          s: &Arc<Spell>,
          at: DVec3,
          direct: Option<i32>,
@@ -4025,7 +4071,7 @@ index cbc90febf..82790288f 100644
          now: u64,
          strength: f32,
      ) {
-@@ -472,11 +535,17 @@ impl Wands {
+@@ -472,11 +544,17 @@ impl Wands {
              Vec::new()
          };
          self.effects.terrain.apply(p, &w, s, at, dir, now);
@@ -4045,7 +4091,7 @@ index cbc90febf..82790288f 100644
                      && a.get_absorption_amount() > 0.
                      && visible(&w, at, a.bounding_box().center())
                  {
-@@ -491,43 +560,22 @@ impl Wands {
+@@ -491,43 +569,22 @@ impl Wands {
                  }
              }
          }
@@ -4101,7 +4147,7 @@ index cbc90febf..82790288f 100644
              }
          }
          for r in [Sanctuary, Purification, Weathercall, Totem] {
-@@ -539,7 +587,18 @@ impl Wands {
+@@ -539,7 +596,18 @@ impl Wands {
              } else {
                  s.duration(WINDOW as i32) as u64
              };
@@ -4121,7 +4167,7 @@ index cbc90febf..82790288f 100644
          }
          for r in [Familiar, Sentinel, Swarm, Decoy, Possession, Resurrection] {
              if !s.has(r) || r == Resurrection && !fallen.iter().any(|e| !e.is_alive()) {
-@@ -608,6 +667,7 @@ impl Wands {
+@@ -608,6 +676,7 @@ impl Wands {
              .wards
              .lock()
              .retain(|_, source| source.until > now);
@@ -4129,7 +4175,7 @@ index cbc90febf..82790288f 100644
          let mut guards = std::mem::take(&mut *self.effects.guards.lock());
          guards.retain(|_, g| {
              let Some(p) = g.owner.upgrade() else {
-@@ -620,15 +680,18 @@ impl Wands {
+@@ -620,15 +689,18 @@ impl Wands {
              {
                  return false;
              }
@@ -4155,7 +4201,7 @@ index cbc90febf..82790288f 100644
              if g.charges > 0 {
                  for e in nearby(&w, p.position(), INTERCEPT_RADIUS) {
                      if e.as_projectile().is_some()
-@@ -643,9 +706,20 @@ impl Wands {
+@@ -643,9 +715,20 @@ impl Wands {
                      }
                  }
              }
@@ -4177,7 +4223,7 @@ index cbc90febf..82790288f 100644
          let signals = std::mem::take(&mut *self.effects.signals.lock());
          let mut jobs = std::mem::take(&mut *self.effects.jobs.lock());
          jobs.retain_mut(|job| {
-@@ -659,12 +733,34 @@ impl Wands {
+@@ -659,12 +742,34 @@ impl Wands {
              {
                  return false;
              }
@@ -4212,7 +4258,7 @@ index cbc90febf..82790288f 100644
                  Task::Recall => {
                      if island::safe(&w, p.as_ref(), at) {
                          techniques::blink(&p, at);
-@@ -683,10 +779,9 @@ impl Wands {
+@@ -683,10 +788,9 @@ impl Wands {
                      let ready = match *kind {
                          OnKill | OnDamage => signal.is_some(),
                          CriticalHealth => p.get_health() <= p.get_max_health() * CRITICAL,
@@ -4226,7 +4272,7 @@ index cbc90febf..82790288f 100644
                          _ => true,
                      };
                      if ready {
-@@ -699,7 +794,7 @@ impl Wands {
+@@ -699,7 +803,7 @@ impl Wands {
                      }
                      *remaining > 0
                  }
@@ -4235,7 +4281,7 @@ index cbc90febf..82790288f 100644
                      if !w.is_loaded(BlockPos::from(at)) {
                          return false;
                      }
-@@ -714,9 +809,25 @@ impl Wands {
+@@ -714,9 +818,25 @@ impl Wands {
                          } else {
                              SECOND
                          };
@@ -4263,7 +4309,7 @@ index cbc90febf..82790288f 100644
                              continue;
                          }
                          match *r {
-@@ -735,16 +846,14 @@ impl Wands {
+@@ -735,16 +855,14 @@ impl Wands {
                          }
                      }
                      if *r == Weathercall && !s.has(Mercy) {

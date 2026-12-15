@@ -569,6 +569,22 @@ fn panel_stays_put_and_thorns_respects_pvp() {
         book.panel_hit(&attacker, w, start + offset * x, end + offset * x, 1)
             .is_some()
     };
+    defender.abilities.lock().invulnerable = true;
+    assert!(opponents(&attacker, &defender));
+    assert!(
+        spell_targets(w, &attacker, end, 4.)
+            .iter()
+            .any(|e| e.id() == defender.id())
+    );
+    let hp = defender.get_health();
+    book.bolt_damage(&attacker, &defender, &ice(&[]), 1., 1);
+    assert_eq!(defender.get_health(), hp);
+    assert!(intersects(0.));
+    assert!(book.panel_hit(&defender, w, start, end, 1).is_none());
+    assert!(w.set_game_rule(&PVP, false));
+    assert!(!intersects(0.));
+    assert!(w.set_game_rule(&PVP, true));
+    defender.abilities.lock().invulnerable = false;
     assert!(intersects(0.99));
     assert!(!intersects(1.25));
     for runes in [[Rune::Size, Rune::Barrier], [Rune::Barrier, Rune::Size]] {

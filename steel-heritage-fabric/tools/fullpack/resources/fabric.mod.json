@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "steel_headless_driver",
+  "version": "1.0.0",
+  "name": "Steel headless test driver",
+  "description": "Runs a scripted test (join, screenshots, commands, mixin audit) in a headless client and writes the results. Does nothing unless -Dheadless.script or -Dheadless.createWorld is set.",
+  "license": "MIT",
+  "environment": "client",
+  "mixins": ["steel_headless_driver.mixins.json"],
+  "depends": { "fabricloader": ">=0.20.0", "minecraft": "26.3", "java": ">=25" }
+}

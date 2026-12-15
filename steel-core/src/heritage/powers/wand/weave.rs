@@ -191,7 +191,10 @@ impl Wands {
         attacker: Option<i32>,
         now: u64,
     ) -> f32 {
-        self.effects.signal(p, OnDamage, p.position());
+        let immune = p.abilities.lock().invulnerable;
+        if !immune {
+            self.effects.signal(p, OnDamage, p.position());
+        }
         let mut guards = self.effects.guards.lock();
         let Some(g) = guards
             .get_mut(&p.uuid())
@@ -216,7 +219,7 @@ impl Wands {
             0.
         };
         left -= take;
-        if g.wind > 0. && p.get_health() - left <= p.get_max_health() * CRITICAL {
+        if !immune && g.wind > 0. && p.get_health() - left <= p.get_max_health() * CRITICAL {
             left -= p.get_max_health() * std::mem::take(&mut g.wind);
             left = left.max(p.get_health() - p.get_max_health());
         }
@@ -351,6 +354,12 @@ impl Wands {
             || self.ward_edge(target, spell, now),
             |guard| spell.edge(&guard.elements),
         ) as f32;
+        // Creative ignores damage before Player::hurt reaches Fortification
+        // and Thorns. Resolve the contact once without spending health.
+        if target.abilities.lock().invulnerable {
+            self.defend(target, damage * (1. + edge), false, Some(caster.id()), now);
+            return;
+        }
         // Normal player damage already applies Fortification.
         let health = target.get_health();
         if !spell.spell_hit(caster, &world, target.as_ref(), damage * (1. + edge), false) {

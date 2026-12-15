@@ -456,6 +456,8 @@ Staircase creates stone stairs that rise in the direction of the shot. Crouch-ca
 
 ### Defense
 
+With PvP enabled, Creative players can be targeted and trigger defenses just like Survival players. Creative players lose no health. Survival players take normal spell damage, including from Creative casters.
+
 When PvP is enabled, Homing, Relay, Proximity, splash damage and Weathercall include opposing players. Direct bolts apply elemental effects on damaging hits. Mercy can reach players without spending Interception charges. Weathercall checks for visible targets once per second, starting one second after impact. Each pulse checks PvP eligibility again.
 
 [Reflection, Channel and Swift](clips/Reflection-channel.mp4) · [Wall and Dome self-casts](clips/Wall-forward.mp4) · [All eight defenses](clips/persistent-guards/Magecraft-guards.mp4) · [Barrier under fire](clips/Barrier-cells.mp4) · [Overlapping hits on an Ice Wall](clips/glass-spread/Ice-Wall.mp4)
