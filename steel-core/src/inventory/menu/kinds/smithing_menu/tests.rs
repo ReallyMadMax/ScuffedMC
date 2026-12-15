@@ -229,3 +229,29 @@ fn only_input_changes_create_the_result_again() {
     assert!(result(&menu).is(&vanilla_items::NETHERITE_PICKAXE));
     assert_eq!(recipe_error(&menu), 0);
 }
+
+#[test]
+fn smithing_unlocks_the_used_recipe() {
+    let (_world, player, mut menu) = test_smithing("smithing_unlocks_recipe");
+    netherite_upgrade_inputs(&player, 1);
+    for offset in 0..3 {
+        quick_move_main(&mut menu, &player, offset);
+    }
+
+    menu.clicked(
+        Click::Pickup {
+            slot: RESULT_SLOT,
+            button: MouseButton::Left,
+        },
+        &player,
+    );
+
+    assert!(
+        player
+            .recipe_book
+            .lock()
+            .contains(&steel_utils::Identifier::vanilla_static(
+                "netherite_sword_smithing"
+            ))
+    );
+}

@@ -214,7 +214,7 @@ impl BlockBehavior for TntBlock {
         let used_item = inv.with_item(|item| {
             let used_item = item.item();
             if is_flint_and_steel {
-                item.hurt_and_break(1, has_infinite_materials);
+                player.ancestry_wear(item, 1, has_infinite_materials);
             } else {
                 item.consume_one(has_infinite_materials);
             }

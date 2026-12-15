@@ -102,6 +102,11 @@ impl BellBlock {
             && let Some(player) = entity.as_player()
         {
             player.award_custom_stat(&BELL_RING);
+            if let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.powers.arrow_contact(player, pos.get_center(), None);
+            }
         }
     }
 
@@ -263,6 +268,11 @@ impl BlockBehavior for BellBlock {
         }
 
         Self::ring(Some(player), world, pos, hit.direction);
+        if let Some(server) = player.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store.powers.ring_bell(player, pos);
+        }
         InteractionResult::Success
     }
 

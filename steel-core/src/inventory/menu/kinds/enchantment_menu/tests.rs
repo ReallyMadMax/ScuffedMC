@@ -301,3 +301,26 @@ fn only_the_table_container_rerolls_the_offers() {
     menu.slots_changed(inventory, &player);
     assert!(kind(&menu).costs[HIGH_OFFER_INDEX] <= NO_BOOKSHELVES_MAX_COST);
 }
+
+#[test]
+fn pinned_offer_survives_another_roll_without_changing_other_rows() {
+    init_vanilla_registry();
+    let gear = sword();
+    let row = 1;
+    let cost = EnchantmentKind::row_cost(SEED, row, 15, &gear);
+    let first = EnchantmentKind::preview_offers(SEED, &gear, 15, None);
+    let ids = |list: &[crate::enchantment_helper::EnchantmentInstance]| {
+        list.iter()
+            .map(|e| (e.enchantment.key.clone(), e.level))
+            .collect::<Vec<_>>()
+    };
+    assert!(!first[row].is_empty());
+    for seed in 1..16 {
+        let normal = EnchantmentKind::preview_offers(seed, &gear, 8, None);
+        let pinned = EnchantmentKind::preview_offers(seed, &gear, 8, Some((row, SEED, cost)));
+        assert_eq!(ids(&pinned[row]), ids(&first[row]));
+        for i in [0, 2] {
+            assert_eq!(ids(&pinned[i]), ids(&normal[i]));
+        }
+    }
+}

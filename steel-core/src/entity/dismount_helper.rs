@@ -53,10 +53,6 @@ pub(crate) fn can_dismount_to(world: &Arc<World>, aabb: &WorldAabb) -> bool {
 }
 
 #[must_use]
-#[expect(
-    dead_code,
-    reason = "vanilla DismountHelper foundation; vehicle dismounts use this next"
-)]
 pub(crate) fn can_dismount_to_pose(
     world: &Arc<World>,
     location: DVec3,
@@ -184,6 +180,26 @@ fn non_climbable_shape(world: &Arc<World>, pos: BlockPos) -> OffsetVoxelShape {
     )
 }
 
+/// Vanilla `BlockGetter.getBlockFloorHeight(pos)`: the floor height of `pos` from the
+/// collision shapes there and below.
+#[must_use]
+pub(crate) fn block_floor_height_at(world: &Arc<World>, pos: BlockPos) -> f64 {
+    block_floor_height(
+        collision_shape(world, pos),
+        collision_shape(world, pos.below()),
+    )
+}
+
+fn collision_shape(world: &Arc<World>, pos: BlockPos) -> OffsetVoxelShape {
+    let state = world.get_block_state(pos);
+    let behavior = BLOCK_BEHAVIORS.get_behavior(state.get_block());
+    let context = BlockCollisionContext::empty();
+    OffsetVoxelShape::new(
+        behavior.get_collision_shape(state, world.as_ref(), pos, context),
+        behavior.get_collision_shape_offset(state, world.as_ref(), pos, context),
+    )
+}
+
 fn block_floor_height(block_shape: OffsetVoxelShape, below_block_shape: OffsetVoxelShape) -> f64 {
     if !block_shape.is_empty() {
         return block_shape.max(Axis::Y);
@@ -197,7 +213,7 @@ fn block_floor_height(block_shape: OffsetVoxelShape, below_block_shape: OffsetVo
     }
 }
 
-fn is_block_floor_valid(block_floor_height: f64) -> bool {
+pub(crate) fn is_block_floor_valid(block_floor_height: f64) -> bool {
     !block_floor_height.is_infinite() && block_floor_height < 1.0
 }
 

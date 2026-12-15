@@ -633,7 +633,7 @@ impl Mob for ArmadilloEntity {
             player.inventory.lock().hurt_item_in_hand(
                 hand,
                 BRUSH_DAMAGE,
-                player.has_infinite_materials(),
+                player.has_infinite_materials() || player.arcane_flood(),
             );
             return InteractionResult::Success;
         }

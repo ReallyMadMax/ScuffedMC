@@ -701,6 +701,15 @@ pub trait AbstractArrow: Projectile {
         let pow = self.velocity().length() as f32;
         let mut arrow_damage = self.base_damage();
         let current_owner = self.get_owner();
+        if entity.entity_type() == &steel_registry::vanilla_entities::PARROT
+            && let Some(player) = current_owner.as_ref().and_then(|owner| owner.as_player())
+            && let Some(server) = player.server.upgrade()
+            && let Some(store) = &server.heritage
+            && store.powers.shoot_bird(player, entity.id())
+        {
+            self.set_removed(RemovalReason::Discarded);
+            return;
+        }
         let this: SharedEntity = Arc::<Self>::clone(&self);
         let damage_source = DamageSource::environment(&vanilla_damage_types::ARROW)
             .with_direct_entity(Arc::clone(&this))
@@ -748,6 +757,14 @@ pub trait AbstractArrow: Projectile {
         }
 
         if entity.hurt(&world, &damage_source, damage as f32) {
+            if let Some(player) = current_owner.as_ref().and_then(|owner| owner.as_player())
+                && let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.powers.arrow_mark(player, entity);
+                store.powers.eye_hit(player, self.id(), self.position());
+                store.powers.discharge(player, self.id(), entity);
+            }
             if let Some(mob) = entity.as_living_entity() {
                 if pierce_level <= 0 {
                     mob.set_arrow_count(mob.arrow_count() + 1);
@@ -832,6 +849,29 @@ pub trait AbstractArrow: Projectile {
         };
         self.arrow_base().state.lock().last_state = Some(world.get_block_state(hit.block_pos));
         self.projectile_on_hit_block(hit);
+        if let Some(owner) = self.get_owner()
+            && let Some(player) = owner.as_player()
+            && Arc::ptr_eq(&player.get_world(), &world)
+            && let Some(server) = player.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store.powers.flashpoint(player, &world, hit.block_pos);
+            if store.powers.eye_impact(player, self.id(), hit) {
+                let normal = hit.direction.offset_vec().as_dvec3();
+                let velocity = self.velocity();
+                self.set_arrow_position(hit.location + normal * 0.05);
+                self.set_velocity(velocity - 2.0 * normal * velocity.dot(normal));
+                self.set_base_damage(self.base_damage() * 2.0);
+                self.play_sound(self.hit_ground_sound_event(), 1.0, 1.6);
+                return;
+            }
+            store.powers.hatch(player, self.id());
+            store.powers.arrow_contact(
+                player,
+                hit.location,
+                Some(hit.direction.offset_vec().as_dvec3()),
+            );
+        }
         // TODO: Run `hitBlockEnchantmentEffects` for arrows fired from a weapon once the
         // enchantment `hit_block` effect component is ported.
 

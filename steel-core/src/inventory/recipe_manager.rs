@@ -2,8 +2,8 @@
 
 use steel_registry::data_components::vanilla_components::{BANNER_PATTERNS, WRITTEN_BOOK_CONTENT};
 use steel_registry::recipe::{
-    CraftingInput, CraftingRecipe, MapRecipeData, PositionedCraftingInput, TypedRecipeRef,
-    vanilla_recipe_types,
+    CraftingInput, CraftingRecipe, MapRecipeData, PositionedCraftingInput, RecipeMatches as _,
+    TypedRecipeRef, vanilla_recipe_types,
 };
 use steel_registry::{REGISTRY, item_stack::ItemStack};
 
@@ -59,6 +59,13 @@ fn find_match(input: &CraftingInput) -> Option<CraftingRecipeRef> {
         .find_match(&vanilla_recipe_types::CRAFTING, input)
 }
 
+/// Vanilla `recipe.matches(craftSlots.asCraftInput(), level)`: whether this crafting
+/// recipe matches the grid as it is.
+#[must_use]
+pub fn grid_matches(recipe: &CraftingRecipe, crafting: &CraftingContainer, world: &World) -> bool {
+    recipe.matches(&positioned_input(crafting, world).input)
+}
+
 /// Finds the first crafting recipe in deterministic registry order.
 #[must_use]
 pub fn find_recipe(crafting: &CraftingContainer, world: &World) -> Option<CraftingRecipeRef> {
@@ -85,10 +92,8 @@ pub fn get_remaining_items(
     Some((remaining_items_for(recipe, &positioned.input), positioned))
 }
 
-/// Vanilla `CraftingRecipe.getRemainingItems`: one remainder per slot of `input`.
-#[must_use]
-pub fn remaining_items_for(recipe: CraftingRecipeRef, input: &CraftingInput) -> Vec<ItemStack> {
-    let mut remainders: Vec<_> = input
+pub(crate) fn default_remainders(input: &CraftingInput) -> Vec<ItemStack> {
+    input
         .items
         .iter()
         .map(|stack| {
@@ -98,7 +103,13 @@ pub fn remaining_items_for(recipe: CraftingRecipeRef, input: &CraftingInput) -> 
                 stack.item().get_crafting_remainder()
             }
         })
-        .collect();
+        .collect()
+}
+
+/// Vanilla `CraftingRecipe.getRemainingItems`: one remainder per slot of `input`.
+#[must_use]
+pub fn remaining_items_for(recipe: CraftingRecipeRef, input: &CraftingInput) -> Vec<ItemStack> {
+    let mut remainders = default_remainders(input);
 
     match recipe.data() {
         CraftingRecipe::BannerDuplicate(_) => {

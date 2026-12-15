@@ -9,6 +9,7 @@ use crate::command::registration::CommandRegistration;
 use crate::entity::Entity;
 use crate::player::Player;
 use crate::player::advancement::PlayerAdvancement;
+use crate::player::advancement::rewards::grant_reward;
 use std::sync::Arc;
 use steel_registry::REGISTRY;
 use steel_registry::advancement::registry::{AdvancementNode, FrozenAdvancementRegistry};
@@ -189,6 +190,12 @@ impl Action {
         if !show_advancement {
             guard.flush_dirty(player, false);
         }
+        let rewards = guard.take_pending_rewards();
+        drop(guard);
+        // Rewards fire triggers of their own, so they wait for the lock to be released.
+        for reward in &rewards {
+            grant_reward(player, reward);
+        }
         count
     }
 
@@ -198,10 +205,9 @@ impl Action {
         advancement: &Identifier,
         criterion: &str,
     ) -> bool {
-        let mut guard = player.advancements.lock();
         match self {
-            Self::Grant => guard.award(player, advancement, criterion),
-            Self::Revoke => guard.revoke(advancement, criterion),
+            Self::Grant => player.award_advancement_criterion(advancement, criterion),
+            Self::Revoke => player.advancements.lock().revoke(advancement, criterion),
         }
     }
 }

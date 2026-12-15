@@ -12,6 +12,7 @@ use crate::player::advancement::PersistedAdvancements;
 use crate::player::advancement::PersistedAdvancementsRef;
 use crate::player::advancement::progress::AdvancementProgress;
 use crate::player::player_data::{PersistentPlayerData, PersistentStat};
+use crate::player::recipe_book::PersistedRecipeBook;
 use crate::player::{KnownPlayers, Player};
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,8 @@ impl FilePlayerDataStorage {
     ) -> io::Result<()> {
         self.save_domain_player_data(domain, uuid, data).await?;
         self.save_domain_player_stats(domain, uuid, data).await?;
+        self.save_domain_player_recipe_book(domain, uuid, data)
+            .await?;
         self.save_domain_player_advancements(domain, uuid, data)
             .await?;
         Ok(())
@@ -106,6 +109,22 @@ impl FilePlayerDataStorage {
         Ok(())
     }
 
+    pub(crate) async fn save_domain_player_recipe_book(
+        &self,
+        domain: &str,
+        uuid: Uuid,
+        data: &PersistentPlayerData,
+    ) -> io::Result<()> {
+        let json = serde_json::to_vec_pretty(&data.recipe_book)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        let final_path = Self::player_recipe_book_file(&self.domain_players_dir(domain), uuid);
+        let _guard = self.file_lock(&final_path).await;
+        Self::write_atomic_path_locked(&final_path, &json).await?;
+        log::debug!("Saved player recipe book for {uuid} in domain {domain}");
+
+        Ok(())
+    }
+
     pub(crate) async fn load_domain(
         &self,
         domain: &str,
@@ -136,6 +155,18 @@ impl FilePlayerDataStorage {
             Err(e) => {
                 log::error!("Could not load advancements for {uuid} in domain {domain}: {e}");
                 Vec::new()
+            }
+        };
+
+        data.recipe_book = match self.load_domain_player_recipe_book(domain, uuid).await {
+            Ok(Some(recipe_book)) => recipe_book,
+            Ok(None) => {
+                log::debug!("Using an empty recipe book for {uuid} in domain {domain}");
+                PersistedRecipeBook::default()
+            }
+            Err(e) => {
+                log::error!("Could not load the recipe book for {uuid} in domain {domain}: {e}");
+                PersistedRecipeBook::default()
             }
         };
 
@@ -184,6 +215,25 @@ impl FilePlayerDataStorage {
         log::debug!("Loaded player stats for {uuid} in domain {domain}");
 
         Ok(Some(persistent_stats))
+    }
+
+    pub(crate) async fn load_domain_player_recipe_book(
+        &self,
+        domain: &str,
+        uuid: Uuid,
+    ) -> io::Result<Option<PersistedRecipeBook>> {
+        let path = Self::player_recipe_book_file(&self.domain_players_dir(domain), uuid);
+        let _guard = self.file_lock(&path).await;
+        if !Self::recover_missing_atomic_path_locked(&path).await? {
+            return Ok(None);
+        }
+        let bytes = fs::read(&path).await?;
+        serde_json::from_slice(&bytes).map(Some).map_err(|e| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Invalid player recipe book for {uuid} in domain {domain}: {e}"),
+            )
+        })
     }
 
     pub(crate) async fn load_domain_player_advancements(
@@ -359,6 +409,10 @@ impl FilePlayerDataStorage {
 
     pub(crate) fn player_advancements_file(players_dir: &Path, uuid: Uuid) -> PathBuf {
         players_dir.join(format!("advancements/{uuid}.json"))
+    }
+
+    pub(crate) fn player_recipe_book_file(players_dir: &Path, uuid: Uuid) -> PathBuf {
+        players_dir.join(format!("recipebooks/{uuid}.json"))
     }
 
     async fn file_lock(&self, path: &Path) -> OwnedAsyncMutexGuard<()> {

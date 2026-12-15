@@ -32,12 +32,18 @@ pub(crate) enum IllagerSpell {
 #[derive(Debug)]
 pub(crate) struct SpellcasterState {
     spell_casting_tick_count: i32,
+    // Transient Ancestry state. A vanilla casting animation can continue well
+    // past the actual release and must not count as a successful interrupt.
+    winding_up: Option<IllagerSpell>,
+    silence_ticks: i32,
 }
 
 impl SpellcasterState {
     pub(crate) const fn new() -> Self {
         Self {
             spell_casting_tick_count: 0,
+            winding_up: None,
+            silence_ticks: 0,
         }
     }
 }
@@ -63,6 +69,26 @@ pub(crate) trait SpellcasterIllager: Raider {
         self.set_synced_spell(spell as i8);
     }
 
+    /// Only spells with a combat target are eligible for Censure.
+    fn preparing_attack(&self) -> bool {
+        matches!(
+            self.spellcaster_state().lock().winding_up,
+            Some(IllagerSpell::SummonVex | IllagerSpell::Fangs | IllagerSpell::Blindness)
+        )
+    }
+
+    /// Stop a pending spell and prevent new spell goals without suspending
+    /// navigation, normal attacks or the vanilla per-spell cooldown.
+    fn silence_spells(&self, ticks: i32) -> bool {
+        let mut state = self.spellcaster_state().lock();
+        let cancelled = state.winding_up.take().is_some();
+        state.silence_ticks = state.silence_ticks.max(ticks);
+        state.spell_casting_tick_count = 0;
+        drop(state);
+        self.set_is_casting_spell(IllagerSpell::None);
+        cancelled
+    }
+
     /// Vanilla `getSpellCastingTime`.
     fn spell_casting_time(&self) -> i32 {
         self.spellcaster_state().lock().spell_casting_tick_count
@@ -76,6 +102,9 @@ pub(crate) trait SpellcasterIllager: Raider {
     /// Vanilla `SpellcasterIllager.customServerAiStep`: the cast winds down.
     fn tick_spell_casting(&self) {
         let mut state = self.spellcaster_state().lock();
+        if state.silence_ticks > 0 {
+            state.silence_ticks -= 1;
+        }
         if state.spell_casting_tick_count > 0 {
             state.spell_casting_tick_count -= 1;
         }
@@ -254,11 +283,16 @@ impl<K: SpellKind> Goal for UseSpellGoal<K> {
         let Some(caster) = (self.caster_of)(mob) else {
             return false;
         };
+        if caster.spellcaster_state().lock().silence_ticks > 0 {
+            return false;
+        }
         self.kind.can_use(mob, caster, &self.timing)
     }
 
     fn can_continue_to_use(&mut self, mob: &dyn PathfinderMob) -> bool {
-        self.kind.can_continue_to_use(mob, &self.timing)
+        (self.caster_of)(mob).is_some_and(|caster| {
+            caster.spellcaster_state().lock().winding_up == Some(self.kind.spell())
+        }) && self.kind.can_continue_to_use(mob, &self.timing)
     }
 
     fn start(&mut self, mob: &dyn PathfinderMob) {
@@ -267,6 +301,7 @@ impl<K: SpellKind> Goal for UseSpellGoal<K> {
         };
         // Vanilla `adjustedTickDelay`: the goal is not ticked every tick.
         self.timing.attack_warmup_delay = reduced_tick_delay(self.kind.cast_warmup_time());
+        caster.spellcaster_state().lock().winding_up = Some(self.kind.spell());
         caster.set_spell_casting_time(self.kind.casting_time());
         self.timing.next_attack_tick_count = mob.tick_count() + self.kind.casting_interval();
         if let Some(sound) = self.kind.prepare_sound() {
@@ -277,12 +312,28 @@ impl<K: SpellKind> Goal for UseSpellGoal<K> {
     }
 
     fn stop(&mut self, mob: &dyn PathfinderMob) {
+        if let Some(caster) = (self.caster_of)(mob) {
+            let mut state = caster.spellcaster_state().lock();
+            if state.winding_up == Some(self.kind.spell()) {
+                state.winding_up = None;
+            }
+        }
         self.kind.stop(mob);
     }
 
     fn tick(&mut self, mob: &dyn PathfinderMob, entity: &SharedEntity) {
         self.timing.attack_warmup_delay -= 1;
         if self.timing.attack_warmup_delay == 0 {
+            let Some(caster) = (self.caster_of)(mob) else {
+                return;
+            };
+            {
+                let mut state = caster.spellcaster_state().lock();
+                if state.winding_up != Some(self.kind.spell()) {
+                    return;
+                }
+                state.winding_up = None;
+            }
             self.kind.perform(mob, entity);
             if let Some(caster) = (self.caster_of)(mob) {
                 mob.play_sound(caster.casting_sound(), 1.0, 1.0);

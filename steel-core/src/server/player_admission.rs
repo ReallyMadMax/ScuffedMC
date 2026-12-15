@@ -306,6 +306,7 @@ impl Server {
         }
         let previous_name = self.record_known_player(&player.gameprofile);
         self.broadcast_player_join_message(&player, previous_name.as_deref());
+        self.sync_heritage(&player);
         if player.mark_joined_world() {
             player.send_inventory_to_remote();
         }
@@ -617,6 +618,8 @@ impl Server {
         let uuid = player.gameprofile.id();
         let start = Instant::now();
 
+        // An autosave snapshotted before this disconnect must not land after it.
+        self.saves.wait_for_player(uuid).await;
         if let Err(e) = self
             .player_data_storage
             .save_domain_data(&domain, uuid, player_data.as_ref())

@@ -17,6 +17,7 @@ use steel_utils::types::{InteractionHand, UpdateFlags};
 use steel_utils::{BlockPos, Downcast as _};
 
 use super::{cubes_of_type, field, on_floor, tick, tick_until};
+use crate::entity::attack_range::piercing_can_hit_entity;
 use crate::entity::bucketable::Bucketable as _;
 use crate::entity::damage::DamageSource;
 use crate::entity::entities::{ItemEntity, SulfurCubeEntity};
@@ -413,4 +414,20 @@ fn the_fuse_and_bucket_origin_survive_a_save() {
 
     assert_eq!(loaded.fuse(), EXPLOSIVE_FUSE);
     assert!(loaded.from_bucket());
+}
+
+#[test]
+fn a_lit_sulfur_cube_can_still_be_hit_by_a_spear() {
+    let fixture = field("sulfur_cube_spear_lit");
+    let world = &fixture.world;
+    let cube = spawn_sulfur_cube(world, on_floor(0.5, 0.5));
+    swallow(world, &cube, &vanilla_items::TNT);
+    let player = spawn_player(world, "Jabber", on_floor(0.5, 2.5));
+    assert!(cube.prime_time(false));
+    assert!(
+        cube.is_invulnerable(),
+        "a lit cube shrugs off ordinary hits"
+    );
+
+    assert!(piercing_can_hit_entity(player.as_ref(), cube.as_ref()));
 }

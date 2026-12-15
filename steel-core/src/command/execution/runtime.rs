@@ -17,7 +17,7 @@ use super::{
         AdvancementValue, AttributeValue, ComponentValue, CoordinateAxes, DamageTypeValue,
         DomainValue, EnchantmentValue, EntityTypeValue, GameModeValue, IdentifierValue,
         ItemStackValue, MessageValue, MobEffectValue, NbtPathValue, ObjectiveValue, ParticleValue,
-        SteelArgumentValue, TimeValue, TimelineValue, WorldClockValue,
+        RecipeValue, SteelArgumentValue, TimeValue, TimelineValue, WorldClockValue,
     },
     message::Message,
     selector::EntitySelector,
@@ -38,9 +38,9 @@ use crate::{
 use steel_registry::damage_type::DamageTypeRef;
 use steel_registry::data_components::vanilla_components::SwingAnimationType;
 use steel_registry::{
-    attribute::AttributeRef, enchantment::EnchantmentRef, entity_type::EntityTypeRef,
+    REGISTRY, attribute::AttributeRef, enchantment::EnchantmentRef, entity_type::EntityTypeRef,
     item_stack::ItemStack, mob_effect::MobEffectRef, particle_type::ParticleData,
-    timeline::TimelineRef, world_clock::WorldClockRef,
+    recipe::UntypedRecipeRef, timeline::TimelineRef, world_clock::WorldClockRef,
 };
 use steel_utils::{DowncastType, Identifier, nbt::NbtPath, translations, types::GameType};
 use text_components::TextComponent;
@@ -390,6 +390,23 @@ where
     pub(crate) fn advancement(&self, name: &str) -> Result<Identifier, CommandSyntaxError> {
         self.typed_argument::<AdvancementValue>(name)
             .map(|value| value.0.clone())
+    }
+
+    /// Vanilla `ResourceKeyArgument.getRecipe`: the learnable recipe with that key, or a
+    /// `recipe.notFound` error.
+    pub(crate) fn recipe(&self, name: &str) -> Result<UntypedRecipeRef, CommandSyntaxError> {
+        let key = &self.typed_argument::<RecipeValue>(name)?.0;
+        REGISTRY
+            .recipes
+            .by_key(key)
+            .filter(|recipe| !recipe.is_special())
+            .ok_or_else(|| {
+                CommandSyntaxError::dynamic(
+                    translations::RECIPE_NOT_FOUND
+                        .message([TextComponent::plain(key.to_string())])
+                        .component(),
+                )
+            })
     }
 
     pub(crate) fn entity_selector(

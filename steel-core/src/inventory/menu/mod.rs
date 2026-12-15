@@ -28,11 +28,14 @@ use steel_utils::locks::Shared;
 use std::fmt;
 use std::mem;
 
+use steel_registry::recipe::UntypedRecipeRef;
 use steel_registry::{
     equipment::EquipmentSlot, item_stack::ItemStack, menu_type::MenuTypeRef,
     mob_effect::MobEffectRef,
 };
 use steel_utils::{Downcast as _, types::GameType};
+
+use crate::recipe_book::place::{PostPlaceAction, RecipePlacement};
 
 use crate::inventory::container::CraftingContainer;
 use crate::inventory::menu::kinds::InventoryKind;
@@ -41,7 +44,7 @@ use crate::{
     entity::{LivingEntity, SharedEntity},
     inventory::lock::{ContainerId, ContainerLockGuard, ContainerRef},
     inventory::slots::{ArmorSlot, Slot},
-    player::Player,
+    player::{Player, advancement::triggers},
 };
 
 use crate::inventory::click::{Click, ClickOutcome, SwapTarget, can_item_quick_replace};
@@ -167,18 +170,31 @@ impl Menu {
         };
         let Self { behavior, kind, .. } = self;
         kind.on_broadcast(behavior, &mut guard, player);
+        let changed = behavior
+            .take_changed_player_inventory_slots(&guard, ContainerId::from_arc(&player.inventory));
         behavior.broadcast_locked_changes(guard, &player.connection);
+        // The trigger reads the inventory, so it runs once the containers are unlocked.
+        for stack in &changed {
+            triggers::inventory_changed(player, stack);
+        }
     }
 
     /// Vanilla `broadcastFullState`: runs the kind's slot listener, then resends
     /// every slot, the carried item and all data slots to `player`.
     pub(crate) fn broadcast_full_state(&mut self, player: &Player) {
-        {
+        let changed = {
             let Ok(mut guard) = self.behavior.lock_all_containers() else {
                 return;
             };
             let Self { behavior, kind, .. } = self;
             kind.on_broadcast(behavior, &mut guard, player);
+            behavior.take_changed_player_inventory_slots(
+                &guard,
+                ContainerId::from_arc(&player.inventory),
+            )
+        };
+        for stack in &changed {
+            triggers::inventory_changed(player, stack);
         }
         self.behavior.send_all_data_to_remote(&player.connection);
     }
@@ -244,11 +260,19 @@ impl Menu {
         let return_to_inventory = player.returns_menu_items_to_inventory();
 
         let carried = mem::take(self.behavior.carried_mut());
-        if !carried.is_empty() {
+        for item in self
+            .kind
+            .finish_edit()
+            .into_iter()
+            .chain(std::iter::once(carried))
+        {
+            if item.is_empty() {
+                continue;
+            }
             if return_to_inventory {
-                player.add_item_or_drop(carried, Prediction::ServerOnly);
+                player.add_item_or_drop(item, Prediction::ServerOnly);
             } else {
-                let _ = player.drop_item(carried, false, Prediction::ServerOnly);
+                let _ = player.drop_item(item, false, Prediction::ServerOnly);
             }
         }
         self.layout
@@ -292,6 +316,29 @@ impl Menu {
             self.handle_container_changes(&mut guard, player);
         }
         handled
+    }
+
+    /// Vanilla `handlePlaceRecipe`'s call into `RecipeBookMenu.handlePlacement`, then the
+    /// grid's changes reach the menu (recomputing a crafting result). `None` for menus
+    /// without a recipe book.
+    pub(crate) fn place_recipe(
+        &mut self,
+        use_max_items: bool,
+        allow_dropping: bool,
+        recipe: UntypedRecipeRef,
+        player: &Player,
+    ) -> Option<PostPlaceAction> {
+        let request = RecipePlacement {
+            recipe,
+            use_max_items,
+            allow_dropping,
+        };
+        let Self { behavior, kind, .. } = self;
+        let action = kind.handle_recipe_placement(behavior, request, player)?;
+        if let Ok(mut guard) = self.behavior.lock_all_containers() {
+            self.handle_container_changes(&mut guard, player);
+        }
+        Some(action)
     }
 
     /// Clears or counts crafting-grid items in the base inventory menu,
@@ -474,6 +521,9 @@ impl Menu {
             let Some(slot) = self.behavior().slots().get(slot_index) else {
                 return;
             };
+            if !stack.is_empty() && !slot.fits_player_inventory(&guard, &stack) {
+                return;
+            }
             let previous = slot.get_item(&guard).clone();
             slot.set_by_player(&mut guard, stack, &previous);
             self.handle_container_changes(&mut guard, player);
@@ -622,6 +672,11 @@ impl Menu {
         };
         let source_item = inventory.get_item(inventory_slot).clone();
 
+        if !inventory.can_place_item(inventory_slot, &target_item)
+            || !target_slot.fits_player_inventory(&guard, &source_item)
+        {
+            return;
+        }
         if source_item.is_empty() && target_item.is_empty() {
             return;
         }
@@ -815,5 +870,7 @@ fn notify_owner_equipment_change(
     }
 }
 
+#[cfg(test)]
+mod inventory_trigger_tests;
 #[cfg(test)]
 mod tests;

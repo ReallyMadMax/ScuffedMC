@@ -122,7 +122,13 @@ pub(crate) fn build() -> TokenStream {
     stream.extend(quote! {
         use crate::advancement::display::{AdvancementType,DisplayInfo};
         use crate::advancement::{Advancement,AdvancementRewards,AdvancementRequirement};
-        use crate::advancement::criterion::{Criterion,AnyCriterion,ImpossibleInstance,ImpossibleTrigger};
+        use crate::advancement::criterion::{
+            CriterionInstance, InventoryChangeInstance, InventorySlotsPredicate,
+            RecipeCraftedInstance, RecipeUnlockedInstance,
+        };
+        use crate::data_component_predicate::DataComponentMatchers;
+        use crate::item_predicate::{IntBounds, ItemPredicate};
+        use crate::registry::holder_set::RegistryHolderSet;
         use crate::advancement::registry::{AdvancementRegistry,AdvancementHolder};
         use crate::vanilla_items;
         use crate::vanilla_recipes;

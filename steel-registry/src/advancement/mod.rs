@@ -1,4 +1,4 @@
-use crate::advancement::criterion::AnyCriterion;
+use crate::advancement::criterion::CriterionInstance;
 use crate::advancement::display::DisplayInfo;
 use crate::recipe::UntypedRecipeRef;
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ pub mod registry;
 pub struct Advancement {
     pub(crate) key: Identifier,
     pub(crate) parent: Option<Identifier>,
-    pub(crate) criteria: BTreeMap<String, Box<dyn AnyCriterion>>,
+    pub(crate) criteria: BTreeMap<String, CriterionInstance>,
     pub(crate) display: Option<DisplayInfo>,
     pub(crate) send_telemetry_event: bool,
     pub(crate) requirements: AdvancementRequirement,
@@ -76,8 +76,8 @@ impl Advancement {
     }
 
     #[must_use]
-    pub fn get_criterion(&self, criterion: &str) -> Option<&dyn AnyCriterion> {
-        self.criteria.get(criterion).map(Box::as_ref)
+    pub fn get_criterion(&self, criterion: &str) -> Option<&CriterionInstance> {
+        self.criteria.get(criterion)
     }
 
     #[must_use]

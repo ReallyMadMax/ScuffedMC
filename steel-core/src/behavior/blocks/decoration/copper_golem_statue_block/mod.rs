@@ -246,7 +246,7 @@ impl WeatheringCopperGolemStatueBlock {
     ) -> bool {
         let copper_golem = statue_entity.remove_statue(world, state);
         let has_infinite_materials = player.has_infinite_materials();
-        inv.with_item(|item| item.hurt_and_break(REVIVE_AXE_DAMAGE, has_infinite_materials));
+        inv.with_item(|item| player.ancestry_wear(item, REVIVE_AXE_DAMAGE, has_infinite_materials));
         let Some(copper_golem) = copper_golem else {
             return false;
         };

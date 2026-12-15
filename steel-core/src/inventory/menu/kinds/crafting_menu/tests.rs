@@ -14,9 +14,10 @@ use crate::{
 };
 use glam::DVec3;
 use steel_registry::{
-    init_vanilla_registry, item_stack::ItemStack, items::Item, stat::vanilla_stat_types,
-    vanilla_blocks, vanilla_entities, vanilla_items,
+    REGISTRY, init_vanilla_registry, item_stack::ItemStack, items::Item, stat::vanilla_stat_types,
+    vanilla_blocks, vanilla_entities, vanilla_game_rules, vanilla_items,
 };
+use steel_utils::Identifier;
 use steel_utils::types::UpdateFlags;
 use steel_utils::{BlockPos, ChunkPos, Downcast as _, WorldAabb};
 
@@ -381,4 +382,248 @@ fn throwing_the_whole_result_repeats_while_the_grid_refills_it() {
     );
     assert_eq!(crafting_input_count(&menu), 0);
     assert!(result_stack(&menu).is_empty());
+}
+
+/// [`crafting_fixture`] whose test player, which has no server, doesn't announce
+/// advancements.
+fn book_crafting_fixture(key: &'static str) -> (TestWorld, Arc<Player>, Menu) {
+    let (world, player, menu) = crafting_fixture(key);
+    assert!(
+        world
+            .world
+            .set_game_rule(&vanilla_game_rules::SHOW_ADVANCEMENT_MESSAGES, false)
+    );
+    (world, player, menu)
+}
+
+/// Fills the 3x3 grid's top-left 2x2 with oak planks for a crafting table.
+fn place_crafting_table_inputs(menu: &mut Menu, player: &Player) {
+    for slot in [1, 2, 4, 5] {
+        *menu.behavior_mut().carried_mut() = ItemStack::new(&vanilla_items::OAK_PLANKS);
+        menu.clicked(
+            Click::Pickup {
+                slot,
+                button: MouseButton::Left,
+            },
+            player,
+        );
+    }
+}
+
+fn result_of(menu: &Menu) -> ItemStack {
+    let Some(kind) = menu.kind().downcast_ref::<CraftingKind>() else {
+        panic!("a crafting menu");
+    };
+    let result_id = kind.handler.result_id();
+    menu.behavior()
+        .lock_all_containers()
+        .expect("container access should succeed")
+        .get(result_id)
+        .expect("result container is registered with the menu")
+        .get_item(0)
+        .clone()
+}
+
+fn knows(player: &Player, path: &'static str) -> bool {
+    player
+        .recipe_book
+        .lock()
+        .contains(&Identifier::vanilla_static(path))
+}
+
+#[test]
+fn crafting_a_recipe_unlocks_it_and_fires_recipe_crafted() {
+    let (_world, player, mut menu) = book_crafting_fixture("crafting_unlocks_recipe");
+    place_crafting_table_inputs(&mut menu, &player);
+    assert!(result_of(&menu).is(&vanilla_items::CRAFTING_TABLE));
+
+    menu.clicked(
+        Click::Pickup {
+            slot: 0,
+            button: MouseButton::Left,
+        },
+        &player,
+    );
+
+    assert!(menu.behavior().carried().is(&vanilla_items::CRAFTING_TABLE));
+    assert!(knows(&player, "crafting_table"));
+}
+
+#[test]
+fn limited_crafting_hides_results_of_unknown_recipes() {
+    let (world, player, mut menu) = book_crafting_fixture("crafting_limited");
+    assert!(
+        world
+            .world
+            .set_game_rule(&vanilla_game_rules::LIMITED_CRAFTING, true)
+    );
+
+    place_crafting_table_inputs(&mut menu, &player);
+    assert!(
+        result_of(&menu).is_empty(),
+        "an unknown recipe gives nothing"
+    );
+
+    let Some(table) = REGISTRY
+        .recipes
+        .by_key(&Identifier::vanilla_static("crafting_table"))
+    else {
+        panic!("the crafting table recipe is registered");
+    };
+    assert_eq!(player.award_recipes(&[table]), 1);
+    *menu.behavior_mut().carried_mut() = ItemStack::new(&vanilla_items::OAK_PLANKS);
+    menu.clicked(
+        Click::Pickup {
+            slot: 3,
+            button: MouseButton::Left,
+        },
+        &player,
+    );
+    menu.clicked(
+        Click::Pickup {
+            slot: 3,
+            button: MouseButton::Left,
+        },
+        &player,
+    );
+    assert!(
+        result_of(&menu).is(&vanilla_items::CRAFTING_TABLE),
+        "a known recipe crafts"
+    );
+}
+
+#[test]
+fn limited_crafting_still_allows_special_recipes() {
+    let (world, player, mut menu) = book_crafting_fixture("crafting_limited_special");
+    assert!(
+        world
+            .world
+            .set_game_rule(&vanilla_game_rules::LIMITED_CRAFTING, true)
+    );
+    for slot in [1, 2] {
+        let mut pick = ItemStack::new(&vanilla_items::WOODEN_PICKAXE);
+        pick.set_damage_value(10);
+        *menu.behavior_mut().carried_mut() = pick;
+        menu.clicked(
+            Click::Pickup {
+                slot,
+                button: MouseButton::Left,
+            },
+            &player,
+        );
+    }
+
+    assert!(
+        result_of(&menu).is(&vanilla_items::WOODEN_PICKAXE),
+        "repair_item is special"
+    );
+}
+
+fn wand_grid() -> [ItemStack; 9] {
+    let mut grid = std::array::from_fn(|_| ItemStack::empty());
+    grid[0] = ItemStack::new(&vanilla_items::SNOWBALL);
+    grid[4] = ItemStack::new(&vanilla_items::STICK);
+    grid
+}
+
+fn seed_wand_menu(menu: &mut Menu, original: Option<ItemStack>, grid: &[ItemStack; 9]) {
+    let kind = menu.kind_mut().downcast_mut::<CraftingKind>().unwrap();
+    kind.editing = original;
+    let table = kind.handler.crafting_container();
+    for (index, stack) in grid.iter().enumerate() {
+        table.lock().set_item(index, stack.clone());
+    }
+    set_result_silently(
+        menu,
+        super::wand::craft(grid).unwrap_or_else(ItemStack::empty),
+    );
+}
+
+#[test]
+fn closing_an_unchanged_wand_preserves_custom_data_once() {
+    let (_world, player, mut menu) = crafting_fixture("wand_close_original");
+    let grid = wand_grid();
+    let mut original = super::wand::craft(&grid).unwrap();
+    original.set(
+        steel_registry::data_components::vanilla_components::CUSTOM_NAME,
+        text_components::TextComponent::plain("Winter"),
+    );
+    seed_wand_menu(&mut menu, Some(original.clone()), &grid);
+    menu.removed(&player);
+    menu.removed(&player);
+    let inv = player.inventory.lock();
+    assert_eq!(inv.get_item(0), &original);
+    assert!(inv.items()[1..].iter().all(ItemStack::is_empty));
+}
+
+#[test]
+fn closing_a_valid_edit_binds_one_of_each_and_returns_surplus() {
+    let (_world, player, mut menu) = crafting_fixture("wand_close_update");
+    let mut grid = wand_grid();
+    let original = super::wand::craft(&grid).unwrap();
+    grid[3] = ItemStack::new(&vanilla_items::DARK_OAK_PLANKS);
+    grid[6] = ItemStack::with_count(&vanilla_items::GUNPOWDER, 5);
+    let expected = super::wand::craft(&grid).unwrap();
+    seed_wand_menu(&mut menu, Some(original), &grid);
+    menu.removed(&player);
+    let inv = player.inventory.lock();
+    assert_eq!(inv.get_item(0), &expected);
+    assert_eq!(
+        inv.get_item(2),
+        &ItemStack::with_count(&vanilla_items::GUNPOWDER, 4)
+    );
+    assert_eq!(inv.items().iter().filter(|s| !s.is_empty()).count(), 2);
+}
+
+#[test]
+fn closing_a_new_or_incomplete_recipe_only_returns_loose_items() {
+    let (_world, player, mut menu) = crafting_fixture("wand_close_loose");
+    let mut grid = wand_grid();
+    seed_wand_menu(&mut menu, None, &grid);
+    menu.removed(&player);
+    assert!(
+        player
+            .inventory
+            .lock()
+            .get_item(0)
+            .is(&vanilla_items::SNOWBALL)
+    );
+    assert!(
+        player
+            .inventory
+            .lock()
+            .get_item(1)
+            .is(&vanilla_items::STICK)
+    );
+    player.inventory.lock().clear_content();
+    let original = super::wand::craft(&grid).unwrap();
+    grid[0] = ItemStack::empty();
+    seed_wand_menu(&mut menu, Some(original), &grid);
+    menu.removed(&player);
+    let inv = player.inventory.lock();
+    assert_eq!(inv.get_item(0), &ItemStack::new(&vanilla_items::STICK));
+    assert!(inv.items()[1..].iter().all(ItemStack::is_empty));
+}
+
+#[test]
+fn closing_wand_with_full_inventory_drops_one_assembled_item() {
+    let (world, player, mut menu) = crafting_fixture("wand_close_full");
+    let grid = wand_grid();
+    let original = super::wand::craft(&grid).unwrap();
+    seed_wand_menu(&mut menu, Some(original.clone()), &grid);
+    for slot in 0..36 {
+        player
+            .inventory
+            .lock()
+            .set_item(slot, ItemStack::with_count(&vanilla_items::STONE, 64));
+    }
+    menu.removed(&player);
+    let dropped = world
+        .world
+        .get_entities_in_aabb_matching(&WorldAabb::new(-2., 62., -2., 2., 68., 2.), |entity| {
+            entity.entity_type() == &vanilla_entities::ITEM
+        });
+    assert_eq!(dropped.len(), 1);
+    let item = dropped[0].as_ref().downcast_ref::<ItemEntity>().unwrap();
+    assert_eq!(item.get_item(), original);
 }

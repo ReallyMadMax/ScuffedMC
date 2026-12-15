@@ -50,7 +50,8 @@ impl ItemBehavior for FoodOnAStickItem {
             return Self::pass_without_boost(context.player, item);
         }
 
-        let has_infinite_materials = context.player.has_infinite_materials();
+        let has_infinite_materials =
+            context.player.has_infinite_materials() || context.player.arcane_flood();
         context.inv.with_inventory(|inventory| {
             inventory.hurt_and_convert_item_in_hand_on_break(
                 context.hand,

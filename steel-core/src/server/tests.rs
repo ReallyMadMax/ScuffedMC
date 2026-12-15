@@ -174,6 +174,7 @@ async fn test_server_with_worlds(
     .await
 }
 
+mod autosave;
 mod connection_lifecycle;
 mod perf;
 mod player_limit;

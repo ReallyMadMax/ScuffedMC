@@ -61,7 +61,11 @@ pub(crate) fn hurt_blocking_item<E: LivingEntity + ?Sized>(
     let slot = EquipmentSlot::from(hand);
     let mut broke = false;
     user.with_equipment_slot_mut(slot, &mut |stack| {
-        broke = stack.hurt_and_break(item_damage, user.has_infinite_materials());
+        broke = if let Some(p) = user.as_player() {
+            p.ancestry_wear(stack, item_damage, user.has_infinite_materials())
+        } else {
+            stack.hurt_and_break(item_damage, user.has_infinite_materials())
+        };
     });
     if broke {
         user.on_equipped_item_broken(item.item(), slot);

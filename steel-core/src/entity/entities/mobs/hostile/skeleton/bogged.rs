@@ -135,10 +135,11 @@ impl BoggedEntity {
             self.shear(&world, SoundSource::Players, &item_stack);
             self.game_event_with_source_entity(&vanilla_game_events::SHEAR, Some(player));
             let has_infinite_materials = player.has_infinite_materials();
-            player
-                .inventory
-                .lock()
-                .hurt_item_in_hand(hand, 1, has_infinite_materials);
+            player.inventory.lock().hurt_item_in_hand(
+                hand,
+                1,
+                has_infinite_materials || player.arcane_flood(),
+            );
         }
         InteractionResult::Success
     }

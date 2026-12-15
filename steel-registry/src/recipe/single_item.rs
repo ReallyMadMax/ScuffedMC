@@ -5,7 +5,10 @@ use steel_utils::{DowncastType, DowncastTypeKey};
 use crate::item_stack::ItemStack;
 use crate::item_stack_template::ItemStackTemplate;
 
-use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
+use super::display::RecipeDisplay;
+use super::{
+    Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties, RecipeTypeEntryRef,
+};
 
 /// Input shared by cooking and stonecutting recipe types.
 #[derive(Debug, Clone)]
@@ -50,6 +53,10 @@ impl RecipeData for CookingRecipe {
     fn properties(&self) -> Option<&RecipeProperties> {
         Some(&self.properties)
     }
+
+    fn display(&self, recipe_type: RecipeTypeEntryRef) -> Vec<RecipeDisplay> {
+        super::display::recipes::cooking(self, recipe_type)
+    }
 }
 
 /// Stonecutter recipe data.
@@ -68,6 +75,10 @@ unsafe impl DowncastType for StonecuttingRecipe {
 impl RecipeData for StonecuttingRecipe {
     fn properties(&self) -> Option<&RecipeProperties> {
         Some(&self.properties)
+    }
+
+    fn display(&self, _recipe_type: RecipeTypeEntryRef) -> Vec<RecipeDisplay> {
+        super::display::recipes::stonecutting(self)
     }
 }
 

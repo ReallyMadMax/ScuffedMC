@@ -172,8 +172,8 @@ impl BeehiveBlock {
         let has_infinite_materials = player.has_infinite_materials();
         let broken = inv.with_item(|stack| {
             let item = stack.item;
-            stack
-                .hurt_and_break(1, has_infinite_materials)
+            player
+                .ancestry_wear(stack, 1, has_infinite_materials)
                 .then_some(item)
         });
         if let Some(item) = broken {

@@ -2,17 +2,21 @@
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
+use steel_registry::REGISTRY;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::recipe::UntypedRecipeRef;
 use steel_registry::vanilla_items;
 use steel_utils::{DowncastType, DowncastTypeKey};
 
 use crate::behavior::ITEM_BEHAVIORS;
 use crate::block_entity::entities::{FurnaceContainer, pop_furnace_experience};
 use crate::entity::Entity as _;
+use crate::inventory::container::Container as _;
 use crate::inventory::fuel_values::VANILLA_FUEL_VALUES;
 use crate::inventory::lock::{ContainerLockGuard, ContainerRef};
 use crate::inventory::slots::{NormalSlot, Slot, SlotStorage};
 use crate::player::Player;
+use crate::player::advancement::triggers;
 
 /// Accepts furnace fuel and empty buckets, with Vanilla's bucket stack limit.
 pub struct FurnaceFuelSlot {
@@ -165,16 +169,31 @@ impl Slot for FurnaceResultSlot {
         player: &Player,
     ) -> Option<ItemStack> {
         self.check_take_achievements(stack, player);
-        // TODO: Award used recipes and trigger RECIPE_CRAFTED once supported.
         let (container, _) = self.storage().physical_backing()?;
         let container_id = container.container_id();
-        let recipes = guard
+        let taken = guard
             .get_typed_mut::<FurnaceContainer>(container_id)
-            .map(FurnaceContainer::take_recipes_used);
+            .map(|furnace| {
+                let items: Vec<ItemStack> = (0..furnace.get_container_size())
+                    .map(|slot| furnace.get_item(slot).clone())
+                    .collect();
+                (furnace.take_recipes_used(), items)
+            });
         self.base.set_changed(guard);
-        if let Some(recipes) = recipes {
+        if let Some((recipes, items)) = taken {
+            // Vanilla `awardUsedRecipesAndPopExperience`: experience, then the recipes, then
+            // `recipe_crafted` for each with the furnace's items. All fire triggers, so they
+            // run unlocked.
             guard.run_unlocked(|| {
+                let used: Vec<UntypedRecipeRef> = recipes
+                    .keys()
+                    .filter_map(|key| REGISTRY.recipes.by_key(key))
+                    .collect();
                 pop_furnace_experience(&player.get_world(), player.position(), recipes);
+                player.award_recipes(&used);
+                for recipe in used {
+                    triggers::recipe_crafted(player, recipe, &items);
+                }
             });
         }
         None

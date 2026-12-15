@@ -4,6 +4,7 @@ use simdnbt::owned::{NbtList, NbtTag};
 use steel_registry::{enchantment_effect::EnchantmentEffectComponent, item_stack::ItemStack};
 use steel_utils::{DowncastType, DowncastTypeKey, types::InteractionHand};
 
+use crate::behavior::items::projectile_weapon::ProjectileWeaponItem;
 use crate::inventory::{
     container::Container,
     equipment::{EntityEquipment, EquipmentSlot},
@@ -135,6 +136,15 @@ impl PlayerInventory {
     /// Panics if the slot is not a valid hotbar slot (must be 0-8).
     pub fn set_selected_slot(&mut self, slot: u8) {
         if Self::is_hotbar_slot(slot) {
+            // Both hotkeys select the single stack that owns the staff.
+            let slot = if slot > 0
+                && self.items[usize::from(slot)].is_empty()
+                && crate::heritage::powers::wand::is_staff(&self.items[usize::from(slot - 1)])
+            {
+                slot - 1
+            } else {
+                slot
+            };
             if self.selected != slot {
                 self.selected = slot;
                 // A different hotbar stack is now in the main hand.
@@ -275,6 +285,20 @@ impl PlayerInventory {
         result
     }
 
+    /// Vanilla `Player.getProjectile`'s search: the hand holding ammo `weapon` takes there,
+    /// off hand first, else the first slot holding ammo it takes at all.
+    #[must_use]
+    pub(crate) fn projectile_slot(&self, weapon: &dyn ProjectileWeaponItem) -> Option<usize> {
+        [EquipmentSlot::OffHand, EquipmentSlot::MainHand]
+            .into_iter()
+            .map(|slot| self.equipment_slot_index(slot))
+            .find(|&index| weapon.supports_held_projectile(&self.items[index]))
+            .or_else(|| {
+                (0..Self::CONTAINER_SIZE)
+                    .find(|&index| weapon.supports_projectile(&self.items[index]))
+            })
+    }
+
     /// Returns the number of times this inventory has been modified.
     #[must_use]
     pub const fn get_times_changed(&self) -> u32 {
@@ -294,7 +318,7 @@ impl PlayerInventory {
     #[must_use]
     pub fn get_free_slot(&self) -> Option<u8> {
         (0..Self::INVENTORY_SIZE)
-            .find(|&i| self.items[i].is_empty())
+            .find(|&i| self.items[i].is_empty() && !self.covered(i, i))
             .map(|i| i as u8)
     }
 
@@ -307,14 +331,18 @@ impl PlayerInventory {
     pub fn get_suitable_hotbar_slot(&self) -> u8 {
         for slot in 0..Self::SELECTION_SIZE {
             let index = (self.selected + slot) % Self::SELECTION_SIZE;
-            if self.items[usize::from(index)].is_empty() {
+            if self.items[usize::from(index)].is_empty()
+                && !self.covered(index.into(), index.into())
+            {
                 return index;
             }
         }
 
         for slot in 0..Self::SELECTION_SIZE {
             let index = (self.selected + slot) % Self::SELECTION_SIZE;
-            if !self.items[usize::from(index)].is_enchanted() {
+            if !self.items[usize::from(index)].is_enchanted()
+                && !self.covered(index.into(), index.into())
+            {
                 return index;
             }
         }
@@ -349,6 +377,9 @@ impl PlayerInventory {
             return;
         }
         let selected = self.selected as usize;
+        if !self.fits(selected, &self.items[slot]) || !self.fits(slot, &self.items[selected]) {
+            return;
+        }
         self.items.swap(selected, slot);
         self.set_changed();
     }
@@ -359,7 +390,7 @@ impl PlayerInventory {
         // Find first empty hotbar slot
         for i in 0..Self::SELECTION_SIZE {
             let j = usize::from(i);
-            if self.items[j].is_empty() {
+            if self.items[j].is_empty() && self.fits(j, &stack) {
                 self.items[j] = stack;
                 self.selected = i;
                 self.set_changed();
@@ -367,6 +398,9 @@ impl PlayerInventory {
             }
         }
         // No empty slot, replace current slot
+        if !self.fits(self.selected.into(), &stack) {
+            return false;
+        }
         self.items[self.selected as usize] = stack;
         self.set_changed();
         true

@@ -15,10 +15,11 @@ use steel_protocol::packets::game::{
     SChatCommand, SChatCommandSigned, SChatSessionUpdate, SChunkBatchReceived, SClientCommand,
     SClientTickEnd, SCommandSuggestion, SContainerButtonClick, SContainerClick, SContainerClose,
     SContainerSlotStateChanged, SInteract, SMovePlayer, SMovePlayerPos, SMovePlayerPosRot,
-    SMovePlayerRot, SMovePlayerStatusOnly, SMoveVehicle, SPickItemFromBlock, SPlayerAbilities,
-    SPlayerAction, SPlayerCommand, SPlayerInput, SPlayerLoad, SPunch, SRenameItem,
-    SSeenAdvancement, SSelectTrade, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SSignUpdate,
-    SSpectatorAction, SUseItem, SUseItemOn,
+    SMovePlayerRot, SMovePlayerStatusOnly, SMoveVehicle, SPaddleBoat, SPickItemFromBlock,
+    SPlaceRecipe, SPlayerAbilities, SPlayerAction, SPlayerCommand, SPlayerInput, SPlayerLoad,
+    SPunch, SRecipeBookChangeSettings, SRecipeBookSeenRecipe, SRenameItem, SSeenAdvancement,
+    SSelectTrade, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot, SSignUpdate, SSpectatorAction,
+    SUseItem, SUseItemOn,
 };
 
 use crate::command::handle_client_request;
@@ -89,6 +90,7 @@ enum ScheduledPlayPacketKind {
     ClientTickEnd,
     MovePlayer(SMovePlayer),
     MoveVehicle(SMoveVehicle),
+    PaddleBoat(SPaddleBoat),
     PlayerLoaded,
     ChatCommand(SChatCommand),
     ChatCommandSigned(SChatCommandSigned),
@@ -116,6 +118,9 @@ enum ScheduledPlayPacketKind {
     ChangeGameMode(SChangeGameMode),
     ChangeDifficulty(SChangeDifficulty),
     UpdateSelectedTab(SSeenAdvancement),
+    RecipeBookSeenRecipe(SRecipeBookSeenRecipe),
+    PlaceRecipe(SPlaceRecipe),
+    RecipeBookChangeSettings(SRecipeBookChangeSettings),
 }
 
 enum ImmediatePlayPacket {
@@ -212,6 +217,8 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::ChatAck(_)
             | ScheduledPlayPacketKind::MovePlayer(_)
             | ScheduledPlayPacketKind::MoveVehicle(_)
+            | ScheduledPlayPacketKind::PaddleBoat(_)
+            | ScheduledPlayPacketKind::PlaceRecipe(_)
             | ScheduledPlayPacketKind::ContainerClick(_)
             | ScheduledPlayPacketKind::RenameItem(_)
             | ScheduledPlayPacketKind::SelectTrade(_)
@@ -221,7 +228,11 @@ impl ScheduledPlayPacket {
             | ScheduledPlayPacketKind::SpectatorAction(_)
             | ScheduledPlayPacketKind::ChangeGameMode(_)
             | ScheduledPlayPacketKind::ChangeDifficulty(_)
-            | ScheduledPlayPacketKind::UpdateSelectedTab(_) => ScheduledPacketExecution::Serialized,
+            | ScheduledPlayPacketKind::UpdateSelectedTab(_)
+            | ScheduledPlayPacketKind::RecipeBookSeenRecipe(_)
+            | ScheduledPlayPacketKind::RecipeBookChangeSettings(_) => {
+                ScheduledPacketExecution::Serialized
+            }
             // Combat spans source and target state, custom payloads have no constrained resource
             // contract, and the unimplemented menu handlers have no auditable transaction yet.
             ScheduledPlayPacketKind::Attack(_)
@@ -248,6 +259,10 @@ impl ScheduledPlayPacket {
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one dispatch arm per scheduled serverbound play packet"
+    )]
     pub(crate) fn handle(self, player: Arc<Player>, server: &Arc<Server>) {
         if !player.has_joined_world() && !self.can_process_before_join() {
             return;
@@ -275,6 +290,7 @@ impl ScheduledPlayPacket {
             ScheduledPlayPacketKind::ClientTickEnd => player.handle_client_tick_end(),
             ScheduledPlayPacketKind::MovePlayer(packet) => player.handle_move_player(packet),
             ScheduledPlayPacketKind::MoveVehicle(packet) => player.handle_move_vehicle(packet),
+            ScheduledPlayPacketKind::PaddleBoat(packet) => player.handle_paddle_boat(packet),
             ScheduledPlayPacketKind::PlayerLoaded => {
                 if player.mark_client_loaded_from_network() {
                     player.send_inventory_to_remote();
@@ -348,6 +364,13 @@ impl ScheduledPlayPacket {
             }
             ScheduledPlayPacketKind::UpdateSelectedTab(packet) => {
                 player.handle_seen_advancement(packet);
+            }
+            ScheduledPlayPacketKind::PlaceRecipe(packet) => player.handle_place_recipe(packet),
+            ScheduledPlayPacketKind::RecipeBookSeenRecipe(packet) => {
+                player.handle_recipe_book_seen_recipe(packet);
+            }
+            ScheduledPlayPacketKind::RecipeBookChangeSettings(packet) => {
+                player.handle_recipe_book_change_settings(packet);
             }
         }
     }
@@ -733,6 +756,9 @@ impl JavaConnection {
             play::S_MOVE_VEHICLE => scheduled(ScheduledPlayPacketKind::MoveVehicle(
                 SMoveVehicle::read_packet(data)?,
             )),
+            play::S_PADDLE_BOAT => scheduled(ScheduledPlayPacketKind::PaddleBoat(
+                SPaddleBoat::read_packet(data)?,
+            )),
             play::S_PLAYER_LOADED => {
                 let _ = SPlayerLoad::read_packet(data)?;
                 scheduled(ScheduledPlayPacketKind::PlayerLoaded)
@@ -822,6 +848,19 @@ impl JavaConnection {
             play::S_SEEN_ADVANCEMENTS => scheduled(ScheduledPlayPacketKind::UpdateSelectedTab(
                 SSeenAdvancement::read_packet(data)?,
             )),
+            play::S_PLACE_RECIPE => scheduled(ScheduledPlayPacketKind::PlaceRecipe(
+                SPlaceRecipe::read_packet(data)?,
+            )),
+            play::S_RECIPE_BOOK_SEEN_RECIPE => {
+                scheduled(ScheduledPlayPacketKind::RecipeBookSeenRecipe(
+                    SRecipeBookSeenRecipe::read_packet(data)?,
+                ))
+            }
+            play::S_RECIPE_BOOK_CHANGE_SETTINGS => {
+                scheduled(ScheduledPlayPacketKind::RecipeBookChangeSettings(
+                    SRecipeBookChangeSettings::read_packet(data)?,
+                ))
+            }
             id => DecodedPlayPacket::Immediate(ImmediatePlayPacket::Unknown(id)),
         })
     }

@@ -548,6 +548,54 @@ mod tests {
     }
 
     #[test]
+    fn taking_furnace_output_unlocks_the_smelted_recipes() {
+        use std::sync::Arc;
+
+        use steel_utils::Identifier;
+        use steel_utils::locks::IntoShared as _;
+
+        use crate::behavior::init_behaviors;
+        use crate::inventory::click::{Click, MouseButton};
+        use crate::inventory::menu::kinds::furnace_menu;
+        use crate::test_support::{TestPlayerBuilder, fresh_test_world};
+
+        init_vanilla_registry();
+        init_behaviors();
+        let mut furnace = FurnaceContainer::new(FurnaceKind::Furnace);
+        furnace.set_item(SLOT_INPUT, ItemStack::new(&vanilla_items::IRON_ORE));
+        furnace.set_item(SLOT_FUEL, ItemStack::new(&vanilla_items::COAL));
+        while furnace.items[SLOT_RESULT].is_empty() {
+            furnace.tick();
+        }
+        let fixture = fresh_test_world("furnace_unlocks_recipe");
+        let player = TestPlayerBuilder::new(Arc::clone(&fixture.world), "Smelter", 1).build();
+        let mut menu = furnace_menu(
+            Arc::clone(&player.inventory),
+            1,
+            ContainerRef::from(furnace.into_shared()),
+            FurnaceKind::Furnace,
+        );
+
+        menu.clicked(
+            Click::Pickup {
+                slot: SLOT_RESULT,
+                button: MouseButton::Left,
+            },
+            &player,
+        );
+
+        assert!(menu.behavior().carried().is(&vanilla_items::IRON_INGOT));
+        assert!(
+            player
+                .recipe_book
+                .lock()
+                .contains(&Identifier::vanilla_static(
+                    "iron_ingot_from_smelting_iron_ore"
+                ))
+        );
+    }
+
+    #[test]
     fn furnace_consumes_one_fuel_and_finishes_at_recipe_cooking_time() {
         cook_iron(FurnaceKind::Furnace, 200, 1600);
     }

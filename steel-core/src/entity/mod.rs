@@ -908,6 +908,7 @@ pub use conversion::{AfterConversion, ConversionParams, ConversionType};
 pub use crackiness::{Crackiness, CrackinessLevel};
 pub(crate) use cube_mob::{AbstractCubeMob, CubeMobBase};
 pub(crate) use entity::apply_entity_look_at;
+pub(crate) use entity::dismount_vehicle;
 pub(crate) use entity::nbt_dvec3;
 pub(crate) use entity::position_rider_default;
 pub use entity::{
@@ -928,6 +929,7 @@ pub use living_base::{
     LivingTravelInput, MobEffectAddResult, MobEffectInstance, MobEffectSyncChange,
     MobEffectSyncPacket, sync_dirty_mob_effects,
 };
+pub(crate) use living_entity::LIVING_ENTITY_FLAG_SPIN_ATTACK;
 pub use living_entity::LivingEntity;
 pub(crate) use manager::EntityCollisionCandidates;
 #[cfg(feature = "benchmark-support")]

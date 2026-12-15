@@ -191,8 +191,10 @@ impl DolphinEntity {
             goal_selector.add_goal(6, MeleeAttackGoal::new(f64::from(1.2_f32), true));
             goal_selector.add_goal(7, MoveToItemGoal::default());
             goal_selector.add_goal(8, PlayWithItemsGoal);
-            // TODO(boats): vanilla adds a `FollowPlayerRiddenEntityGoal` for `AbstractBoat`
-            // here, before the nautilus one.
+            goal_selector.add_goal(
+                8,
+                FollowPlayerRiddenEntityGoal::new(|entity| entity.as_abstract_boat().is_some()),
+            );
             goal_selector.add_goal(
                 8,
                 FollowPlayerRiddenEntityGoal::new(|entity| entity.as_abstract_nautilus().is_some()),

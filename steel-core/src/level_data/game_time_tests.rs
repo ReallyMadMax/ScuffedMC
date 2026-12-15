@@ -143,6 +143,33 @@ async fn game_time_wraps_and_persists_the_signed_value() {
     fs::remove_dir_all(dir).await.expect("cleanup");
 }
 
+#[tokio::test]
+async fn a_prepared_save_writes_the_data_from_when_it_was_prepared() {
+    init_vanilla_registry();
+    let dir = temp_level_data_dir("prepared-save");
+    write_time(&dir, Some(1234.into())).await;
+    let mut primary = load(&dir, GameTimeSource::Primary).await.expect("primary");
+    primary.advance_game_time();
+
+    let Some(save) = primary.prepare_save().expect("level data serializes") else {
+        panic!("dirty level data prepares a save");
+    };
+    assert!(!primary.is_dirty());
+    assert!(primary.prepare_save().expect("serializes").is_none());
+    primary.advance_game_time();
+    save.write().await.expect("write prepared save");
+
+    assert_eq!(
+        load(&dir, GameTimeSource::Primary)
+            .await
+            .expect("reload")
+            .game_time_handle()
+            .ticks(),
+        1235
+    );
+    fs::remove_dir_all(dir).await.expect("cleanup");
+}
+
 #[test]
 fn damage_history_expires_past_its_longest_timeout_across_signed_clock_wrap() {
     use crate::entity::damage::{DamageHistory, DamageSource, MAX_DAMAGE_SOURCE_AGE_TICKS};

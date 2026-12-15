@@ -1,7 +1,8 @@
 //! Smithing table result slot.
 use std::sync::Arc;
 
-use steel_registry::{item_stack::ItemStack, level_events};
+use steel_registry::recipe::{SmithingRecipeInput, UntypedRecipeRef, vanilla_recipe_types};
+use steel_registry::{REGISTRY, item_stack::ItemStack, level_events};
 use steel_utils::{BlockPos, locks::Shared};
 
 use crate::{
@@ -38,6 +39,27 @@ impl SmithingResultHandler {
     }
 }
 
+impl SmithingResultHandler {
+    /// Vanilla `recipeUsed`: the recipe matching the current inputs, with those inputs.
+    fn used_recipe(
+        &self,
+        guard: &ContainerLockGuard,
+    ) -> Option<(UntypedRecipeRef, Vec<ItemStack>)> {
+        let input = guard.get(ContainerId::from_arc(&self.input_container))?;
+        let inputs: Vec<ItemStack> = (0..input.get_container_size())
+            .map(|slot| input.get_item(slot).clone())
+            .collect();
+        let [template, base, addition] = inputs.as_slice() else {
+            return None;
+        };
+        let recipe = REGISTRY.recipes.find_match(
+            &vanilla_recipe_types::SMITHING,
+            &SmithingRecipeInput::new(template.clone(), base.clone(), addition.clone()),
+        )?;
+        Some((REGISTRY.recipes.by_key(recipe.key())?, inputs))
+    }
+}
+
 impl ResultHandler for SmithingResultHandler {
     fn result_container(&self) -> ContainerRef {
         ContainerRef::from(Arc::clone(&self.result_container))
@@ -52,9 +74,13 @@ impl ResultHandler for SmithingResultHandler {
     fn on_result_taken(
         &self,
         guard: &mut ContainerLockGuard,
-        _player: &Player,
+        player: &Player,
     ) -> Option<ItemStack> {
-        // TODO: Award the used recipe once recipe unlocking exists (vanilla `awardUsedRecipes`).
+        // Vanilla awards the used recipe with the inputs before they are consumed; awarding
+        // fires triggers, so it runs unlocked.
+        if let Some((recipe, inputs)) = self.used_recipe(guard) {
+            guard.run_unlocked(|| player.award_used_recipes(recipe, &inputs));
+        }
         let Some(input) = guard.get_mut(ContainerId::from_arc(&self.input_container)) else {
             log::warn!("input container not locked while taking the smithing result");
             return None;

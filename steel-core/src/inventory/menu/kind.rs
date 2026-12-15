@@ -8,6 +8,7 @@ use steel_utils::{BlockPos, ErasedType};
 
 use crate::inventory::container::DEFAULT_DISTANCE_BUFFER;
 use crate::inventory::menu::behavior::MenuBehavior;
+use crate::recipe_book::place::{PostPlaceAction, RecipePlacement};
 use crate::world::World;
 use crate::{
     inventory::lock::{ContainerId, ContainerLockGuard},
@@ -76,6 +77,12 @@ pub trait MenuKind: ErasedType + Send + Sync {
         _guard: &mut ContainerLockGuard,
         _player: &Player,
     ) {
+    }
+
+    /// Finish an in-progress edit before the remaining inputs are returned.
+    /// Implementations must consume the inputs belonging to the returned item.
+    fn finish_edit(&mut self) -> Option<ItemStack> {
+        None
     }
 
     /// Extra cleanup on close beyond [`Menu::removed`].
@@ -177,6 +184,17 @@ pub trait MenuKind: ErasedType + Send + Sync {
         _slot_index: usize,
         _player: &Player,
     ) -> Option<ItemStack> {
+        None
+    }
+
+    /// Vanilla `RecipeBookMenu.handlePlacement`: moves `request`'s ingredients into the
+    /// grid. `None` for menus without a recipe book.
+    fn handle_recipe_placement(
+        &mut self,
+        _behavior: &mut MenuBehavior,
+        _request: RecipePlacement,
+        _player: &Player,
+    ) -> Option<PostPlaceAction> {
         None
     }
 }

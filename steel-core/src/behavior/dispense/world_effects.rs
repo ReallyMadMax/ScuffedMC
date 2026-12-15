@@ -13,6 +13,7 @@ use steel_utils::Direction;
 use steel_utils::axis::Axis;
 use steel_utils::types::UpdateFlags;
 
+use super::entity_targets::SulfurCubeBlockDispenseBehavior;
 use super::{BlockSource, DefaultDispense, Dispensed};
 use crate::behavior::blocks::{CarvedPumpkinBlock, TntBlock, WitherSkullBlock};
 use crate::behavior::items::BoneMealItem;
@@ -75,8 +76,9 @@ impl DefaultDispense for TntDispenseBehavior {
             };
         }
         let target = source.pos.relative(source.facing());
-        // TODO: Let a sulfur cube at `target` swallow the TNT first (vanilla
-        // `SulfurCubeBlockDispenseItemBehavior.dispenseBlock`) once sulfur cubes exist.
+        if SulfurCubeBlockDispenseBehavior::dispense_block(world, target, &mut stack) {
+            return Dispensed::success(stack);
+        }
         let tnt = TntBlock::primed_entity(world, target, None);
         let position = tnt.position();
         if let Err(error) = world.try_add_entity(tnt) {

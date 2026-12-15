@@ -19,6 +19,7 @@ pub use banner::{is_ominous_banner, ominous_banner};
 pub(crate) use glue::raider_entity;
 pub use raid::{Raid, RaidStatus, num_groups};
 pub use raids::Raids;
+pub(crate) use raids::SavedRaids;
 
 use std::sync::Arc;
 

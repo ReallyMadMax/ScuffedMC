@@ -98,7 +98,7 @@ impl NoteBlock {
         2.0_f64.powf((f64::from(note) - 12.0) / 12.0) as f32
     }
 
-    fn sound_event(instrument: NoteBlockInstrument) -> Option<SoundEventRef> {
+    pub(crate) fn sound_event(instrument: NoteBlockInstrument) -> Option<SoundEventRef> {
         Some(match instrument {
             NoteBlockInstrument::Harp => &sound_events::BLOCK_NOTE_BLOCK_HARP,
             NoteBlockInstrument::Basedrum => &sound_events::BLOCK_NOTE_BLOCK_BASEDRUM,

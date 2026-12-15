@@ -682,7 +682,7 @@ impl SulfurCubeEntity {
                 let mut inventory = player.inventory.lock();
                 let used = inventory.get_item_in_hand_mut(hand);
                 if used.is(&vanilla_items::FLINT_AND_STEEL) {
-                    let _ = used.hurt_and_break(1, has_infinite_materials);
+                    let _ = player.ancestry_wear(used, 1, has_infinite_materials);
                 } else {
                     used.consume(1, has_infinite_materials);
                 }
@@ -696,9 +696,11 @@ impl SulfurCubeEntity {
             self.game_event_with_source_entity(&vanilla_game_events::SHEAR, Some(player));
             let has_infinite_materials = player.has_infinite_materials();
             let mut inventory = player.inventory.lock();
-            let _ = inventory
-                .get_item_in_hand_mut(hand)
-                .hurt_and_break(1, has_infinite_materials);
+            let _ = player.ancestry_wear(
+                inventory.get_item_in_hand_mut(hand),
+                1,
+                has_infinite_materials,
+            );
             inventory.set_changed();
             // TODO(advancements): PLAYER_SHEARED_EQUIPMENT.
             return InteractionResult::Success;
@@ -802,6 +804,11 @@ fn rotate(vector: Vec2, angle: f32) -> Vec2 {
 }
 
 impl Entity for SulfurCubeEntity {
+    /// Vanilla `SulfurCube.isInvulnerableToPiercingWeapon`: spears still reach a lit cube.
+    fn is_invulnerable_to_piercing_weapon(&self) -> bool {
+        self.default_is_invulnerable_to_piercing_weapon() && !self.is_primed()
+    }
+
     fn base(&self) -> &EntityBase {
         &self.base
     }

@@ -1,6 +1,7 @@
 //! Furnace, blast-furnace, and smoker menus.
 
 use crate::player::player_inventory::Prediction;
+use crate::recipe_book::place::{self, PostPlaceAction, RecipePlacement};
 use std::array::from_fn;
 
 use steel_registry::recipe::SingleItemRecipeInput;
@@ -101,6 +102,21 @@ impl FurnaceMenuKind {
 }
 
 impl MenuKind for FurnaceMenuKind {
+    /// Vanilla `handlePlacement`.
+    fn handle_recipe_placement(
+        &mut self,
+        behavior: &mut MenuBehavior,
+        request: RecipePlacement,
+        player: &Player,
+    ) -> Option<PostPlaceAction> {
+        Some(place::place_cooking_recipe(
+            behavior,
+            player,
+            self.kind.recipe_type().entry(),
+            request,
+        ))
+    }
+
     fn still_valid(&self, _behavior: &MenuBehavior, player: &Player) -> bool {
         self.container.still_valid(player)
     }

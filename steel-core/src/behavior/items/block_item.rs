@@ -137,7 +137,23 @@ impl BlockItem {
             placed_state = Self::update_block_state_from_tag(&context, place_pos, placed_state);
             Self::update_block_entity_components(&context, place_pos);
             let placed_behavior = BLOCK_BEHAVIORS.get_behavior(placed_state.get_block());
+            if context
+                .player()
+                .and_then(|p| p.server.upgrade())
+                .is_some_and(|s| s.heritage.is_some())
+            {
+                context.world.builds.mark(place_pos, placed_state);
+            }
             placed_behavior.set_placed_by(placed_state, context.world, place_pos, context.source());
+            if (placed_state.get_block() == &vanilla_blocks::CAMPFIRE
+                || placed_state.get_block() == &vanilla_blocks::SOUL_CAMPFIRE)
+                && let Some(player) = context.player()
+                && let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                let item = context.with_item(Clone::clone);
+                store.powers.pitch(player, context.world, place_pos, &item);
+            }
         }
 
         // Play place sound (exclude the placing player, they hear it client-side)

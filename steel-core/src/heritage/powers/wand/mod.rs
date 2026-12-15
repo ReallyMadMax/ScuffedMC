@@ -1,0 +1,566 @@
+//! Each binding stores its own recovery. Only the server advances bolts.
+mod affinity;
+mod escort;
+mod impact;
+mod mana;
+mod recipe;
+mod spirits;
+mod terrain;
+mod weave;
+use super::{
+    Arc, ClipBlockShape, ClipFluid, DVec3, Entity, FxHashMap, Player, SECOND, SyncMutex, Uuid,
+    Weak, World, allies, barrage, message, nearby, shared,
+};
+use recipe::{Element, Rune, Spell, Wood};
+pub(crate) use recipe::{craft, inventory_slots, is_staff, is_wand, unpack};
+use steel_utils::BlockPos;
+
+const SPARK_RANGE: f64 = 5.;
+const SEEK_RADIUS: f64 = 8.;
+// Standard lifetime. Upgraded long-range casts can need more flight time.
+const MAX_AGE: u64 = 16 * SECOND;
+const ECHO_DELAY: u64 = 12;
+const WALL_GAP: f64 = 0.04;
+const FAN_ANGLE: f64 = 0.21;
+// Cover the longest upgraded Reach + Focus casts and their impact footprint.
+const FX_RADIUS: f64 = 256.;
+
+#[derive(Default)]
+pub(crate) struct Wands {
+    effects: weave::Effects,
+    escorts: escort::Escorts,
+    clock: mana::Clock,
+    familiar_ready: SyncMutex<FxHashMap<Uuid, u64>>,
+    flight: SyncMutex<Vec<Bolt>>,
+}
+
+#[derive(Clone, Copy)]
+enum Stage {
+    Primary,
+    Spark,
+    Aftershock(u64),
+}
+
+struct Bolt {
+    stage: Stage,
+    inherited: Option<Weak<dyn Entity>>,
+    visited: Vec<i32>,
+    pierces: u32,
+    relay: bool,
+    caster: Weak<Player>,
+    world: Weak<World>,
+    spell: Arc<Spell>,
+    pos: DVec3,
+    dir: DVec3,
+    left: f64,
+    bounces: u32,
+    born: u64,
+}
+
+impl Wands {
+    pub(super) fn sync(&self, p: &Player, now: u64) {
+        self.clock.send(p, now);
+    }
+    pub(super) fn reset(&self, id: Uuid) {
+        self.effects.reset(id);
+        self.escorts.clear(id);
+        self.flight
+            .lock()
+            .retain(|b| b.caster.upgrade().is_some_and(|p| p.uuid() != id));
+    }
+    fn pay(
+        &self,
+        id: Uuid,
+        item: &mut steel_registry::item_stack::ItemStack,
+        spell: &Spell,
+        now: u64,
+    ) -> Result<(), String> {
+        let recovery = spell.recovery();
+        let mut charge = || self.clock.charge(item, now, spell.mana(), recovery);
+        if !spell.has(Rune::Familiar) {
+            return charge();
+        }
+        // Changing wands or re-binding ingredients cannot skip summon recovery.
+        let mut ready = self.familiar_ready.lock();
+        if let Some(&until) = ready.get(&id).filter(|&&tick| tick > now) {
+            return Err(format!(
+                "Familiar · {:.1}s",
+                (until - now) as f64 / SECOND as f64
+            ));
+        }
+        charge()?;
+        ready.insert(id, now + recovery);
+        Ok(())
+    }
+
+    pub(super) fn cast(&self, p: &Arc<Player>, now: u64) {
+        use crate::inventory::container::Container;
+        let (spell, result) = {
+            let mut inventory = p.inventory.lock();
+            let item = inventory.get_selected_item_mut();
+            let Some(spell) = Spell::read(item) else {
+                drop(inventory);
+                shared::report(p, "Hold a crafted wand or staff in your main hand");
+                return;
+            };
+            let result = self.pay(p.uuid(), item, &spell, now);
+            if result.is_ok() {
+                inventory.set_changed();
+            }
+            (spell, result)
+        };
+        self.sync(p, now);
+        if let Err(error) = result {
+            shared::report(p, &error);
+            return;
+        }
+        let spell = Arc::new(spell);
+        self.begin(p, spell, now, p.is_crouching(), 0);
+    }
+    fn launch(&self, p: &Arc<Player>, spell: Arc<Spell>, now: u64, self_cast: bool) {
+        let w = p.get_world();
+        let eye = p.position() + DVec3::Y * p.get_eye_height();
+        let aim = if spell.has(Rune::Reverse) {
+            -p.look_angle()
+        } else {
+            p.look_angle()
+        };
+        let cast = if self_cast { "selfcast" } else { "cast" };
+        spell.fx(&w, cast, eye, aim, 1.);
+        if !spell.has(Rune::OnImpact) {
+            if spell.has(Rune::Barrier) && !spell.has(Rune::Familiar) {
+                self.arm_guard(p, &spell, now);
+            }
+            self.movement(p, &spell, aim, now);
+        }
+        if self_cast {
+            self.resolve(
+                p,
+                &spell,
+                p.position() + DVec3::Y * 0.5,
+                None,
+                DVec3::ZERO,
+                now,
+            );
+            return;
+        }
+        self.volley(p, &spell, now, eye, aim, None);
+    }
+
+    fn volley(
+        &self,
+        p: &Arc<Player>,
+        spell: &Arc<Spell>,
+        now: u64,
+        eye: DVec3,
+        aim: DVec3,
+        inherited: Option<&Arc<dyn Entity>>,
+    ) {
+        let w = p.get_world();
+        let forks = spell.extra_bolts();
+        let spread = FAN_ANGLE * (if spell.has(Rune::Scatter) { 2. } else { 1. })
+            / (1. + spell.bonus(Rune::Sight));
+        let side = aim.cross(DVec3::Y).try_normalize().unwrap_or(DVec3::X);
+        let mut flight = self.flight.lock();
+        for n in 0..=forks {
+            // Keep one inherited bolt on the chosen target even in a two-shot fan.
+            let middle = if inherited.is_some() {
+                f64::from(forks / 2)
+            } else {
+                f64::from(forks) * 0.5
+            };
+            let angle = (f64::from(n) - middle) * spread;
+            flight.push(Bolt {
+                stage: Stage::Primary,
+                inherited: inherited.map(Arc::downgrade),
+                visited: Vec::new(),
+                pierces: spell.rank(Rune::Pierce),
+                relay: spell.has(Rune::Relay),
+                caster: Arc::downgrade(p),
+                world: Arc::downgrade(&w),
+                spell: Arc::clone(spell),
+                pos: eye,
+                dir: aim * angle.cos() + side * angle.sin(),
+                left: spell.range(),
+                bounces: spell.rank(Rune::Bounce) + u32::from(spell.wood == Wood::Bamboo),
+                born: now,
+            });
+        }
+    }
+    pub(super) fn tick(&self, now: u64) {
+        self.update(now);
+        // Effects may trigger another ability. Never hold the queue lock across world calls.
+        let mut bolts = std::mem::take(&mut *self.flight.lock());
+        if bolts.is_empty() {
+            return;
+        }
+        let mut children = Vec::new();
+        bolts.retain_mut(|bolt| bolt.advance(now, &mut children, self));
+        bolts.append(&mut children);
+        self.flight.lock().append(&mut bolts);
+    }
+}
+
+fn spell_targets(w: &World, caster: &Player, at: DVec3, radius: f64) -> Vec<Arc<dyn Entity>> {
+    let mut targets = super::nearby_matching(w, at, radius, |e| {
+        e.as_player().is_none() && (barrage::hostile(e) || e.base().opposing_familiar(caster))
+    });
+    targets.extend(
+        allies(w, at, radius)
+            .into_iter()
+            .filter(|other| opponents(caster, other))
+            .map(|other| other as Arc<dyn Entity>),
+    );
+    targets.sort_unstable_by(|a, b| {
+        a.position()
+            .distance_squared(at)
+            .total_cmp(&b.position().distance_squared(at))
+    });
+    targets.truncate(super::MAX_TARGETS);
+    targets
+}
+
+fn opponents(caster: &Player, target: &Player) -> bool {
+    caster.uuid() != target.uuid()
+        && !caster.is_allied_to(target)
+        && !target.abilities.lock().invulnerable
+        && caster.can_harm_player(target)
+}
+
+fn visible(w: &World, a: DVec3, b: DVec3) -> bool {
+    w.clip(a, b, ClipBlockShape::Collider, ClipFluid::None).miss
+}
+
+impl Bolt {
+    fn advance(&mut self, now: u64, children: &mut Vec<Bolt>, book: &Wands) -> bool {
+        let (Some(p), Some(w)) = (self.caster.upgrade(), self.world.upgrade()) else {
+            return false;
+        };
+        let age = now.saturating_sub(self.born);
+        if (age > MAX_AGE && age > (self.spell.range() / self.spell.speed()).ceil() as u64)
+            || !p.has_joined_world()
+            || !Entity::is_alive(p.as_ref())
+            || p.is_spectator()
+            || !Arc::ptr_eq(&w, &p.get_world())
+        {
+            return false;
+        }
+        let s = &self.spell;
+        let scale = if let Some(source) = &self.inherited {
+            if !source
+                .upgrade()
+                .is_some_and(|e| e.is_alive() && !e.is_removed())
+            {
+                return false;
+            }
+            s.stat(Rune::Familiar) as f32 / s.damage().max(1.)
+        } else {
+            1.
+        };
+        if let Stage::Aftershock(due) = self.stage {
+            if now < due {
+                return true;
+            }
+            if w.is_loaded(BlockPos::containing(self.pos.x, self.pos.y, self.pos.z)) {
+                s.fx(&w, "echo", self.pos, DVec3::ZERO, 1.);
+                s.pulse(
+                    &p,
+                    &w,
+                    self.pos,
+                    0.5 * scale * s.bonus(Rune::Echo) as f32,
+                    DVec3::ZERO,
+                );
+            }
+            return false;
+        }
+        let seek = s.bonus(Rune::Homing) + s.wood_bonus(Wood::PaleOak);
+        let speed = s.speed();
+        let start = self.pos;
+        // Fast bolts can cross the entire seek radius in a single tick.
+        let seek_range = SEEK_RADIUS * s.factor(Rune::Homing, Rune::Reach);
+        let mut scan = (speed.min(self.left) + 3.).max(seek_range);
+        if self.relay {
+            scan = scan.max(speed.min(self.left) + s.relay_range());
+        }
+        let mut targets = if s.has(Rune::Mercy) {
+            let mut friends = allies(&w, start, scan);
+            friends.retain(|other| other.uuid() != p.uuid());
+            friends.sort_by(|a, b| {
+                a.position()
+                    .distance_squared(start)
+                    .total_cmp(&b.position().distance_squared(start))
+            });
+            friends
+                .into_iter()
+                .map(|ally| ally as Arc<dyn Entity>)
+                .collect::<Vec<_>>()
+        } else {
+            spell_targets(&w, &p, start, scan)
+        };
+        targets.retain(|target| !self.visited.contains(&target.id()));
+        if seek > 0. {
+            for target in &targets {
+                let center = target.bounding_box().center();
+                if center.distance_squared(start) > seek_range * seek_range {
+                    continue;
+                }
+                let toward = (center - start).normalize_or_zero();
+                if toward.dot(self.dir) > 0. && visible(&w, start, center) {
+                    self.dir = self.dir.lerp(toward, (0.22 * seek).min(1.)).normalize();
+                    break;
+                }
+            }
+        }
+        let end = start + self.dir * speed.min(self.left);
+        if !w.is_loaded(BlockPos::containing(end.x, end.y, end.z)) {
+            return false;
+        }
+        // Absorption needs a surface to land on even over deep open water.
+        let fluid = if s.has(Rune::Absorption)
+            && self.inherited.is_none()
+            && !matches!(self.stage, Stage::Spark)
+        {
+            ClipFluid::Any
+        } else {
+            ClipFluid::None
+        };
+        let wall = w.clip(start, end, ClipBlockShape::Collider, fluid);
+        let mut stop = wall.location;
+        let mut contact = None;
+        // Keep the phase of trail markings continuous across turns and reflections.
+        let traveled = match self.stage {
+            Stage::Spark => SPARK_RANGE * s.factor(Rune::Split, Rune::Reach),
+            _ => s.range(),
+        } - self.left;
+        let mut consider = |target: &dyn Entity| {
+            let bounds = target.bounding_box().inflate(0.18);
+            if barrage::crosses(bounds, start, stop) && visible(&w, start, bounds.center()) {
+                let along = (bounds.center() - start)
+                    .dot(self.dir)
+                    .clamp(0., start.distance(stop));
+                stop = start + self.dir * along;
+                contact = Some(target.id());
+            }
+        };
+        for target in &targets {
+            consider(target.as_ref());
+        }
+        // Interception can also catch a near miss outside the target hitbox.
+        let mut player_hit = None;
+        if !s.has(Rune::Mercy) {
+            let mut players = allies(
+                &w,
+                start,
+                speed.min(self.left) + weave::MAX_INTERCEPT_RADIUS + 1.,
+            );
+            players.retain(|other| opponents(&p, other));
+            if let Some(at) = book.intercept(&w, &players, s, start, stop, now) {
+                s.fx(&w, "trail", start, at - start, traveled as f32);
+                s.fx(&w, "bounce", at, -self.dir, 1.);
+                return false;
+            }
+            player_hit = players
+                .into_iter()
+                .find(|other| Some(other.id()) == contact);
+        }
+        self.left -= start.distance(stop);
+        self.pos = stop;
+        s.fx(&w, "trail", start, stop - start, traveled as f32);
+        if contact.is_none() && !wall.miss {
+            if !wall.world_border_hit && !s.has(Rune::Mercy) {
+                book.effects.terrain.strike(&w, wall.block_pos, s, now);
+            }
+            let normal = wall.direction.offset_vec().as_dvec3();
+            self.pos += normal * WALL_GAP;
+            if self.bounces > 0 && !wall.world_border_hit && self.left > WALL_GAP {
+                self.bounces -= 1;
+                self.dir -= 2. * self.dir.dot(normal) * normal;
+                s.fx(&w, "bounce", self.pos, normal, 1.);
+                return true;
+            }
+        } else if contact.is_none() && self.left > WALL_GAP {
+            return true;
+        }
+        let hit_dir = if contact.is_some() || !wall.miss {
+            self.dir
+        } else {
+            DVec3::ZERO
+        };
+        let spark = matches!(self.stage, Stage::Spark);
+        let mut strength = scale
+            * if spark {
+                0.3 * s.bonus(Rune::Split) as f32
+            } else {
+                1.
+            };
+        let victim = player_hit.as_deref().map(|p| p as &dyn Entity).or_else(|| {
+            targets
+                .iter()
+                .find(|e| Some(e.id()) == contact)
+                .map(AsRef::as_ref)
+        });
+        let raw = s.damage() * strength;
+        if raw > 0.
+            && let Some(victim) = victim
+        {
+            let left = book.screen(victim, p.as_ref(), -self.dir, raw, true, Some(s), now);
+            if left <= 0. {
+                return false;
+            }
+            if left != raw {
+                strength = left / s.damage();
+            }
+        }
+        let direct = player_hit.map(|target| {
+            book.bolt_damage(&p, &target, s, strength, now);
+            target.id()
+        });
+        if spark {
+            s.impact(&p, &w, self.pos, strength, hit_dir, direct);
+            return false;
+        }
+        if s.has(Rune::OnImpact) && hit_dir == DVec3::ZERO {
+            return false;
+        }
+        if self.inherited.is_some() {
+            // Flight, pierce, relay, split and echo continue normally. Do not re-arm
+            // gates, move the owner, edit terrain, or recursively summon a new caster.
+            s.impact(&p, &w, self.pos, strength, hit_dir, direct);
+        } else {
+            book.resolve_scaled(&p, s, self.pos, direct, hit_dir, now, strength);
+        }
+        if let Some(id) = contact {
+            self.visited.push(id);
+            if self.left > WALL_GAP {
+                if self.relay
+                    && let Some(dir) = targets.iter().filter(|e| e.id() != id).find_map(|e| {
+                        let at = e.bounding_box().center();
+                        if at.distance(self.pos) <= s.relay_range() && visible(&w, self.pos, at) {
+                            (at - self.pos).try_normalize()
+                        } else {
+                            None
+                        }
+                    })
+                {
+                    s.fx(&w, "relay", self.pos, dir, 1.);
+                    self.relay = false;
+                    self.dir = dir;
+                    return true;
+                }
+                if self.pierces > 0 {
+                    s.fx(&w, "pierce", self.pos, self.dir, 1.);
+                    self.pierces -= 1;
+                    return true;
+                }
+            }
+        }
+        if s.has(Rune::Split) {
+            s.fx(&w, "split", self.pos, DVec3::ZERO, 1.);
+        }
+        self.finish(now, children);
+        false
+    }
+    // Only primary bolts can spawn children. Fork, Relay and Pierce never
+    // multiply a second generation, even when all four slots are filled.
+    fn finish(&self, now: u64, children: &mut Vec<Bolt>) {
+        let child = |stage, dir, left| Bolt {
+            stage,
+            inherited: self.inherited.as_ref().map(Weak::clone),
+            dir,
+            left,
+            pos: self.pos,
+            born: now,
+            world: Weak::clone(&self.world),
+            caster: Weak::clone(&self.caster),
+            spell: Arc::clone(&self.spell),
+            bounces: 0,
+            relay: false,
+            pierces: 0,
+            visited: self.visited.to_vec(),
+        };
+        if self.spell.has(Rune::Echo) {
+            children.push(child(Stage::Aftershock(now + ECHO_DELAY), DVec3::ZERO, 0.));
+        }
+        if self.spell.has(Rune::Split) {
+            for i in 0..3 {
+                let angle = std::f64::consts::TAU * f64::from(i) / 3.;
+                children.push(child(
+                    Stage::Spark,
+                    DVec3::new(angle.sin(), 0., angle.cos()),
+                    SPARK_RANGE * self.spell.factor(Rune::Split, Rune::Reach),
+                ));
+            }
+        }
+    }
+}
+
+impl Spell {
+    fn visual_cue(
+        &self,
+        phase: &str,
+        at: DVec3,
+        delta: DVec3,
+        strength_or_distance: f32,
+    ) -> String {
+        let palette = self
+            .elements
+            .iter()
+            .map(|e| format!("{e:?}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut text = format!(
+            "wand {phase} {palette} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}",
+            at.x,
+            at.y,
+            at.z,
+            delta.x,
+            delta.y,
+            delta.z,
+            self.radius()
+        );
+        if phase == "trail" {
+            let mut marks = String::new();
+            for (rune, tag) in [
+                (Rune::Reach, 'R'),
+                (Rune::Homing, 'H'),
+                (Rune::Swift, 'S'),
+                (Rune::Sight, 'T'),
+                (Rune::Focus, 'F'),
+            ] {
+                if self.has(rune) {
+                    marks.push(tag);
+                }
+            }
+            if !marks.is_empty() {
+                text.push_str(&format!(" {strength_or_distance:.3} {marks}"));
+            }
+        } else if matches!(phase, "cast" | "selfcast" | "burst" | "bounce") {
+            let runes = if self.runes.is_empty() {
+                String::from("-")
+            } else {
+                self.runes
+                    .iter()
+                    .map(|r| format!("{r:?}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            text.push_str(&format!(
+                " {:.3} {:.3} {} {strength_or_distance:.3} {runes}",
+                self.power(),
+                self.speed(),
+                self.duration(SECOND as i32)
+            ));
+        }
+        text
+    }
+
+    fn fx(&self, w: &World, phase: &str, at: DVec3, delta: DVec3, strength_or_distance: f32) {
+        let text = self.visual_cue(phase, at, delta, strength_or_distance);
+        for viewer in allies(w, at, FX_RADIUS) {
+            viewer.send_packet(message(&text));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

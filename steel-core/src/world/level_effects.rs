@@ -558,6 +558,11 @@ impl World {
 
                 if sound_is_within_range(sound, volume, dist_sq) {
                     player.connection.send_encoded(encoded.clone());
+                    if let Some(server) = player.server.upgrade()
+                        && let Some(store) = &server.heritage
+                    {
+                        store.heard(&player, sound, source, pos, pitch, server.current_tick());
+                    }
                 }
             }
         }
@@ -606,6 +611,18 @@ impl World {
                 pitch,
                 seed,
             ));
+            if let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.heard(
+                    player,
+                    sound,
+                    source,
+                    packet_pos,
+                    pitch,
+                    server.current_tick(),
+                );
+            }
             played_for.push(Arc::clone(player));
         }
 

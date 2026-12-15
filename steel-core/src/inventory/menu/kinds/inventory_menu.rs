@@ -9,6 +9,7 @@
 //! - Slot 45: Offhand
 
 use crate::player::player_inventory::Prediction;
+use crate::recipe_book::place::{self, PostPlaceAction, RecipePlacement};
 use std::sync::Arc;
 
 use smallvec::{SmallVec, smallvec};
@@ -164,6 +165,21 @@ impl InventoryKind {
 }
 
 impl MenuKind for InventoryKind {
+    /// Vanilla `handlePlacement`.
+    fn handle_recipe_placement(
+        &mut self,
+        behavior: &mut MenuBehavior,
+        request: RecipePlacement,
+        player: &Player,
+    ) -> Option<PostPlaceAction> {
+        Some(place::place_crafting_recipe(
+            behavior,
+            player,
+            &self.handler,
+            request,
+        ))
+    }
+
     /// Handles shift-click for a slot, including armor/offhand auto-equip.
     ///
     /// Always returns `Some`: the item originally in the slot, or empty if

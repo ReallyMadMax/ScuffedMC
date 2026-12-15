@@ -29,7 +29,7 @@ use crate::world::game_event::{
     SharedGameEventListener,
 };
 use crate::{chunk::chunk_map::ChunkMapGameTickTimings, world::weather::Weather};
-use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
+use steel_utils::saved_data::SavedDataManager;
 
 use glam::DVec3;
 use sha2::{Digest, Sha256};
@@ -141,6 +141,8 @@ mod portals;
 mod properties;
 mod raycast;
 mod redstone;
+mod save;
+pub(crate) use save::WorldSave;
 mod server_level_accessor;
 mod signal_getter;
 mod sleep;
@@ -295,6 +297,7 @@ pub struct World {
     pub(crate) wandering_trader_spawner: SyncMutex<Option<WanderingTraderSpawner>>,
     /// Vanilla `ServerLevel.raids`.
     pub raids: Raids,
+    pub(crate) builds: crate::heritage::builds::Builds,
     /// Vanilla `ServerLevel.dragonFight`: only dimensions with a dragon fight have one.
     dragon_fight: Option<EnderDragonFight>,
     /// Runtime world border state.
@@ -441,6 +444,7 @@ impl World {
         let wandering_trader_spawner =
             WanderingTraderSpawner::load(&saved_data, dimension_type).await;
         let raids = Raids::load(&saved_data).await;
+        let builds = crate::heritage::builds::Builds::load(&saved_data).await;
         let dragon_fight = if dimension_type.has_ender_dragon_fight {
             Some(EnderDragonFight::load(&saved_data, seed).await)
         } else {
@@ -530,37 +534,16 @@ impl World {
                 spawn_enemies: AtomicBool::new(true),
                 wandering_trader_spawner: SyncMutex::new(wandering_trader_spawner),
                 raids,
+                builds,
                 dragon_fight,
             }
         }))
     }
 
-    /// Cleans up the world by saving all chunks.
-    #[expect(
-        clippy::await_holding_lock,
-        reason = "holding the write lock across await is safe here because it only happens during shutdown"
-    )]
+    /// Cleans up the world by saving its data and all chunks.
     pub async fn cleanup(&self, total_saved: &mut usize) {
-        self.sync_world_border_to_level_data();
-        match self.level_data.write().save().await {
-            Ok(()) => log::info!("World {} level data saved successfully", self.key),
-            Err(e) => log::error!("Failed to save world level data: {e}"),
-        }
-
-        let chunk_tickets = self.chunk_map.persistent_chunk_tickets();
-        match self
-            .saved_data
-            .save(saved_data_names::CHUNK_TICKETS, &chunk_tickets)
-            .await
-        {
-            Ok(()) => log::info!("World {} saved chunk ticket data successfully", self.key),
-            Err(e) => log::error!("Failed to save world chunk ticket data: {e}"),
-        }
-
-        WanderingTraderSpawner::save(&self.saved_data, &self.wandering_trader_spawner).await;
-        self.raids.save(&self.saved_data).await;
-        if let Some(fight) = &self.dragon_fight {
-            fight.save(&self.saved_data).await;
+        if self.prepare_data_save().write(self).await {
+            log::info!("World {} data saved successfully", self.key);
         }
 
         match self.save_all_chunks().await {

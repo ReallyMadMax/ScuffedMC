@@ -49,8 +49,12 @@ impl GrindstoneResultHandler {
             return 0;
         };
 
-        let amount = Self::get_experience_from_item(input.get_item(0))
-            + Self::get_experience_from_item(input.get_item(1));
+        let first = input.get_item(0);
+        let second = input.get_item(1);
+        let keep = crate::heritage::powers::sealed(first)
+            .or_else(|| crate::heritage::powers::sealed(second));
+        let amount = Self::get_experience_from_item(first, keep.as_ref())
+            + Self::get_experience_from_item(second, keep.as_ref());
 
         if amount > 0 {
             // Ceiling division; `amount` is positive here so truncation cannot bite.
@@ -60,13 +64,16 @@ impl GrindstoneResultHandler {
         0
     }
 
-    fn get_experience_from_item(item: &ItemStack) -> i32 {
+    fn get_experience_from_item(item: &ItemStack, keep: Option<&steel_utils::Identifier>) -> i32 {
         let mut amount = 0;
         let Some(enchantments) = item.get_enchantments_for_crafting() else {
             return 0;
         };
 
         enchantments.iter().for_each(|(id, level)| {
+            if keep == Some(id) {
+                return;
+            }
             let Some(enchantment) = REGISTRY.enchantments.by_key(id) else {
                 return;
             };

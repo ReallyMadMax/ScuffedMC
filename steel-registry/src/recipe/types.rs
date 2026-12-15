@@ -7,11 +7,18 @@ use rustc_hash::FxHashMap;
 use steel_utils::{DowncastType, DowncastTypeKey, ErasedType, Identifier};
 
 use super::RecipeProperties;
+use super::display::RecipeDisplay;
 
 /// Passive data stored by a recipe.
 pub trait RecipeData: ErasedType + Debug + Send + Sync + 'static {
     fn properties(&self) -> Option<&RecipeProperties> {
         None
+    }
+
+    /// Vanilla `Recipe.display`: how the recipe book draws this recipe, given the recipe's
+    /// operational type. Special recipes have no display.
+    fn display(&self, _recipe_type: RecipeTypeEntryRef) -> Vec<RecipeDisplay> {
+        Vec::new()
     }
 }
 

@@ -5,10 +5,12 @@ use std::sync::OnceLock;
 use rustc_hash::FxHashMap;
 use steel_utils::{Downcast as _, DowncastType, Identifier};
 
+use super::display::{RecipeDisplayEntry, RecipeDisplayId};
 use super::property_set::DerivedRecipeData;
 use super::{
-    ErasedRecipe, Recipe, RecipeData, RecipeInput, RecipeMatches, RecipePropertySet, RecipeType,
-    RecipeTypeEntryRef, RecipeTypeRegistry, StonecutterRecipeRef,
+    ErasedRecipe, PlacementInfo, Recipe, RecipeBookProperties, RecipeData, RecipeInput,
+    RecipeMatches, RecipePropertySet, RecipeType, RecipeTypeEntryRef, RecipeTypeRegistry,
+    StonecutterRecipeRef,
 };
 
 /// Type-erased recipe reference returned by all-recipe and key lookup APIs.
@@ -31,6 +33,43 @@ impl UntypedRecipeRef {
     #[must_use]
     pub fn data(self) -> &'static dyn RecipeData {
         self.recipe.data()
+    }
+
+    /// Vanilla `Recipe.isSpecial`: special recipes are never learned or shown in the book.
+    #[must_use]
+    pub fn is_special(self) -> bool {
+        self.data()
+            .properties()
+            .is_none_or(|properties| properties.special)
+    }
+
+    /// Vanilla `Recipe.showNotification`.
+    #[must_use]
+    pub fn show_notification(self) -> bool {
+        self.recipe_book()
+            .is_some_and(|book| book.show_notification)
+    }
+
+    /// Vanilla `Recipe.group`; `None` for an empty group.
+    #[must_use]
+    pub fn group(self) -> Option<&'static str> {
+        self.recipe_book()
+            .and_then(|book| book.group.as_deref())
+            .filter(|group| !group.is_empty())
+    }
+
+    /// Vanilla `Recipe.placementInfo`.
+    #[must_use]
+    pub fn placement(self) -> Option<&'static PlacementInfo> {
+        self.data()
+            .properties()
+            .and_then(|properties| properties.placement.as_ref())
+    }
+
+    fn recipe_book(self) -> Option<&'static RecipeBookProperties> {
+        self.data()
+            .properties()
+            .and_then(|properties| properties.recipe_book.as_ref())
     }
 
     /// Recovers concrete data after an untyped key or all-recipe lookup.
@@ -311,6 +350,27 @@ impl RecipeRegistry {
     #[must_use]
     pub fn stonecutter_recipes(&self) -> &[StonecutterRecipeRef] {
         self.derived().stonecutter_recipes()
+    }
+
+    /// Vanilla `RecipeManager.allDisplays`: every recipe's displays, indexed by display id.
+    #[must_use]
+    pub fn displays(&self) -> &[RecipeDisplayEntry] {
+        self.derived().displays().entries()
+    }
+
+    /// Vanilla `getRecipeFromDisplay`: the display and the recipe it belongs to.
+    #[must_use]
+    pub fn display_by_id(
+        &self,
+        id: RecipeDisplayId,
+    ) -> Option<(&RecipeDisplayEntry, UntypedRecipeRef)> {
+        self.derived().displays().by_id(id)
+    }
+
+    /// Vanilla `listDisplaysForRecipe`; empty for unknown keys and special recipes.
+    #[must_use]
+    pub fn displays_for(&self, key: &Identifier) -> &[RecipeDisplayEntry] {
+        self.derived().displays().for_recipe(key)
     }
 
     #[must_use]

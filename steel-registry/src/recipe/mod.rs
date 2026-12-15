@@ -2,6 +2,7 @@
 
 mod brewing;
 mod crafting;
+pub mod display;
 mod ingredient;
 mod properties;
 mod property_set;
@@ -17,6 +18,7 @@ pub use crafting::{
     MapExtendingRecipe, MapRecipeData, PositionedCraftingInput, RepairItemRecipe, ShapedRecipe,
     ShapelessRecipe, ShieldDecorationRecipe, TransmuteRecipe,
 };
+pub use display::recipe_book_category;
 pub use ingredient::Ingredient;
 pub use properties::{
     CookingBookCategory, CraftingBookCategory, PlacementInfo, RecipeBookCategory,

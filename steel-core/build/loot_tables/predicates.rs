@@ -5,7 +5,7 @@ use super::{
 };
 use heck::ToUpperCamelCase;
 use quote::format_ident;
-use serde::{Deserialize, Deserializer, de::IgnoredAny};
+use serde::{Deserialize, de::IgnoredAny};
 use std::collections::BTreeMap;
 
 impl Compiler {
@@ -191,9 +191,20 @@ impl Compiler {
                 |sheared| quote! { entity.sheep_sheared == Some(#sheared) },
             ));
         }
-        if predicate.vehicle.is_some() {
-            // TODO: Resolve the entity's actual vehicle and evaluate its predicate.
-            checks.push(quote! { ctx.unsupported::<bool>("entity predicate minecraft:vehicle")? });
+        if let Some(vehicle) = &predicate.vehicle {
+            // VehiclePredicate.matches evaluates the nested predicate on the direct mount.
+            let nested = Self::entity_predicate(vehicle);
+            checks.push(quote! {
+                match entity.entity.and_then(|rider| rider.vehicle()) {
+                    Some(mount) => {
+                        let equipment = crate::entity::loot_equipment(mount.as_ref());
+                        let entity = crate::entity::entity_loot_ref(mount.as_ref(), equipment.as_ref());
+                        let _ = &entity;
+                        #nested
+                    }
+                    None => false,
+                }
+            });
         }
         Self::all(&checks)
     }
@@ -320,26 +331,14 @@ pub struct EntityPredicate {
     pub predicates: Option<EntityComponentPredicates>,
     #[serde(rename = "minecraft:type_specific/sheep")]
     pub sheep: Option<SheepPredicate>,
-    #[serde(
-        default,
-        rename = "minecraft:vehicle",
-        deserialize_with = "deferred_predicate"
-    )]
-    pub vehicle: Option<IgnoredAny>,
+    #[serde(rename = "minecraft:vehicle")]
+    pub vehicle: Option<Box<EntityPredicate>>,
     #[serde(rename = "minecraft:type_specific/cube_mob")]
     pub cube_mob: Option<CubeMobPredicate>,
     #[serde(rename = "minecraft:type_specific/fishing_hook")]
     pub fishing_hook: Option<FishingHookPredicate>,
     #[serde(rename = "minecraft:type_specific/raider")]
     pub raider: Option<RaiderPredicate>,
-}
-
-// Even a null payload must retain the unsupported key instead of becoming an
-// absent predicate through Option's usual null handling.
-fn deferred_predicate<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<IgnoredAny>, D::Error> {
-    IgnoredAny::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]

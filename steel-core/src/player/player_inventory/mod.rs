@@ -15,6 +15,7 @@ mod container;
 mod core;
 mod equipment;
 mod player_handlers;
+mod rune_space;
 
 pub use container::InvalidHotbarSlot;
 pub(crate) use container::armor_equipment;

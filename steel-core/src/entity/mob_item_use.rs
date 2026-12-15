@@ -115,7 +115,9 @@ pub(crate) fn release_using_item(entity: &dyn LivingEntity, shared: &SharedEntit
             && let Some(world) = entity.level()
         {
             let behavior = ITEM_BEHAVIORS.get_behavior(item.item());
-            let _ = behavior.release_using(&mut item, &world, entity, active.remaining_ticks());
+            if let Some(user) = LivingEntityRef::new(shared) {
+                let _ = behavior.release_using(&mut item, &world, user, active.remaining_ticks());
+            }
             entity.with_equipment_slot_mut(EquipmentSlot::from(hand), &mut |stack| {
                 *stack = item.clone();
             });

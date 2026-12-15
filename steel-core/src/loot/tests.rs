@@ -616,3 +616,55 @@ fn fishing_junk_only_yields_bamboo_in_jungles() {
         0
     );
 }
+
+#[test]
+fn zombie_loot_checks_the_actual_mount_for_the_chicken_disc() {
+    use crate::entity::{
+        SharedEntity,
+        entities::{ChickenEntity, ZombieEntity},
+        entity_loot_ref, init_entities, next_entity_id,
+    };
+    use crate::test_support::{fresh_test_world, insert_ready_full_chunk};
+    use std::sync::Arc;
+    use steel_registry::vanilla_entities;
+    use steel_utils::ChunkPos;
+
+    init_vanilla_registry();
+    crate::behavior::init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("zombie_loot_mount");
+    let world = &fixture.world;
+    insert_ready_full_chunk(world, ChunkPos::new(0, 0));
+    let pos = DVec3::new(8., 64., 8.);
+    let rider: SharedEntity = Arc::new(ZombieEntity::new(
+        &vanilla_entities::ZOMBIE,
+        next_entity_id(),
+        pos,
+        Arc::downgrade(world),
+    ));
+    let chicken: SharedEntity = Arc::new(ChickenEntity::new(
+        &vanilla_entities::CHICKEN,
+        next_entity_id(),
+        pos,
+        Arc::downgrade(world),
+    ));
+    world.try_add_entity(Arc::clone(&rider)).unwrap();
+    world.try_add_entity(Arc::clone(&chicken)).unwrap();
+    let drops_disc = |baby| {
+        let mut entity = entity_loot_ref(rider.as_ref(), None);
+        entity.flags.is_baby = baby;
+        let mut rng = random(12345);
+        let mut ctx = LootContext::new(&mut rng)
+            .with_this_entity(entity)
+            .with_killed_by_player(true);
+        vanilla_loot_tables::ENTITIES_ZOMBIE
+            .get_random_items(&mut ctx)
+            .unwrap()
+            .iter()
+            .any(|s| s.is(&vanilla_items::MUSIC_DISC_LAVA_CHICKEN))
+    };
+    assert!(!drops_disc(true));
+    assert!(rider.start_riding_with_force(&chicken, true));
+    assert!(!drops_disc(false));
+    assert!(drops_disc(true));
+}

@@ -251,6 +251,11 @@ pub mod vanilla_position_source_types;
 
 #[expect(warnings)]
 #[rustfmt::skip]
+#[path = "generated/vanilla_recipe_display_types.rs"]
+pub mod vanilla_recipe_display_types;
+
+#[expect(warnings)]
+#[rustfmt::skip]
 #[path = "generated/vanilla_slot_display_types.rs"]
 pub mod vanilla_slot_display_types;
 

@@ -16,6 +16,7 @@ use text_components::TextComponent;
 
 use super::entity::compute_modified_friction;
 use super::*;
+use crate::behavior::items::projectile_weapon;
 use crate::behavior::{
     BLOCK_BEHAVIORS, ITEM_BEHAVIORS, InventoryTickContext, MOB_EFFECT_BEHAVIORS,
 };
@@ -34,6 +35,10 @@ const BRAIN_TAG: &str = "Brain";
 const FLYING_WATER_DRAG: f32 = 0.8;
 const FLYING_LAVA_DRAG: f64 = 0.5;
 const FLYING_AIR_DRAG: f32 = 0.91;
+/// Vanilla `LIVING_ENTITY_FLAG_SPIN_ATTACK`.
+pub(crate) const LIVING_ENTITY_FLAG_SPIN_ATTACK: i8 = 4;
+/// Vanilla `checkAutoSpinAttack` scales the attacker's movement by this on a hit.
+const AUTO_SPIN_ATTACK_BOUNCE: f64 = -0.2;
 
 /// A trait for living entities that can take damage, heal, and die.
 ///
@@ -801,6 +806,12 @@ pub trait LivingEntity: Entity {
     /// `super.hurtServer`; the Ender Dragon routes its per-part damage scaling
     /// through here.
     fn default_hurt_server(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
+        if self.base().familiar_owner.get().is_some()
+            && let Some(attacker) = source.causing_entity().and_then(|e| e.as_player())
+            && !self.base().opposing_familiar(attacker)
+        {
+            return false;
+        }
         if self.is_invulnerable_to(world, source) {
             return false;
         }
@@ -819,6 +830,24 @@ pub trait LivingEntity: Entity {
         self.set_no_action_time(0);
 
         let mut damage = amount;
+        if let Some(owner) = self
+            .base()
+            .familiar_owner
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            && let Some(server) = owner.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            damage = store.powers.wands.screen_physical(
+                self.as_entity_event_source(),
+                source,
+                damage,
+                server.current_tick(),
+            );
+            if damage <= 0. {
+                return false;
+            }
+        }
         if damage < 0.0 {
             damage = 0.0;
         }
@@ -953,6 +982,24 @@ pub trait LivingEntity: Entity {
 
         let damage_blocked =
             blocks_attacks.resolve_blocked_damage(source.damage_type, damage, angle);
+        // Count only a resolved shield block, before durability can break the item.
+        if damage_blocked > 0.
+            && let Some(player) = self.as_player()
+            && let Some(server) = player.server.upgrade()
+            && let Some(store) = &server.heritage
+            && let Some(active) = self.living_base().active_item_use()
+        {
+            let duration = ITEM_BEHAVIORS
+                .get_behavior(blocking_with.item())
+                .get_use_duration(&blocking_with, player);
+            let elapsed = duration - active.remaining_ticks() - blocks_attacks.block_delay_ticks();
+            store.powers.counterbeat(
+                player,
+                damage_blocked,
+                elapsed,
+                source.causing_entity().map(|e| e.as_ref()),
+            );
+        }
         blocks_attacks::hurt_blocking_item(
             blocks_attacks,
             &blocking_with,
@@ -1065,8 +1112,11 @@ pub trait LivingEntity: Entity {
                     && item.is_damageable_item()
                     && item.can_be_hurt_by(source.damage_type)
                 {
-                    item_broke =
-                        item.hurt_and_break(durability_damage, self.has_infinite_materials());
+                    item_broke = if let Some(p) = self.as_player() {
+                        p.ancestry_wear(item, durability_damage, self.has_infinite_materials())
+                    } else {
+                        item.hurt_and_break(durability_damage, self.has_infinite_materials())
+                    };
                 }
             });
             if item_broke {
@@ -1176,6 +1226,16 @@ pub trait LivingEntity: Entity {
         }
 
         if damage != 0.0 {
+            if let Some(actor) = source.causing_entity().and_then(|e| e.as_player())
+                && let Some(server) = actor.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.powers.record(actor, self.id(), damage, false);
+                if damage >= self.get_health() && self.is_enemy() {
+                    store.powers.victory(actor);
+                    store.powers.remember(actor, self.entity_type());
+                }
+            }
             self.record_combat_damage(source, damage);
             self.set_health(self.get_health() - damage);
             self.set_absorption_amount(self.get_absorption_amount() - damage);
@@ -1312,6 +1372,13 @@ pub trait LivingEntity: Entity {
 
     /// Vanilla `LivingEntity.knockback`, for overrides of [`Self::knockback`].
     fn default_knockback(&self, mut power: f64, mut xd: f64, mut zd: f64) {
+        if let Some(player) = self.as_player()
+            && let Some(server) = player.server.upgrade()
+            && let Some(store) = &server.heritage
+            && store.powers.braced(player)
+        {
+            return;
+        }
         power *= 1.0 - self.knockback_resistance();
         if power <= 0.0 {
             return;
@@ -1530,6 +1597,9 @@ pub trait LivingEntity: Entity {
 
     /// Runs the currently implemented subset of vanilla `LivingEntity.dropAllDeathLoot`.
     fn drop_all_death_loot(&self, source: &DamageSource) {
+        if self.base().familiar_owner.get().is_some() {
+            return;
+        }
         let Some(world) = self.level() else {
             return;
         };
@@ -2528,6 +2598,14 @@ pub trait LivingEntity: Entity {
         ItemStack::empty()
     }
 
+    /// Vanilla `getProjectile` followed by `ProjectileWeaponItem.draw`: takes what one shot
+    /// of `weapon` uses from this entity's ammo. Vanilla draws from the stack `getProjectile`
+    /// returns, so the player overrides this to draw from that inventory slot in place.
+    fn draw_projectiles(&self, weapon: &ItemStack) -> Vec<ItemStack> {
+        let mut projectile = self.get_projectile(weapon);
+        projectile_weapon::draw(weapon, &mut projectile, self)
+    }
+
     /// Returns whether equipment durability should be skipped for this entity.
     fn has_infinite_materials(&self) -> bool {
         false
@@ -2713,7 +2791,11 @@ pub trait LivingEntity: Entity {
         let mut item_ref = &*vanilla_items::AIR;
         self.with_equipment_slot_mut(slot_to_damage, &mut |item_stack| {
             item_ref = item_stack.item;
-            item_broke = item_stack.hurt_and_break(1, has_infinite_materials);
+            item_broke = if let Some(p) = self.as_player() {
+                p.ancestry_wear(item_stack, 1, has_infinite_materials)
+            } else {
+                item_stack.hurt_and_break(1, has_infinite_materials)
+            };
         });
         if item_broke {
             self.on_equipped_item_broken(item_ref, slot_to_damage);
@@ -3063,6 +3145,7 @@ pub trait LivingEntity: Entity {
             f64::from(input.vertical()),
             f64::from(input.forward()),
         );
+        let before_travel_box = self.bounding_box();
         let result = if Entity::is_alive(self)
             && let Some(controller_entity) = self.controlling_passenger()
             && let Some(controller) = controller_entity.as_player()
@@ -3076,6 +3159,9 @@ pub trait LivingEntity: Entity {
 
         self.apply_effects_from_blocks();
         self.tick_freezing();
+        if self.living_base().tick_auto_spin_attack() {
+            self.check_auto_spin_attack(before_travel_box, self.bounding_box());
+        }
         self.push_entities();
         if self.is_sensitive_to_water()
             && self.is_in_water_or_rain()
@@ -3094,6 +3180,51 @@ pub trait LivingEntity: Entity {
     fn ai_step(&self, entity: &SharedEntity) -> Option<MoveResult> {
         self.default_ai_step(entity)
     }
+
+    /// Vanilla `getDismountPoses`: the poses a vehicle tries when setting this entity down.
+    fn dismount_poses(&self) -> &'static [EntityPose] {
+        &[EntityPose::Standing]
+    }
+
+    /// Vanilla `isAutoSpinAttack`: whether a riptide launch is running.
+    fn is_auto_spin_attack(&self) -> bool {
+        self.living_synced_data()
+            .is_some_and(|data| data.living_entity_flag(LIVING_ENTITY_FLAG_SPIN_ATTACK))
+    }
+
+    /// Vanilla `checkAutoSpinAttack`: the first living entity swept between `old` and
+    /// `current` takes the hit and bounces this one back; that or a wall ends the spin.
+    fn check_auto_spin_attack(&self, old: WorldAabb, current: WorldAabb) {
+        let Some(world) = self.level() else {
+            return;
+        };
+        let id = self.id();
+        let entities = world
+            .get_entities_in_aabb_matching(&WorldAabb::encapsulating(&old, &current), |entity| {
+                entity.id() != id && !entity.is_spectator()
+            });
+        if entities.is_empty() {
+            if self.horizontal_collision() {
+                self.living_base().end_auto_spin_attack();
+            }
+        } else if let Some(target) = entities
+            .iter()
+            .find(|entity| entity.as_living_entity().is_some())
+        {
+            self.do_auto_attack_on_touch(target);
+            self.living_base().end_auto_spin_attack();
+            self.set_velocity(self.velocity() * AUTO_SPIN_ATTACK_BOUNCE);
+        }
+        if self.living_base().clear_ended_auto_spin_attack()
+            && let Some(data) = self.living_synced_data()
+        {
+            data.set_living_entity_flag(LIVING_ENTITY_FLAG_SPIN_ATTACK, false);
+        }
+    }
+
+    /// Vanilla `doAutoAttackOnTouch`: what an auto spin attack does to `target`. Only
+    /// players attack.
+    fn do_auto_attack_on_touch(&self, _target: &SharedEntity) {}
 
     /// Pushes nearby colliding entities away from this one.
     fn push_entities(&self) {

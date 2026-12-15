@@ -6,6 +6,8 @@ use steel_utils::Identifier;
 use steel_utils::codec::VarInt;
 use steel_utils::serial::WriteTo;
 
+use super::display::SlotDisplay;
+
 use crate::{
     REGISTRY, RegistryEntry as _, TaggedRegistryExt, item_stack::ItemStack, items::ItemRef,
 };
@@ -46,6 +48,17 @@ impl Ingredient {
         }
     }
 
+    /// Vanilla `Ingredient.acceptsItem`: whether `item` is in this ingredient's holder set.
+    #[must_use]
+    pub fn accepts_item(&self, item: ItemRef) -> bool {
+        match self {
+            Self::Empty => false,
+            Self::Item(expected) => *expected == item,
+            Self::Tag(tag) => REGISTRY.items.is_in_tag(item, tag),
+            Self::Choice(items) => items.contains(&item),
+        }
+    }
+
     /// Returns true if this ingredient matches an empty slot.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
@@ -63,6 +76,17 @@ impl Ingredient {
         }
     }
 
+    /// Vanilla `Ingredient.display`: the recipe book draws an ingredient as its item holder set.
+    /// Vanilla has no empty ingredient; an empty pattern slot is drawn as `SlotDisplay.Empty`.
+    #[must_use]
+    pub fn display(&self) -> SlotDisplay {
+        if self.is_empty() {
+            SlotDisplay::Empty
+        } else {
+            SlotDisplay::Tag(self.clone())
+        }
+    }
+
     /// Compares two ingredients for equality (used for symmetry detection).
     #[must_use]
     pub fn eq_ingredient(&self, other: &Self) -> bool {
@@ -75,6 +99,12 @@ impl Ingredient {
             }
             _ => false,
         }
+    }
+}
+
+impl PartialEq for Ingredient {
+    fn eq(&self, other: &Self) -> bool {
+        self.eq_ingredient(other)
     }
 }
 

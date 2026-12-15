@@ -80,6 +80,7 @@ mod pig_variants;
 mod poi_types;
 mod position_source_types;
 mod potions;
+mod recipe_display_types;
 mod recipes;
 mod slot_display_types;
 mod sound_events;
@@ -134,6 +135,7 @@ const CHICKEN_VARIANTS: &str = "chicken_variants";
 const PAINTING_VARIANTS: &str = "painting_variants";
 const PARTICLE_TYPES: &str = "particle_types";
 const POSITION_SOURCE_TYPES: &str = "position_source_types";
+const RECIPE_DISPLAY_TYPES: &str = "recipe_display_types";
 const SLOT_DISPLAY_TYPES: &str = "slot_display_types";
 const VILLAGER_TYPES: &str = "villager_types";
 const VILLAGER_PROFESSIONS: &str = "villager_professions";
@@ -234,6 +236,7 @@ pub fn main() {
         (painting_variants::build(), PAINTING_VARIANTS),
         (particle_types::build(), PARTICLE_TYPES),
         (position_source_types::build(), POSITION_SOURCE_TYPES),
+        (recipe_display_types::build(), RECIPE_DISPLAY_TYPES),
         (slot_display_types::build(), SLOT_DISPLAY_TYPES),
         (villager_types::build(), VILLAGER_TYPES),
         (villager_professions::build(), VILLAGER_PROFESSIONS),

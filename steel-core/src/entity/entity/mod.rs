@@ -4,8 +4,8 @@ use std::ptr;
 use super::*;
 use crate::entity::entities::{Llama, Squid};
 use crate::entity::{
-    entities::LightningBoltEntity, entities::objects::vehicles::AbstractMinecart, leash::Leashable,
-    pushing::EntityPush,
+    entities::LightningBoltEntity, entities::objects::vehicles::AbstractBoat,
+    entities::objects::vehicles::AbstractMinecart, leash::Leashable, pushing::EntityPush,
 };
 use crate::trading::Merchant;
 use crate::world::game_event::DynamicGameEventListener;
@@ -192,8 +192,8 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     ///
     /// Mirrors vanilla `Entity.broadcastToPlayer`. Most entities are always
     /// broadcastable; players override this for spectator visibility rules.
-    fn broadcast_to_player(&self, _player: &Player) -> bool {
-        true
+    fn broadcast_to_player(&self, player: &Player) -> bool {
+        self.base().disguise_wearer.get() != Some(&player.id())
     }
 
     /// Vanilla `Entity.startSeenByPlayer`: the tracker has just sent this entity to
@@ -775,7 +775,18 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
 
     /// Stops riding the current vehicle, if any.
     fn stop_riding(&self) {
+        let vehicle = self.vehicle();
         self.base().stop_riding();
+        if let Some(vehicle) = vehicle {
+            dismount_vehicle(self.as_entity_event_source(), &vehicle);
+        }
+    }
+
+    /// Vanilla `getDismountLocationForPassenger`: where `passenger` lands when it leaves
+    /// this vehicle. `None` keeps the passenger where it is; only vehicles that port the
+    /// vanilla rule return a location.
+    fn dismount_location_for_passenger(&self, _passenger: &dyn Entity) -> Option<DVec3> {
+        None
     }
 
     /// Dismounts every passenger from this entity.
@@ -1579,10 +1590,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
                 continue;
             }
 
-            player
-                .inventory
-                .lock()
-                .hurt_item_in_hand(hand, 1, has_infinite_materials);
+            player.inventory.lock().hurt_item_in_hand(
+                hand,
+                1,
+                has_infinite_materials || player.arcane_flood(),
+            );
             mob.set_guaranteed_drop(slot);
             mob.set_persistence_required();
 
@@ -1656,10 +1668,11 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
         };
         if holding_shears && self.shear_off_all_leash_connections(Some(player)) {
             let has_infinite_materials = player.has_infinite_materials();
-            player
-                .inventory
-                .lock()
-                .hurt_item_in_hand(hand, 1, has_infinite_materials);
+            player.inventory.lock().hurt_item_in_hand(
+                hand,
+                1,
+                has_infinite_materials || player.arcane_flood(),
+            );
             return InteractionResult::Success;
         }
         if holding_shears && self.attempt_to_shear_equipment(player, hand) {
@@ -1833,6 +1846,35 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
     /// Returns this entity as an `AbstractMinecart` if it has `AbstractMinecart` behavior.
     fn as_abstract_minecart(&self) -> Option<&dyn AbstractMinecart> {
         try_as_dyn::<Self, dyn AbstractMinecart>(self)
+    }
+
+    /// Vanilla `isInvulnerableToPiercingWeapon`.
+    fn is_invulnerable_to_piercing_weapon(&self) -> bool {
+        self.default_is_invulnerable_to_piercing_weapon()
+    }
+
+    /// The default [`Self::is_invulnerable_to_piercing_weapon`]: `isInvulnerable`, which
+    /// counts the permanent flag and any remaining hurt invulnerability.
+    fn default_is_invulnerable_to_piercing_weapon(&self) -> bool {
+        self.is_invulnerable()
+            || self
+                .as_living_entity()
+                .is_some_and(|living| living.invulnerable_time() > 0)
+    }
+
+    /// Vanilla `getPickRadius`: how far past its box this entity can be picked; 1 for a
+    /// pickable projectile.
+    fn pick_radius(&self) -> f32 {
+        if self.as_projectile().is_some() && self.is_pickable() {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// Returns this entity as an `AbstractBoat` if it is a boat or raft.
+    fn as_abstract_boat(&self) -> Option<&dyn AbstractBoat> {
+        try_as_dyn::<Self, dyn AbstractBoat>(self)
     }
 
     /// Returns true for entities that implement vanilla animal behavior.
@@ -3797,6 +3839,18 @@ pub trait Entity: EntityEventSource + ErasedType + Send + Sync + 'static {
             return false;
         }
 
+        if let Some(player) = self.as_player()
+            && let Some(server) = player.server.upgrade()
+            && let Some(store) = &server.heritage
+            && store.powers.silent_step(
+                player,
+                block_state
+                    .get_block()
+                    .has_tag(&steel_registry::vanilla_block_tags::BlockTag::LEAVES),
+            )
+        {
+            return true;
+        }
         if should_sound {
             self.walking_step_sound(pos, block_state);
         }
@@ -4572,6 +4626,36 @@ pub(crate) fn position_rider_default<E: Entity + ?Sized>(
     if move_behavior == RiderMove::Snap {
         passenger.set_old_position_to_current();
         passenger.base().set_old_rotation_to_current();
+    }
+}
+
+/// Vanilla `LivingEntity.dismountVehicle`: a living passenger that left `vehicle` moves to
+/// where the vehicle puts it. Vehicles that have not ported their location, and the
+/// portal and removed-vehicle fallback, leave it in place.
+pub(crate) fn dismount_vehicle(passenger: &dyn Entity, vehicle: &SharedEntity) {
+    if passenger.as_living_entity().is_none() || passenger.is_removed() || vehicle.is_removed() {
+        return;
+    }
+    let Some(world) = passenger.level() else {
+        return;
+    };
+    if world
+        .get_block_state(vehicle.block_position())
+        .get_block()
+        .has_tag(&BlockTag::PORTALS)
+    {
+        return;
+    }
+    let Some(target) = vehicle.dismount_location_for_passenger(passenger) else {
+        return;
+    };
+    if passenger.as_player().is_some() {
+        if let Err(error) = passenger.try_set_position(target) {
+            log::debug!("failed to dismount player {}: {error}", passenger.id());
+        }
+    } else {
+        let (yaw, pitch) = passenger.rotation();
+        passenger.snap_to(target, yaw, pitch);
     }
 }
 

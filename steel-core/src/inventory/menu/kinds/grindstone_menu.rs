@@ -1,4 +1,5 @@
 //! Grindstone menu.
+use crate::heritage::powers::{clear_seal, sealed};
 use crate::player::player_inventory::Prediction;
 use smallvec::{SmallVec, smallvec};
 use std::sync::Arc;
@@ -181,8 +182,10 @@ impl GrindstoneKind {
             new_item.set_damage_value(max(durability - remaining, 0));
         }
 
+        // A repair has one protected slot. Prefer the top input.
+        let keep = sealed(first).or_else(|| sealed(second));
         GrindstoneKind::merge_enchantments_from(&mut new_item, second);
-        GrindstoneKind::remove_non_curses_from(new_item)
+        Self::grind(new_item, keep)
     }
 
     /// Copies `source`'s enchantments onto `target`, keeping the higher level when
@@ -212,7 +215,13 @@ impl GrindstoneKind {
 
     /// Remove non-curse enchantments from items and returns them
     #[must_use]
-    pub fn remove_non_curses_from(mut item: ItemStack) -> ItemStack {
+    pub fn remove_non_curses_from(item: ItemStack) -> ItemStack {
+        let keep = sealed(&item);
+        Self::grind(item, keep)
+    }
+
+    fn grind(mut item: ItemStack, keep: Option<steel_utils::Identifier>) -> ItemStack {
+        clear_seal(&mut item);
         let Some(enchantments) = item.get_enchantments_for_crafting() else {
             return ItemStack::empty();
         };
@@ -222,11 +231,12 @@ impl GrindstoneKind {
         enchantments
             .iter()
             .filter(|(id, _)| {
-                REGISTRY.enchantments.by_key(id).is_some_and(|enchantment| {
-                    REGISTRY
-                        .enchantments
-                        .is_in_tag(enchantment, &EnchantmentTag::CURSE)
-                })
+                keep.as_ref() == Some(*id)
+                    || REGISTRY.enchantments.by_key(id).is_some_and(|enchantment| {
+                        REGISTRY
+                            .enchantments
+                            .is_in_tag(enchantment, &EnchantmentTag::CURSE)
+                    })
             })
             .for_each(|(id, level)| new_enchantments.set(id.clone(), *level));
 

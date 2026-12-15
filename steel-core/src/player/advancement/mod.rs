@@ -2,9 +2,11 @@
 //!
 //! Groups the advancementPlayer, advancement progress and visibility evaluator
 
+mod listeners;
 pub mod progress;
 pub mod rewards;
 mod saving;
+pub(crate) mod triggers;
 mod visibility_evaluator;
 
 pub(crate) use saving::{PersistedAdvancements, PersistedAdvancementsRef};
@@ -12,6 +14,7 @@ pub(crate) use saving::{PersistedAdvancements, PersistedAdvancementsRef};
 use crate::entity::Entity;
 use crate::player::Player;
 use crate::player::advancement::rewards::grant_reward;
+use listeners::AdvancementListeners;
 use progress::{AdvancementProgress, AdvancementProgressMap};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::mem::take;
@@ -20,6 +23,8 @@ use std::time::UNIX_EPOCH;
 use steel_protocol::packets::game::CSelectAdvancementsTab;
 use steel_protocol::packets::game::CUpdateAdvancements;
 use steel_registry::REGISTRY;
+use steel_registry::advancement::AdvancementRewards;
+use steel_registry::advancement::criterion::TriggerKind;
 use steel_registry::advancement::registry::{
     AdvancementIdx, AdvancementNode, AdvancementRef, FrozenAdvancementRegistry,
 };
@@ -42,11 +47,16 @@ pub struct PlayerAdvancement {
     last_selected_tab: Option<Identifier>,
     /// the registry used to evaluate the visibility of the advancements
     registry: Arc<FrozenAdvancementRegistry>,
+    /// Unfinished criteria each trigger can grant.
+    listeners: AdvancementListeners,
+    /// Rewards of advancements completed since the last take, granted once the
+    /// advancements lock is released (rewards fire triggers of their own).
+    pending_rewards: Vec<AdvancementRewards>,
 }
 
 impl Default for PlayerAdvancement {
     fn default() -> Self {
-        Self {
+        let mut advancements = Self {
             is_first_packet: true,
             progress: AdvancementProgressMap::default(),
             roots_to_update: FxHashSet::default(),
@@ -54,7 +64,11 @@ impl Default for PlayerAdvancement {
             progress_changed: FxHashSet::default(),
             last_selected_tab: Option::default(),
             registry: REGISTRY.advancements.snapshot(),
-        }
+            listeners: AdvancementListeners::default(),
+            pending_rewards: Vec::new(),
+        };
+        advancements.register_all_listeners();
+        advancements
     }
 }
 
@@ -74,7 +88,6 @@ impl PlayerAdvancement {
         if Arc::ptr_eq(&self.registry, &current) {
             return;
         }
-        // TODO: clear advancement listeners once listener registration is implemented.
         let progress = self.persisted_progress();
         self.registry = current;
         self.apply_persisted_progress(progress);
@@ -98,18 +111,20 @@ impl PlayerAdvancement {
             .get_mut_or_start_progress(&self.registry, advancement_idx);
         let was_done = progress.is_done();
         if progress.grant_progress(criterion) {
-            //TODO: register advancement listener
+            self.listeners.unregister(progress, advancement_idx);
             self.progress_changed.insert(advancement_idx);
             result = true;
             if !was_done && progress.is_done() {
-                grant_reward(player, advancement.rewards());
+                self.pending_rewards.push(advancement.rewards().clone());
+                // A player detached from its server has nobody to announce to.
                 if let Some(display) = advancement.display()
                     && display.announce_chat
                     && player
                         .level()
                         .is_some_and(|level| level.get_game_rule(&SHOW_ADVANCEMENT_MESSAGES))
+                    && let Some(server) = player.server.upgrade()
                 {
-                    player.server().broadcast_system_chat(
+                    server.broadcast_system_chat(
                         &display
                             .frame_type
                             .create_announcement(advancement, player.display_name()),
@@ -136,12 +151,17 @@ impl PlayerAdvancement {
             .get_mut_or_start_progress(&self.registry, advancement);
         let was_done = progress.is_done();
         if progress.revoke_progress(criterion) {
-            //TODO: unregister advancement listener
             self.progress_changed.insert(advancement);
             result = true;
         }
+        let now_done = progress.is_done();
+        if result {
+            let progress = self.progress.get_progress(advancement);
+            self.listeners
+                .register(&self.registry, progress, advancement);
+        }
 
-        if was_done && !progress.is_done() {
+        if was_done && !now_done {
             self.mark_for_visibility_update(advancement);
         }
 
@@ -303,6 +323,47 @@ impl PlayerAdvancement {
             self.progress_changed.insert(advancement_idx);
             self.mark_for_visibility_update(advancement_idx);
         }
+        self.register_all_listeners();
+    }
+
+    /// Vanilla `registerListeners(manager)`: rebuilds every listener from the progress.
+    fn register_all_listeners(&mut self) {
+        self.listeners.clear();
+        for (idx, _) in self.registry.iter() {
+            let progress = self.progress.get_progress(idx);
+            self.listeners.register(&self.registry, progress, idx);
+        }
+    }
+
+    /// The unfinished (advancement, criterion) pairs firing `kind` can grant.
+    pub(crate) fn listeners(
+        &self,
+        kind: TriggerKind,
+    ) -> impl Iterator<Item = (AdvancementIdx, &str)> {
+        self.listeners.iter(kind)
+    }
+
+    /// Takes the rewards of advancements completed since the last take. Grant them with
+    /// the advancements lock released.
+    pub(crate) fn take_pending_rewards(&mut self) -> Vec<AdvancementRewards> {
+        take(&mut self.pending_rewards)
+    }
+}
+
+impl Player {
+    /// Awards `criterion` of the advancement `key` (vanilla `PlayerAdvancements.award`),
+    /// then grants the rewards of any advancement that completed, after the advancements
+    /// lock is released: rewards such as recipes fire triggers of their own.
+    pub fn award_advancement_criterion(&self, key: &Identifier, criterion: &str) -> bool {
+        let (awarded, rewards) = {
+            let mut advancements = self.advancements.lock();
+            let awarded = advancements.award(self, key, criterion);
+            (awarded, advancements.take_pending_rewards())
+        };
+        for reward in &rewards {
+            grant_reward(self, reward);
+        }
+        awarded
     }
 }
 

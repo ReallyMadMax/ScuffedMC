@@ -171,6 +171,7 @@ fn set_tick_rate(context: &SteelCommandContext<CommandSource>) -> Result<i32, Co
         .tick_rate_manager
         .write()
         .set_tick_rate(rate);
+    context.source().server().on_tick_rate_changed();
     context.source().server().broadcast_ticking_state();
 
     let message = translations::COMMANDS_TICK_RATE_SUCCESS
@@ -202,6 +203,7 @@ fn set_frozen(
 
     if let Some(report) = sprint_report {
         context.source().server().broadcast_sprint_report(&report);
+        context.source().server().on_tick_rate_changed();
     }
     if stopped_step {
         context.source().server().broadcast_ticking_step();
@@ -315,6 +317,7 @@ fn stop_sprint(context: &SteelCommandContext<CommandSource>) -> Result<i32, Comm
     if let Some(report) = report {
         context.source().server().broadcast_sprint_report(&report);
         context.source().server().broadcast_ticking_state();
+        context.source().server().on_tick_rate_changed();
         context.source().send_success(
             &TextComponent::from(&translations::COMMANDS_TICK_SPRINT_STOP_SUCCESS),
             true,

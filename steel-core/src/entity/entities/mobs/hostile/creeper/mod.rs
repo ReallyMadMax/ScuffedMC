@@ -330,7 +330,7 @@ impl CreeperEntity {
         let mut inventory = player.inventory.lock();
         let held = inventory.get_item_in_hand_mut(hand);
         if held.is_damageable_item() {
-            let _ = held.hurt_and_break(1, has_infinite_materials);
+            let _ = player.ancestry_wear(held, 1, has_infinite_materials);
         } else {
             held.shrink(1);
         }

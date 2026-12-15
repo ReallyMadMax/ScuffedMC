@@ -45,7 +45,7 @@ use crate::entity::{
     Enemy, Entity, EntityBase, EntityBaseLoad, EntityEventSource as _, EntityMoveError,
     EntityMovementEmission, EntityPose, EntitySpawnReason, EntitySyncedData, LivingEntity,
     LivingEntityBase, Mob, MobBase, PathfinderMob, SharedEntity, SpawnGroupData, SpawnRule,
-    next_entity_id, sync_dirty_mob_effects,
+    dismount_vehicle, next_entity_id, sync_dirty_mob_effects,
 };
 use crate::physics::{MoveResult, MoverType, WorldCollisionProvider};
 use crate::world::game_event::GameEventContext;
@@ -677,7 +677,11 @@ impl Entity for ShulkerEntity {
 
     /// Vanilla `stopRiding`: the body faces straight again.
     fn stop_riding(&self) {
+        let vehicle = self.vehicle();
         self.base().stop_riding();
+        if let Some(vehicle) = vehicle {
+            dismount_vehicle(self, &vehicle);
+        }
         self.set_y_body_rot(0.0);
     }
 

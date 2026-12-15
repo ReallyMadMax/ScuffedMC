@@ -44,7 +44,7 @@ impl ItemBehavior for FishingRodItem {
                 let damage = fishing.retrieve(&item);
 
                 context.inv.with_item(|item| {
-                    item.hurt_and_break(damage, infinite_materials);
+                    player.ancestry_wear(item, damage, infinite_materials);
                 });
             }
 

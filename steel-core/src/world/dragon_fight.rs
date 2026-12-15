@@ -123,7 +123,7 @@ pub enum DragonRespawnStage {
 /// The saved fight (vanilla `EnderDragonFight.CODEC`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct SavedFight {
+pub(crate) struct SavedFight {
     needs_state_scanning: bool,
     dragon_killed: bool,
     previously_killed: bool,
@@ -273,7 +273,7 @@ impl EnderDragonFight {
         Self::from_saved(SavedFight::default(), seed, BlockPos::ZERO)
     }
 
-    fn to_saved(&self) -> SavedFight {
+    pub(crate) fn to_saved(&self) -> SavedFight {
         let state = self.state.lock();
         SavedFight {
             needs_state_scanning: state.needs_state_scanning,
@@ -304,15 +304,15 @@ impl EnderDragonFight {
         }
     }
 
-    /// Saves the fight.
-    pub(crate) async fn save(&self, saved_data: &SavedDataManager) {
-        let saved = self.to_saved();
-        if let Err(error) = saved_data
-            .save(saved_data_names::ENDER_DRAGON_FIGHT, &saved)
-            .await
-        {
+    /// Writes a fight snapshotted by [`Self::to_saved`], returning whether it succeeded.
+    pub(crate) async fn write(saved_data: &SavedDataManager, saved: &SavedFight) -> bool {
+        let result = saved_data
+            .save(saved_data_names::ENDER_DRAGON_FIGHT, saved)
+            .await;
+        if let Err(error) = &result {
             log::error!("Failed to save the ender dragon fight: {error}");
         }
+        result.is_ok()
     }
 
     /// Vanilla `skipArenaLoadedCheck`, for tests.

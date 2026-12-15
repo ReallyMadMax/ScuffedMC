@@ -85,6 +85,7 @@ pub fn enchantment(
         lapis,
         player_slots,
         enchantment_seed,
+        pinned: None,
         costs: [0; OFFER_COUNT],
         enchant_clue: [None; OFFER_COUNT],
         level_clue: [None; OFFER_COUNT],
@@ -106,6 +107,7 @@ pub struct EnchantmentKind {
     lapis: Section,
     player_slots: PlayerInventorySections,
     enchantment_seed: i32,
+    pinned: Option<(usize, i32, i32)>,
     costs: [i32; OFFER_COUNT],
     /// Registry id of the shown enchantment per offer
     enchant_clue: [Option<i32>; OFFER_COUNT],
@@ -173,7 +175,56 @@ impl EnchantmentKind {
         slot: usize,
         enchantment_cost: i32,
     ) -> Vec<EnchantmentInstance> {
-        random.set_seed(i64::from(self.enchantment_seed.wrapping_add(slot as i32)));
+        Self::select_offer(
+            self.pinned
+                .filter(|(i, _, _)| *i == slot)
+                .map_or(self.enchantment_seed, |(_, seed, _)| seed),
+            random,
+            stack,
+            slot,
+            enchantment_cost,
+        )
+    }
+
+    pub(crate) fn shelves_at(world: &World, pos: BlockPos) -> i32 {
+        EnchantingTableBlock::BOOKSHELF_OFFSETS
+            .iter()
+            .filter(|offset| EnchantingTableBlock::is_valid_book_shelf(world, pos, **offset))
+            .count() as i32
+    }
+    pub(crate) fn row_cost(seed: i32, slot: usize, shelves: i32, stack: &ItemStack) -> i32 {
+        let mut random = Self::seeded_random(seed);
+        (0..=slot)
+            .map(|n| get_enchantment_cost(&mut random, n, shelves, stack))
+            .last()
+            .unwrap_or(0)
+    }
+    pub(crate) fn preview_offers(
+        seed: i32,
+        stack: &ItemStack,
+        shelves: i32,
+        pinned: Option<(usize, i32, i32)>,
+    ) -> [Vec<EnchantmentInstance>; OFFER_COUNT] {
+        std::array::from_fn(|slot| {
+            let (_, roll, cost) = pinned
+                .filter(|(i, _, _)| *i == slot)
+                .unwrap_or_else(|| (slot, seed, Self::row_cost(seed, slot, shelves, stack)));
+            if cost <= slot as i32 {
+                Vec::new()
+            } else {
+                Self::select_offer(roll, &mut Self::seeded_random(roll), stack, slot, cost)
+            }
+        })
+    }
+
+    fn select_offer(
+        seed: i32,
+        random: &mut LegacyRandom,
+        stack: &ItemStack,
+        slot: usize,
+        enchantment_cost: i32,
+    ) -> Vec<EnchantmentInstance> {
+        random.set_seed(i64::from(seed.wrapping_add(slot as i32)));
         let mut list = select_enchantment(
             random,
             stack,
@@ -190,7 +241,12 @@ impl EnchantmentKind {
     }
 
     /// Rerolls the three offers for the table item
-    fn update_offers(&mut self, behavior: &mut MenuBehavior, guard: &mut ContainerLockGuard) {
+    fn update_offers(
+        &mut self,
+        behavior: &mut MenuBehavior,
+        guard: &mut ContainerLockGuard,
+        player: &Player,
+    ) {
         let stack = behavior.slots()[self.item.start()].get_item(guard).clone();
         if stack.is_empty() || !stack.is_enchantable() {
             self.clear_offers();
@@ -198,10 +254,27 @@ impl EnchantmentKind {
             return;
         }
 
-        let bookcases = guard.run_unlocked(|| self.count_bookshelves());
+        let bookcases = guard.run_unlocked(|| {
+            let mut shelves = self.count_bookshelves();
+            self.pinned = None;
+            if let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                self.pinned = store
+                    .powers
+                    .table_pin(player, &self.world, self.block_pos, &stack);
+                shelves += store
+                    .powers
+                    .extra_shelves(player, &self.world, self.block_pos);
+            }
+            shelves
+        });
         let mut random = Self::seeded_random(self.enchantment_seed);
         for offer in 0..OFFER_COUNT {
             self.costs[offer] = get_enchantment_cost(&mut random, offer, bookcases, &stack);
+            if let Some((_, _, cost)) = self.pinned.filter(|(slot, _, _)| *slot == offer) {
+                self.costs[offer] = cost;
+            }
             self.enchant_clue[offer] = None;
             self.level_clue[offer] = None;
             if self.costs[offer] < offer as i32 + 1 {
@@ -247,7 +320,7 @@ impl MenuKind for EnchantmentKind {
         _player: &Player,
     ) {
         if container == ContainerId::from_arc(&self.enchant_slots) {
-            self.update_offers(behavior, guard);
+            self.update_offers(behavior, guard, _player);
         }
     }
 
@@ -306,6 +379,14 @@ impl MenuKind for EnchantmentKind {
             self.enchantment_seed = experience.enchantment_seed();
         }
 
+        if self.pinned.is_some()
+            && let Some(server) = player.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store
+                .powers
+                .use_pin(player, &self.world, self.block_pos, &stack, offer);
+        }
         // Unlike vanilla transmuteCopy, sanitizing only drops patches equal to the new
         // prototype's defaults. Custom patches can therefore survive the conversion.
         let mut enchanted = if stack.is(&vanilla_items::BOOK) {

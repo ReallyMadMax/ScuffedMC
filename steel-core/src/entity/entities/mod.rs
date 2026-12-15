@@ -22,7 +22,9 @@ pub use mobs::hostile::{
     WitherSkeletonEntity, ZoglinEntity, ZombieEntity, ZombieVillagerEntity, ZombifiedPiglinEntity,
 };
 pub use mobs::neutral::{PolarBearEntity, WolfEntity, WolfPackData};
-pub use mobs::npc::{VillagerEntity, WanderingTraderEntity, WanderingTraderSpawner};
+pub use mobs::npc::{
+    VillagerEntity, WanderingTraderData, WanderingTraderEntity, WanderingTraderSpawner,
+};
 pub use mobs::passive::*;
 pub use objects::display_ui::{ItemFrameEntity, LeashFenceKnotEntity};
 pub use objects::effects::{AreaEffectCloudEntity, LightningBoltEntity};
@@ -41,5 +43,6 @@ pub use objects::technical::{
     MarkerEntity, OminousItemSpawnerEntity, TextDisplayEntity, TextDisplayView, Transformation,
 };
 pub use objects::vehicles::{
-    ChestMinecartEntity, MinecartEntity, SpawnerMinecartEntity, TntMinecartEntity,
+    BoatEntity, ChestBoatEntity, ChestMinecartEntity, ChestRaftEntity, MinecartEntity, RaftEntity,
+    SpawnerMinecartEntity, TntMinecartEntity,
 };

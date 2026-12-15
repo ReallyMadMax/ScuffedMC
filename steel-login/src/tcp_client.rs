@@ -789,7 +789,8 @@ impl JavaTcpClient {
 
         match packet.id {
             config::S_CUSTOM_PAYLOAD => {
-                self.handle_config_custom_payload(SCustomPayload::read_packet(data)?);
+                self.handle_config_custom_payload(SCustomPayload::read_packet(data)?)
+                    .await;
                 Ok(ConnectionAction::none())
             }
             config::S_CLIENT_INFORMATION => {

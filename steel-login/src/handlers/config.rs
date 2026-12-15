@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
+use crate::pre_play_state::ConfigurationPhase;
 use steel_core::entity::next_entity_id;
+use steel_core::heritage::{self, Character};
 use steel_core::player::PlayerConnection;
 use steel_core::player::connection::JavaConnection;
 use steel_core::player::{ClientInformation, Player, PlayerSession};
@@ -22,9 +24,46 @@ const BRAND_PAYLOAD: [u8; 5] = *b"Steel";
 
 impl JavaTcpClient {
     /// Handles a custom payload packet during the configuration state.
-    #[expect(clippy::unused_self, reason = "this is an api function")]
-    pub fn handle_config_custom_payload(&self, packet: SCustomPayload) {
-        log::debug!("Custom payload packet: {packet:?}");
+    pub async fn handle_config_custom_payload(&self, packet: SCustomPayload) {
+        let Some(store) = &self.server.heritage else {
+            return;
+        };
+        if packet.identifier != heritage::CHANNEL {
+            return;
+        }
+        let data = packet.payload.0.as_slice();
+        let id = {
+            let mut state = self.pre_play_state.lock();
+            if data == b"hello" {
+                state.heritage_client = true;
+                return;
+            }
+            state.character_profile(ConfigurationPhase::ChooseCharacter)
+        };
+        let Some(id) = id else { return };
+        if data == b"wait" {
+            self.send_bare_packet_now(heritage::message("wait")).await;
+            return;
+        }
+        let Some(choice) = Character::parse(data) else {
+            self.kick("Invalid ancestry or class.".into()).await;
+            return;
+        };
+        match store.select(id, choice) {
+            Ok(true) => {
+                self.pre_play_state.lock().set_character_pending(false);
+                self.send_bare_packet_now(CFinishConfiguration {}).await;
+            }
+            Ok(false) => {
+                self.kick("Character already selected. Reconnect.".into())
+                    .await
+            }
+            Err(error) => {
+                log::error!("Saving character for {id} failed: {error}");
+                self.kick("Could not save character. Please reconnect.".into())
+                    .await;
+            }
+        }
     }
 
     /// Handles the client information packet during the configuration state.
@@ -64,6 +103,9 @@ impl JavaTcpClient {
             self.send_bare_packet_now(server_links).await;
         }
 
+        if self.server.heritage.is_some() {
+            self.send_bare_packet_now(heritage::message("hello")).await;
+        }
         self.send_bare_packet_now(CSelectKnownPacks::new(vec![KnownPack::new(
             "minecraft".to_string(),
             "core".to_string(),
@@ -90,7 +132,27 @@ impl JavaTcpClient {
         self.send_packet_now(&self.server.registry_cache.tags_packet)
             .await;
 
-        // Finish configuration with CFinishConfigurationPacket
+        if let Some(store) = &self.server.heritage {
+            let (supported, id) = {
+                let state = self.pre_play_state.lock();
+                (
+                    state.heritage_client,
+                    state.character_profile(ConfigurationPhase::JoinWorld),
+                )
+            };
+            if !supported {
+                self.kick("Install Ancestry for Fabric 26.3 to join this server.".into())
+                    .await;
+                return;
+            }
+            if let Some(id) = id
+                && store.get(id).is_none()
+            {
+                self.pre_play_state.lock().set_character_pending(true);
+                self.send_bare_packet_now(heritage::message("choose")).await;
+                return;
+            }
+        }
         self.send_bare_packet_now(CFinishConfiguration {}).await;
     }
 
@@ -103,6 +165,16 @@ impl JavaTcpClient {
         };
         // Admission can reject the join; the client already expects Play disconnect packets.
         self.protocol.store(ConnectionProtocol::Play);
+        if self
+            .server
+            .heritage
+            .as_ref()
+            .is_some_and(|store| store.get(gameprofile.id()).is_none())
+        {
+            self.kick("Character selection required. Reconnect.".into())
+                .await;
+            return ConnectionAction::none();
+        }
         let Some(reservation) = self.server.try_reserve_player_join(gameprofile.id()) else {
             self.kick(TextComponent::translated(
                 translations::MULTIPLAYER_DISCONNECT_DUPLICATE_LOGIN.msg(),

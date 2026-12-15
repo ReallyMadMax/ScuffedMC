@@ -40,6 +40,7 @@ use steel_protocol::packets::game::{
 };
 use steel_registry::advancement::Advancement;
 use steel_registry::damage_type::DamageTypeRef;
+use steel_registry::recipe::UntypedRecipeRef;
 use steel_registry::{
     ATTRIBUTE_REGISTRY, DAMAGE_TYPE_REGISTRY, ENCHANTMENT_REGISTRY, ENTITY_TYPE_REGISTRY,
     MOB_EFFECT_REGISTRY, REGISTRY, RegistryExt as _, TIMELINE_REGISTRY, WORLD_CLOCK_REGISTRY,
@@ -402,6 +403,12 @@ impl SteelArgumentType {
         Self::new(AdvancementParser)
     }
 
+    /// Vanilla `ResourceKeyArgument.key(Registries.RECIPE, LEARNABLE_RECIPE)`: any recipe key,
+    /// suggesting the learnable ones.
+    pub(crate) fn recipe() -> Self {
+        Self::new(RecipeParser)
+    }
+
     pub(crate) fn world_clock() -> Self {
         Self::new(WorldClockParser)
     }
@@ -601,6 +608,7 @@ argument_value_wrapper!(
     AdvancementValue(Identifier),
     "steel:command/value/advancement"
 );
+argument_value_wrapper!(RecipeValue(Identifier), "steel:command/value/recipe");
 argument_value_wrapper!(
     DamageTypeValue(DamageTypeRef),
     "steel:command/value/damage_type"
@@ -1359,6 +1367,30 @@ unit_argument_parser!(
     },
     protocol(
         ProtocolArgumentType::ResourceLocation,
+        Some(ProtocolSuggestionType::AskServer),
+    )
+);
+unit_argument_parser!(
+    RecipeParser,
+    "steel:command/parser/recipe",
+    RecipeValue,
+    parse | reader,
+    _source | { Ok(RecipeValue(parse_identifier(reader)?)) },
+    suggest | _context,
+    builder | {
+        suggest_resources(
+            REGISTRY
+                .recipes
+                .iter()
+                .filter(|recipe| !recipe.is_special())
+                .map(UntypedRecipeRef::key),
+            builder,
+        );
+    },
+    protocol(
+        ProtocolArgumentType::ResourceKey {
+            identifier: "minecraft:recipe",
+        },
         Some(ProtocolSuggestionType::AskServer),
     )
 );

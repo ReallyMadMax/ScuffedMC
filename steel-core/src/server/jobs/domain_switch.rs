@@ -83,6 +83,11 @@ impl DomainSwitchJob {
         let task_target_domain = target_domain.clone();
         let task = tokio::spawn(async move {
             let result = async {
+                // An autosave snapshotted before this switch must not land after it.
+                task_server
+                    .saves
+                    .wait_for_player(task_player.gameprofile.id())
+                    .await;
                 task_server
                     .player_data_storage
                     .save_domain_data(

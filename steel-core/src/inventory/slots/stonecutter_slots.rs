@@ -5,7 +5,12 @@ use std::sync::{
 };
 
 use steel_protocol::packets::game::SoundSource;
-use steel_registry::{REGISTRY, item_stack::ItemStack, recipe::StonecutterRecipeRef, sound_events};
+use steel_registry::{
+    REGISTRY,
+    item_stack::ItemStack,
+    recipe::{StonecutterRecipeRef, UntypedRecipeRef},
+    sound_events,
+};
 use steel_utils::{BlockPos, locks::Shared};
 
 use crate::{
@@ -45,7 +50,6 @@ pub(crate) fn selected_result(input: &ItemStack, selected: i32) -> ItemStack {
     usize::try_from(selected)
         .ok()
         .and_then(|index| recipes_for_input(input).get(index).copied())
-        // TODO: Record the used recipe once recipe unlocking exists (vanilla `setRecipeUsed`).
         // Vanilla `SingleItemRecipe.assemble` ignores its input.
         .map_or_else(ItemStack::empty, |recipe| recipe.data().result.create())
 }
@@ -81,6 +85,17 @@ impl StonecutterResultHandler {
         }
     }
 
+    /// Vanilla `recipeUsed`: the selected recipe for the current input, with that input.
+    fn used_recipe(&self, guard: &ContainerLockGuard) -> Option<(UntypedRecipeRef, ItemStack)> {
+        let input = guard
+            .get(ContainerId::from_arc(&self.input_container))?
+            .get_item(STONECUTTER_INPUT_SLOT)
+            .clone();
+        let selected = usize::try_from(self.selected_recipe.load(Ordering::Relaxed)).ok()?;
+        let recipe = recipes_for_input(&input).get(selected).copied()?;
+        Some((REGISTRY.recipes.by_key(recipe.key())?, input))
+    }
+
     fn play_take_sound_once_per_tick(&self) {
         let game_time = self.world.game_time();
         if self.last_sound_time.swap(game_time, Ordering::Relaxed) != game_time {
@@ -110,9 +125,13 @@ impl ResultHandler for StonecutterResultHandler {
     fn on_result_taken(
         &self,
         guard: &mut ContainerLockGuard,
-        _player: &Player,
+        player: &Player,
     ) -> Option<ItemStack> {
-        // TODO: Award the used recipe once recipe unlocking exists (vanilla `awardUsedRecipes`).
+        // Vanilla awards the selected recipe with the input before it is consumed; awarding
+        // fires triggers, so it runs unlocked.
+        if let Some((recipe, input)) = self.used_recipe(guard) {
+            guard.run_unlocked(|| player.award_used_recipes(recipe, &[input]));
+        }
         let Some([input, result]) = guard.get_disjoint_mut([
             ContainerId::from_arc(&self.input_container),
             ContainerId::from_arc(&self.result_container),

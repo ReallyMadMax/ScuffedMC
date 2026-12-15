@@ -51,7 +51,7 @@ impl ItemBehavior for WindChargeItem {
             wind_charge.set_owner_entity(Some(&owner));
             spawn_projectile_from_rotation(
                 world,
-                player,
+                player.as_ref(),
                 thrown_item,
                 THROW.y_offset,
                 THROW.power,

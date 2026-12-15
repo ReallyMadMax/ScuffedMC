@@ -2241,3 +2241,20 @@ fn grounded_sword_attack_sweeps_nearby_entities_within_three_blocks() {
         vec![sound_events::ENTITY_PLAYER_ATTACK_STRONG.packet_holder_id()]
     );
 }
+
+#[test]
+fn titanfall_save_uses_the_entry_only_during_a_crossing_in_the_same_world() {
+    init_vanilla_registry();
+    let world = test_world();
+    let player = test_player(Arc::clone(world));
+    let normal = player.position();
+    let entry = normal + DVec3::Z * 7.;
+    *player.titan_entry.lock() = Some((Arc::downgrade(world), entry));
+    assert_eq!(PersistentPlayerData::from_player(&player).pos, entry.to_array());
+    assert_eq!(player.position(), normal);
+    let other = fresh_test_world("titanfall_foreign_exit");
+    *player.titan_entry.lock() = Some((Arc::downgrade(&other.world), entry));
+    assert_eq!(PersistentPlayerData::from_player(&player).pos, normal.to_array());
+    *player.titan_entry.lock() = None;
+    assert_eq!(PersistentPlayerData::from_player(&player).pos, normal.to_array());
+}

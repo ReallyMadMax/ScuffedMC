@@ -88,7 +88,7 @@ impl ItemBehavior for BrushItem {
         if outcome.durability_damage {
             let slot = equipped_brush_slot(player, stack);
             let item_ref = stack.item;
-            if stack.hurt_and_break(1, player.has_infinite_materials()) {
+            if player.ancestry_wear(stack, 1, player.has_infinite_materials()) {
                 player.on_equipped_item_broken(item_ref, slot);
             }
         }

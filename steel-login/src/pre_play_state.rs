@@ -21,6 +21,7 @@ pub(crate) enum LoginPhase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConfigurationPhase {
     SynchronizeRegistries,
+    ChooseCharacter,
     JoinWorld,
 }
 
@@ -46,6 +47,9 @@ impl Display for PrePlayPhase {
             }
             Self::Configuration(ConfigurationPhase::SynchronizeRegistries) => {
                 formatter.write_str("known-pack negotiation")
+            }
+            Self::Configuration(ConfigurationPhase::ChooseCharacter) => {
+                formatter.write_str("character selection")
             }
             Self::Configuration(ConfigurationPhase::JoinWorld) => {
                 formatter.write_str("configuration finish")
@@ -118,12 +122,14 @@ enum State {
 #[derive(Debug)]
 pub(crate) struct PrePlayState {
     state: State,
+    pub(crate) heritage_client: bool,
 }
 
 impl PrePlayState {
     pub(crate) const fn new() -> Self {
         Self {
             state: State::Handshake,
+            heritage_client: false,
         }
     }
 
@@ -255,6 +261,26 @@ impl PrePlayState {
         Ok(())
     }
 
+    pub(crate) fn character_profile(&self, expected: ConfigurationPhase) -> Option<uuid::Uuid> {
+        match &self.state {
+            State::Configuration {
+                phase,
+                authenticated_profile,
+            } if *phase == expected => Some(authenticated_profile.id()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn set_character_pending(&mut self, pending: bool) {
+        if let State::Configuration { phase, .. } = &mut self.state {
+            *phase = if pending {
+                ConfigurationPhase::ChooseCharacter
+            } else {
+                ConfigurationPhase::JoinWorld
+            };
+        }
+    }
+
     pub(crate) fn finish_configuration(&mut self) -> Result<GameProfile, PacketSequenceError> {
         self.expect(PrePlayPacket::FinishConfiguration)?;
         let previous = mem::replace(&mut self.state, State::Play);
@@ -349,6 +375,24 @@ mod tests {
 
         assert_eq!(accepted.id(), offline_id);
         assert_eq!(state.phase(), PrePlayPhase::Play);
+    }
+
+    #[test]
+    fn pending_character_blocks_world_entry_until_confirmed() {
+        let mut state = login_state();
+        let id = offline_uuid("Steve");
+        state.complete_login(profile(id, "Steve")).unwrap();
+        state.acknowledge_login().unwrap();
+        state.select_known_packs().unwrap();
+        state.set_character_pending(true);
+        assert!(state.finish_configuration().is_err());
+        assert!(state.select_known_packs().is_err());
+        assert_eq!(
+            state.character_profile(ConfigurationPhase::ChooseCharacter),
+            Some(id)
+        );
+        state.set_character_pending(false);
+        assert_eq!(state.finish_configuration().unwrap().id(), id);
     }
 
     #[test]

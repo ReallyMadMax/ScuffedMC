@@ -170,7 +170,10 @@ impl PlayerInventory {
     ///
     /// Returns true when the visible hand contents changed.
     pub fn swap_hands(&mut self) -> bool {
-        if ItemStack::matches(self.get_selected_item(), self.get_offhand_item()) {
+        if !self.fits(Self::SLOT_OFFHAND, self.get_selected_item())
+            || !self.fits(self.selected.into(), self.get_offhand_item())
+            || ItemStack::matches(self.get_selected_item(), self.get_offhand_item())
+        {
             return false;
         }
 

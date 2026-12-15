@@ -11,6 +11,7 @@ use steel_utils::types::GameType;
 
 use super::advancement::PlayerAdvancement;
 use super::advancement::progress::AdvancementProgress;
+use super::recipe_book::{PersistedRecipeBook, ServerRecipeBook};
 use super::{
     Player, PlayerRespawnConfig, abilities::Abilities, experience::Experience, food_data::FoodData,
     player_inventory::PlayerInventory,
@@ -148,6 +149,9 @@ pub struct PersistentPlayerData {
 
     /// Persisted advancement progress keyed by advancement identifier.
     pub advancements: Vec<(Identifier, AdvancementProgress)>,
+
+    /// The recipe book, stored in its own file next to stats and advancements.
+    pub recipe_book: PersistedRecipeBook,
 }
 
 /// A vanilla `RootVehicle` tree persisted with player data.
@@ -212,7 +216,15 @@ impl PersistentPlayerData {
     /// Extracts persistent data from a live player.
     #[must_use]
     pub fn from_player(player: &Player) -> Self {
-        let pos = player.position();
+        let exit = player
+            .server
+            .upgrade()
+            .and_then(|server| server.heritage.as_ref()?.powers.inn_exit(player));
+        let pos = exit
+            .as_ref()
+            .map(|(_, pos)| *pos)
+            .or_else(|| player.titan_return())
+            .unwrap_or_else(|| player.position());
         let (yaw, pitch) = player.rotation();
         let delta = player.velocity();
         let on_ground = player.on_ground();
@@ -262,6 +274,7 @@ impl PersistentPlayerData {
         let ender_pearls = Self::ender_pearls_from_player(player);
         let stats = Self::stats_from_player(player);
         let advancements = player.advancements.lock().persisted_progress();
+        let recipe_book = player.recipe_book.lock().pack();
 
         Self {
             pos: [pos.x, pos.y, pos.z],
@@ -290,7 +303,7 @@ impl PersistentPlayerData {
             },
             inventory: slots,
             selected_slot: i32::from(inventory.get_selected_slot()),
-            world: player.get_world().key.to_string(),
+            world: exit.map_or_else(|| player.get_world().key.to_string(), |(key, _)| key),
             food_level: food_data.food_level,
             food_saturation_level: food_data.saturation_level,
             food_exhaustion_level: food_data.exhaustion_level,
@@ -312,6 +325,7 @@ impl PersistentPlayerData {
             ender_items,
             stats,
             advancements,
+            recipe_book,
         }
     }
 
@@ -349,7 +363,14 @@ impl PersistentPlayerData {
     fn root_vehicle_from_player(player: &Player) -> Option<PersistentRootVehicle> {
         let vehicle = player.vehicle()?;
         let root_vehicle = player.root_vehicle()?;
-        if root_vehicle.id() == player.id() || !root_vehicle.has_exactly_one_player_passenger() {
+        // A temporary Ancestry mount has no owning cast after a reconnect.
+        if root_vehicle
+            .base()
+            .temporary_summon
+            .load(std::sync::atomic::Ordering::Relaxed)
+            || root_vehicle.id() == player.id()
+            || !root_vehicle.has_exactly_one_player_passenger()
+        {
             return None;
         }
 
@@ -379,6 +400,11 @@ impl Player {
         *self.food_data.lock() = FoodData::new();
         self.stats.lock().reset();
         *self.advancements.lock() = PlayerAdvancement::default();
+        {
+            let mut recipe_book = self.recipe_book.lock();
+            *recipe_book = ServerRecipeBook::default();
+            recipe_book.mark_initial_send();
+        }
 
         let mut experience = Experience::default();
         experience.dirty = true;
@@ -569,5 +595,6 @@ impl PersistentPlayerData {
             .advancements
             .lock()
             .apply_persisted_progress(self.advancements.iter().cloned());
+        player.recipe_book.lock().load_untrusted(&self.recipe_book);
     }
 }

@@ -290,11 +290,37 @@ mod tests {
     }
 
     #[test]
+    fn chest_cart_placement_uses_a_real_moving_container() {
+        init_globals();
+        let fixture = create_fixture(
+            "minecart_chest_item",
+            BlockPos::new(8, 64, 8),
+            &vanilla_blocks::RAIL,
+            Some(RailShape::NorthSouth),
+            GameType::Survival,
+        );
+        prepare_hand(
+            &fixture.player,
+            InteractionHand::MainHand,
+            ItemStack::new(&vanilla_items::CHEST_MINECART),
+        );
+        assert_eq!(
+            use_cart(&fixture, InteractionHand::MainHand),
+            InteractionResult::Success
+        );
+        assert!(held_stack(&fixture.player, InteractionHand::MainHand).is_empty());
+        let carts = entities_near(&fixture, |e| {
+            e.entity_type() == &vanilla_entities::CHEST_MINECART
+        });
+        assert_eq!(carts.len(), 1);
+        assert!(carts[0].as_abstract_minecart().is_some());
+    }
+
+    #[test]
     fn unimplemented_minecart_variants_pass_without_consumption_or_spawning() {
         init_globals();
 
         for item in [
-            &vanilla_items::CHEST_MINECART,
             &vanilla_items::FURNACE_MINECART,
             &vanilla_items::HOPPER_MINECART,
             &vanilla_items::COMMAND_BLOCK_MINECART,

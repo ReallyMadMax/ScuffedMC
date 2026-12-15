@@ -9,7 +9,10 @@ use crate::item_stack::ItemStack;
 use crate::item_stack_template::ItemStackTemplate;
 use crate::trim_pattern::TrimPatternRef;
 
-use super::{Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties};
+use super::display::RecipeDisplay;
+use super::{
+    Ingredient, RecipeData, RecipeInput, RecipeMatches, RecipeProperties, RecipeTypeEntryRef,
+};
 
 #[derive(Debug)]
 pub struct SmithingTransformRecipe {
@@ -110,6 +113,10 @@ unsafe impl DowncastType for SmithingRecipe {
 impl RecipeData for SmithingRecipe {
     fn properties(&self) -> Option<&RecipeProperties> {
         Some(self.properties())
+    }
+
+    fn display(&self, _recipe_type: RecipeTypeEntryRef) -> Vec<RecipeDisplay> {
+        super::display::recipes::smithing(self)
     }
 }
 

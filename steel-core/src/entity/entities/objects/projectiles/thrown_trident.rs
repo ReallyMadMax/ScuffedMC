@@ -25,7 +25,7 @@ use crate::entity::projectile::{
 use crate::entity::{
     AbstractArrow, AbstractArrowSyncedData, ArrowBase, ArrowPickup, Entity, EntityBase,
     EntityBaseLoad, EntityMovementEmission, EntitySyncedData, Projectile, ProjectileBase,
-    ProjectileDeflection, RemovalReason, SharedEntity,
+    ProjectileDeflection, RemovalReason, SharedEntity, next_entity_id,
 };
 use crate::inventory::container::Container as _;
 use crate::physics::{MoveResult, MoverType};
@@ -113,6 +113,27 @@ impl ThrownTridentEntity {
         );
         trident.init_arrow(trident_item, None);
         trident.set_owner_entity(Some(owner));
+        trident.refresh_loyalty();
+        trident
+            .entity_data
+            .lock()
+            .thrown_trident_mut()
+            .id_foil
+            .set(has_foil(trident_item));
+        trident
+    }
+
+    /// Vanilla `ThrownTrident(level, x, y, z, pickupItemStack)`: an unowned trident, as a
+    /// dispenser shoots, fired from the stack it carries.
+    #[must_use]
+    pub fn at_position(world: &Arc<World>, position: DVec3, trident_item: &ItemStack) -> Self {
+        let trident = Self::new(
+            &vanilla_entities::TRIDENT,
+            next_entity_id(),
+            position,
+            Arc::downgrade(world),
+        );
+        trident.init_arrow(trident_item, Some(trident_item));
         trident.refresh_loyalty();
         trident
             .entity_data

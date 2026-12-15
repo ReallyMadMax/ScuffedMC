@@ -42,6 +42,7 @@ pub use dispenser_menu::{DispenserKind, dispenser_menu};
 pub use enchantment_menu::{EnchantmentKind, enchantment};
 pub use ender_chest_menu::{EnderChestKind, ender_chest};
 pub use furnace_menu::{FurnaceMenuKind, furnace_menu};
+pub(crate) use generic_9x_menu::generic_9x_menu_with_kind;
 pub use generic_9x_menu::{Generic9xKind, generic_9x_menu};
 pub use grindstone_menu::{GrindstoneKind, grindstone};
 pub use hopper_menu::{HopperKind, hopper};

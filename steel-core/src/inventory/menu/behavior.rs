@@ -18,13 +18,15 @@ use steel_registry::{
     item_stack::ItemStack, menu_type::MenuTypeRef,
 };
 
+use steel_utils::Downcast as _;
+
 use crate::{
     behavior::ITEM_BEHAVIORS,
     inventory::{
         click::{DragKind, MouseButton, QuickCraft, can_item_quick_replace},
         lock::{ContainerId, ContainerLockGuard, ContainerRef},
         menu::builder::{FillDirection, MenuInstanceId, Section},
-        slots::Slot,
+        slots::{ResultSlot, Slot},
     },
     player::{Player, PlayerConnection, connection::NetworkConnection},
 };
@@ -35,6 +37,8 @@ pub struct MenuBehavior {
     slots: Vec<Box<dyn Slot>>,
     /// The client's perception of the itemstacks.
     remote_slots: Vec<RemoteSlot>,
+    /// Vanilla `lastSlots`: each slot as the slot listeners last saw it.
+    last_slots: Vec<ItemStack>,
     /// The item being carried by the cursor.
     carried: ItemStack,
     /// The client's perception of the carried item.
@@ -88,6 +92,7 @@ impl MenuBehavior {
             instance,
             slots,
             remote_slots: vec![RemoteSlot::Unknown; slot_count],
+            last_slots: vec![ItemStack::empty(); slot_count],
             carried: ItemStack::empty(),
             remote_carried: RemoteSlot::Unknown,
             container_id,
@@ -379,7 +384,10 @@ impl MenuBehavior {
                 }
                 let target = slot.get_item(guard).clone();
 
-                if target.is_empty() && slot.may_place(item_stack) {
+                if target.is_empty()
+                    && slot.may_place(item_stack)
+                    && slot.fits_player_inventory(guard, item_stack)
+                {
                     let max_stack_size = slot.get_max_stack_size_for_item(guard, item_stack);
                     let to_place = item_stack.count.min(max_stack_size);
                     slot.set_by_player(guard, item_stack.split(to_place), &ItemStack::empty());
@@ -509,6 +517,32 @@ impl MenuBehavior {
             return;
         };
         self.broadcast_locked_changes(guard, connection);
+    }
+
+    /// Vanilla `triggerSlotListeners` for `ServerPlayer.containerListener`: records every
+    /// slot that changed since the listeners last looked, and returns the changed stacks of
+    /// player-inventory slots that aren't result slots, for `inventory_changed`.
+    pub(crate) fn take_changed_player_inventory_slots(
+        &mut self,
+        guard: &ContainerLockGuard,
+        inventory: ContainerId,
+    ) -> Vec<ItemStack> {
+        let mut changed = Vec::new();
+        for (slot, last) in self.slots.iter().zip(self.last_slots.iter_mut()) {
+            let item = slot.get_item(guard);
+            if ItemStack::matches(last, item) {
+                continue;
+            }
+            *last = item.clone();
+            let in_inventory = slot
+                .storage()
+                .physical_backing()
+                .is_some_and(|(container, _)| container.container_id() == inventory);
+            if in_inventory && slot.as_ref().downcast_ref::<ResultSlot>().is_none() {
+                changed.push(item.clone());
+            }
+        }
+        changed
     }
 
     /// [`Self::broadcast_changes`] with the menu's containers already locked by `guard`.
@@ -688,6 +722,7 @@ impl MenuBehavior {
 
                 if can_item_quick_replace(&slot_item, &self.carried, true)
                     && slot.may_place(&self.carried)
+                    && slot.fits_player_inventory(&guard, &self.carried)
                     && (self.quickcraft == Some(DragKind::Clone)
                         || self.carried.count > self.quickcraft_slots.len() as i32)
                     && can_drag_to(slot_index)
@@ -742,6 +777,7 @@ impl MenuBehavior {
 
                 if can_item_quick_replace(&slot_item, &self.carried, true)
                     && slot.may_place(&self.carried)
+                    && slot.fits_player_inventory(&guard, &self.carried)
                     && (kind == DragKind::Clone
                         || self.carried.count >= quickcraft_slots.len() as i32)
                     && can_drag_to(slot_index)
@@ -802,7 +838,10 @@ impl MenuBehavior {
 
         if slot_item.is_empty() {
             // Empty slot: place carried items if allowed.
-            if !carried.is_empty() && slot.may_place(&carried) {
+            if !carried.is_empty()
+                && slot.may_place(&carried)
+                && slot.fits_player_inventory(&guard, &carried)
+            {
                 let requested = if button == MouseButton::Left {
                     carried.count
                 } else {
@@ -832,7 +871,10 @@ impl MenuBehavior {
             }
         } else if ItemStack::is_same_item_same_components(&slot_item, &carried) {
             // Same item type: stack if the slot accepts it.
-            if slot.may_pickup(&guard, player) && slot.may_place(&carried) {
+            if slot.may_pickup(&guard, player)
+                && slot.may_place(&carried)
+                && slot.fits_player_inventory(&guard, &carried)
+            {
                 let requested = if button == MouseButton::Left {
                     carried.count
                 } else {
@@ -869,7 +911,10 @@ impl MenuBehavior {
             }
         } else {
             // Different items: swap if both operations are allowed.
-            if slot.may_pickup(&guard, player) && slot.may_place(&carried) {
+            if slot.may_pickup(&guard, player)
+                && slot.may_place(&carried)
+                && slot.fits_player_inventory(&guard, &carried)
+            {
                 if carried.count <= slot.get_max_stack_size_for_item(&guard, &carried) {
                     slot.set_by_player(&mut guard, carried, &slot_item);
                     self.carried = slot_item;

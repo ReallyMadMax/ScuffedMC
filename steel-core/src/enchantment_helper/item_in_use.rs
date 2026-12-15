@@ -27,7 +27,11 @@ impl EnchantedItemInUse<'_> {
             Self::Equipped { owner, slot } => {
                 let mut broke = false;
                 owner.with_equipment_slot_mut(*slot, &mut |stack| {
-                    broke = stack.hurt_and_break(amount, infinite_materials);
+                    broke = if let Some(p) = owner.as_player() {
+                        p.ancestry_wear(stack, amount, infinite_materials)
+                    } else {
+                        stack.hurt_and_break(amount, infinite_materials)
+                    };
                 });
                 broke
             }

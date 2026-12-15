@@ -109,6 +109,18 @@ pub trait Slot: ErasedType + Send + Sync {
         true
     }
 
+    /// Player rune footprints depend on neighboring slots in the locked inventory.
+    fn fits_player_inventory(&self, guard: &ContainerLockGuard, stack: &ItemStack) -> bool {
+        let Some((id, index)) = self.storage().physical_key() else {
+            return true;
+        };
+        guard
+            .get_typed::<crate::player::player_inventory::PlayerInventory>(id)
+            .is_none_or(|inv| {
+                crate::inventory::container::Container::can_place_item(inv, index, stack)
+            })
+    }
+
     /// Returns true if items can be picked up from this slot.
     fn may_pickup(&self, _guard: &ContainerLockGuard, _player: &Player) -> bool {
         true
@@ -218,7 +230,8 @@ pub trait Slot: ErasedType + Send + Sync {
         mut input: ItemStack,
         amount: i32,
     ) -> ItemStack {
-        if input.is_empty() || !self.may_place(&input) {
+        if input.is_empty() || !self.may_place(&input) || !self.fits_player_inventory(guard, &input)
+        {
             return input;
         }
 

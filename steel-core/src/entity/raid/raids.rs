@@ -32,7 +32,7 @@ struct SavedRaidWithId {
 /// The saved form (vanilla `Raids.CODEC`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-struct SavedRaids {
+pub(crate) struct SavedRaids {
     raids: Vec<SavedRaidWithId>,
     next_id: i32,
     tick: i32,
@@ -80,7 +80,7 @@ impl Raids {
         }
     }
 
-    fn to_saved(&self) -> SavedRaids {
+    pub(crate) fn to_saved(&self) -> SavedRaids {
         let state = self.state.lock();
         SavedRaids {
             raids: state
@@ -110,12 +110,13 @@ impl Raids {
         }
     }
 
-    /// Saves the world's raids.
-    pub(crate) async fn save(&self, saved_data: &SavedDataManager) {
-        let saved = self.to_saved();
-        if let Err(error) = saved_data.save(saved_data_names::RAIDS, &saved).await {
+    /// Writes raids snapshotted by [`Self::to_saved`], returning whether it succeeded.
+    pub(crate) async fn write(saved_data: &SavedDataManager, saved: &SavedRaids) -> bool {
+        let result = saved_data.save(saved_data_names::RAIDS, saved).await;
+        if let Err(error) = &result {
             log::error!("Failed to save raids: {error}");
         }
+        result.is_ok()
     }
 
     /// Vanilla `get`.

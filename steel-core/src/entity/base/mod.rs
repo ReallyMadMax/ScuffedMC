@@ -394,6 +394,12 @@ impl EntityBaseState {
 /// }
 /// ```
 pub struct EntityBase {
+    /// Ancestry companions expire in the server runtime and must not be serialized.
+    pub(crate) temporary_summon: std::sync::atomic::AtomicBool,
+    /// A damageable wand companion. Its owner is never kept online by the summon.
+    pub(crate) familiar_owner: std::sync::OnceLock<Weak<crate::player::Player>>,
+    /// The wearer should never track their own temporary disguise.
+    pub(crate) disguise_wearer: std::sync::OnceLock<i32>,
     damage_history: DamageHistoryBinding,
     /// Generation counter for this runtime construction of the entity.
     generation: EntityGeneration,
@@ -420,6 +426,19 @@ pub struct EntityBase {
 }
 
 impl EntityBase {
+    /// A familiar inherits its caster's team and PvP protection.
+    pub(crate) fn opposing_familiar(&self, attacker: &crate::player::Player) -> bool {
+        use crate::entity::Entity;
+        self.familiar_owner
+            .get()
+            .and_then(Weak::upgrade)
+            .is_some_and(|owner| {
+                attacker.uuid() != owner.uuid()
+                    && !attacker.is_allied_to(owner.as_ref())
+                    && attacker.can_harm_player(&owner)
+            })
+    }
+
     /// Creates a new `EntityBase` with a randomly generated UUID.
     #[must_use]
     pub fn new(id: i32, position: DVec3, dimensions: EntityDimensions, world: Weak<World>) -> Self {
@@ -466,6 +485,9 @@ impl EntityBase {
         world: Weak<World>,
     ) -> Self {
         Self {
+            temporary_summon: std::sync::atomic::AtomicBool::new(false),
+            familiar_owner: std::sync::OnceLock::new(),
+            disguise_wearer: std::sync::OnceLock::new(),
             damage_history: DamageHistoryBinding::default(),
             generation: EntityGeneration::next(),
             id,

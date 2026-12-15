@@ -6,10 +6,18 @@ use crate::player::Player;
 use steel_registry::RegistryExt;
 use steel_registry::advancement::AdvancementRewards;
 
-/// Grants experience and loot rewards but recipes and functions are not handled yet
+/// Vanilla `AdvancementRewards.grant`: experience, loot, then recipes; functions are not
+/// supported yet.
 pub fn grant_reward(player: &Player, reward: &AdvancementRewards) {
     player.give_experience_points(reward.experience);
+    grant_loot(player, reward);
+    if !reward.recipes.is_empty() {
+        player.award_recipes(&reward.recipes);
+    }
+    // TODO: run the reward function once functions exist.
+}
 
+fn grant_loot(player: &Player, reward: &AdvancementRewards) {
     if reward.loots.is_empty() {
         return;
     }
@@ -55,6 +63,4 @@ pub fn grant_reward(player: &Player, reward: &AdvancementRewards) {
     if changes {
         player.broadcast_inventory_changes();
     }
-
-    //TODO grant recipes and functions when implemented
 }

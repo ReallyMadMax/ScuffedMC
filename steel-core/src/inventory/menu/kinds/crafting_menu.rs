@@ -6,10 +6,12 @@
 //! - Slots 10-36: Main inventory (27)
 //! - Slots 37-45: Hotbar (9)
 
+use crate::recipe_book::place::{self, PostPlaceAction, RecipePlacement};
 use std::sync::Arc;
 
 use smallvec::{SmallVec, smallvec};
 
+use crate::heritage::powers::wand;
 use crate::inventory::container::{CraftingContainer, ResultContainer};
 use crate::inventory::prelude::*;
 use crate::inventory::slots::CraftingHandler;
@@ -53,6 +55,7 @@ pub fn crafting(inventory: Shared<PlayerInventory>, container_id: u8, block_pos:
     builder.drain(grid);
 
     builder.build(CraftingKind {
+        editing: None,
         result_container,
         result,
         player,
@@ -63,6 +66,9 @@ pub fn crafting(inventory: Shared<PlayerInventory>, container_id: u8, block_pos:
 
 /// Per-menu crafting state: result container, table position, and recipe handler.
 pub struct CraftingKind {
+    /// Snapshot for preserving a name, mana and other data on an unchanged wand.
+    /// The real ingredients live in the grid until consumed or returned.
+    editing: Option<ItemStack>,
     /// The result container.
     result_container: Shared<ResultContainer>,
     /// The result (slot 0).
@@ -81,6 +87,21 @@ unsafe impl steel_utils::DowncastType for CraftingKind {
 }
 
 impl MenuKind for CraftingKind {
+    /// Vanilla `handlePlacement`.
+    fn handle_recipe_placement(
+        &mut self,
+        behavior: &mut MenuBehavior,
+        request: RecipePlacement,
+        player: &Player,
+    ) -> Option<PostPlaceAction> {
+        Some(place::place_crafting_recipe(
+            behavior,
+            player,
+            &self.handler,
+            request,
+        ))
+    }
+
     /// Prevents taking from the result slot during pickup-all.
     fn can_take_item_for_pick_all(&self, _carried: &ItemStack, slot_index: usize) -> bool {
         !self.result.contains(slot_index)
@@ -93,6 +114,35 @@ impl MenuKind for CraftingKind {
             &vanilla_blocks::CRAFTING_TABLE,
             player,
         )
+    }
+
+    fn finish_edit(&mut self) -> Option<ItemStack> {
+        let original = self.editing.take()?;
+        let preview = self.result_container.lock().get_item(0).clone();
+        let grid = self.handler.crafting_container();
+        let mut table = grid.lock();
+        // The preview alone cannot authorize a return. Check the live inputs
+        // again so a taken result or a partial edit cannot duplicate the wand.
+        let result = wand::craft(table.items())?;
+        if !wand::is_wand(&result) || !ItemStack::matches(&result, &preview) {
+            return None;
+        }
+        let mut saved = std::array::from_fn::<_, 9, _>(|_| ItemStack::empty());
+        saved[4] = original;
+        let unchanged = wand::unpack(&saved)?
+            .iter()
+            .zip(table.items())
+            .all(|(a, b)| {
+                (a.is_empty() && b.is_empty()) || ItemStack::is_same_item_same_components(a, b)
+            });
+        for i in 0..9 {
+            table.remove_item(i, 1);
+        }
+        Some(if unchanged {
+            std::mem::take(&mut saved[4])
+        } else {
+            result
+        })
     }
 
     /// Clears the virtual result on close. The grid is drained by [`Menu::removed`].
@@ -111,6 +161,22 @@ impl MenuKind for CraftingKind {
         _container: ContainerId,
         player: &Player,
     ) {
+        if player
+            .server
+            .upgrade()
+            .is_some_and(|s| s.heritage.is_some())
+            && let Some(table) =
+                guard.get_typed_mut::<CraftingContainer>(self.handler.crafting_id())
+        {
+            if let Some(inputs) = wand::unpack(table.items()) {
+                self.editing = Some(table.get_item(4).clone());
+                for (slot, item) in inputs.into_iter().enumerate() {
+                    table.set_item(slot, item);
+                }
+            } else if table.get_item(4).is_empty() {
+                self.editing = None;
+            }
+        }
         self.handler.update_result(guard, player);
     }
 

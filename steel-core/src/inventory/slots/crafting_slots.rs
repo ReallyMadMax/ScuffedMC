@@ -1,6 +1,7 @@
 use crate::player::player_inventory::Prediction;
 use std::sync::Arc;
 
+use steel_registry::REGISTRY;
 use steel_registry::item_stack::ItemStack;
 use steel_utils::locks::Shared;
 
@@ -24,6 +25,18 @@ pub struct CraftingHandler {
 }
 
 impl CraftingHandler {
+    fn wand(crafting: &CraftingContainer, player: &Player) -> Option<ItemStack> {
+        if crafting.width() != 3
+            || !player
+                .server
+                .upgrade()
+                .is_some_and(|s| s.heritage.is_some())
+        {
+            return None;
+        }
+        crate::heritage::powers::wand::craft(crafting.items())
+    }
+
     /// Creates a new Crafting Recipe Handler
     pub const fn new(
         crafting_container: Shared<CraftingContainer>,
@@ -54,6 +67,12 @@ impl CraftingHandler {
     pub fn result_id(&self) -> ContainerId {
         ContainerId::from_arc(&self.result_container)
     }
+
+    /// The crafting grid's side length (2 for the inventory, 3 for the table).
+    #[must_use]
+    pub const fn grid_size(&self) -> usize {
+        self.grid_size
+    }
 }
 
 impl ResultHandler for CraftingHandler {
@@ -66,13 +85,21 @@ impl ResultHandler for CraftingHandler {
     }
 
     fn update_result(&self, guard: &mut ContainerLockGuard, player: &Player) {
-        // TODO: Enforce limited crafting and retain the recipe once player recipe books exist.
         let crafting = guard
             .get_typed::<CraftingContainer>(self.crafting_id())
             .expect("crafting container not locked");
 
-        let result_stack = recipe_manager::assemble_for_container(crafting, &player.get_world())
-            .unwrap_or_else(ItemStack::empty);
+        // Vanilla `slotChangedCraftingGrid`: a recipe `setRecipeUsed` refuses (an unknown
+        // recipe under `doLimitedCrafting`) gives no result.
+        let world = player.get_world();
+        let result_stack = match recipe_manager::find_recipe(crafting, &world) {
+            None => Self::wand(crafting, player),
+            recipe => recipe
+                .and_then(|recipe| REGISTRY.recipes.by_key(recipe.key()))
+                .filter(|recipe| player.may_use_recipe(*recipe))
+                .and_then(|_| recipe_manager::assemble_for_container(crafting, &world)),
+        }
+        .unwrap_or_else(ItemStack::empty);
 
         let result_container = guard
             .get_typed_mut::<ResultContainer>(self.result_id())
@@ -86,14 +113,44 @@ impl ResultHandler for CraftingHandler {
         guard: &mut ContainerLockGuard,
         player: &Player,
     ) -> Option<ItemStack> {
-        // TODO: Unlock the recipe and trigger RECIPE_CRAFTED once their foundations exist.
+        // Vanilla `ResultSlot.checkTakeAchievements` awards the used recipe with the grid's
+        // items before the grid is consumed; awarding fires triggers, so it runs unlocked.
+        let used = {
+            let crafting = guard
+                .get_typed::<CraftingContainer>(self.crafting_id())
+                .expect("crafting container not locked");
+            recipe_manager::find_recipe(crafting, &player.get_world())
+                .and_then(|recipe| REGISTRY.recipes.by_key(recipe.key()))
+                .map(|recipe| {
+                    let items: Vec<ItemStack> = (0..crafting.get_container_size())
+                        .map(|slot| crafting.get_item(slot).clone())
+                        .collect();
+                    (recipe, items)
+                })
+        };
+        if let Some((recipe, items)) = used {
+            guard.run_unlocked(|| player.award_used_recipes(recipe, &items));
+        }
+
         let mut remainder_overflow: Vec<ItemStack> = Vec::new();
 
         let remainders_and_positioned = {
             let crafting = guard
                 .get_typed::<CraftingContainer>(self.crafting_id())
                 .expect("crafting container not locked");
-            recipe_manager::get_remaining_items(crafting, &player.get_world())
+            recipe_manager::get_remaining_items(crafting, &player.get_world()).or_else(|| {
+                let output = Self::wand(crafting, player)?;
+                let positioned = crafting.as_positioned_input();
+                // Binding stores the entire input, including a Cleanse milk bucket.
+                // Returning its empty bucket here would duplicate one on every edit.
+                let remaining =
+                    if output.has(steel_registry::data_components::vanilla_components::CONTAINER) {
+                        Vec::new()
+                    } else {
+                        recipe_manager::default_remainders(&positioned.input)
+                    };
+                Some((remaining, positioned))
+            })
         };
 
         let Some((remainders, positioned)) = remainders_and_positioned else {

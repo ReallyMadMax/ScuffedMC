@@ -157,6 +157,17 @@ impl Projectile for SnowballEntity {
         // Vanilla `Snowball.onHit`: super.onHit() then the server-side break.
         Arc::clone(&self).projectile_on_hit(hit);
 
+        if let Some(owner) = self.get_owner()
+            && let Some(player) = owner.as_player()
+            && let Some(world) = self.level()
+            && let Some(server) = player.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store
+                .powers
+                .hailstone(player, &world, hit.location(), -self.velocity().y);
+        }
+
         // VANILLA CLIENT-LOCAL: entity event 3 renders the snowball break
         // particles on clients via `Snowball.handleEntityEvent`; the server
         // only relays the event. The shared `EntityStatus::Death` variant

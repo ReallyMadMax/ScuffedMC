@@ -91,6 +91,9 @@ static EMPTY_ITEM: LazyLock<ItemStack> = LazyLock::new(ItemStack::empty);
 pub struct InvalidHotbarSlot;
 
 impl Container for PlayerInventory {
+    fn can_place_item(&self, slot: usize, stack: &ItemStack) -> bool {
+        self.fits(slot, stack)
+    }
     fn items(&self) -> &[ItemStack] {
         &self.items
     }
@@ -172,7 +175,7 @@ impl Container for PlayerInventory {
                 }
                 return true;
             }
-            if self.items[slot].is_empty() {
+            if self.items[slot].is_empty() && self.fits(slot, stack) {
                 let to_place = stack.count().min(max_size);
                 self.items[slot] = stack.split(to_place);
                 changed = true;

@@ -89,6 +89,7 @@ use crate::{entity::Entity, player::Player};
 mod generation_readiness;
 mod light_update_state;
 mod light_updates;
+mod loaded_saves;
 mod persistence;
 mod player_tracking;
 #[cfg(feature = "region-generation")]
@@ -98,6 +99,7 @@ mod scheduled_ticks;
 #[cfg(test)]
 use light_update_state::PendingLightUpdates;
 use light_update_state::{InFlightLightUpdates, LightUpdateState, PendingChunkLightUpdates};
+pub(crate) use loaded_saves::LoadedChunkSave;
 #[cfg(feature = "region-generation")]
 pub use region_generation::RegionGenerationError;
 

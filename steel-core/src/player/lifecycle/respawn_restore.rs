@@ -73,6 +73,9 @@ impl Player {
             self.stats.lock().stats.clone_from(&old_stats.stats);
         }
         *self.advancements.lock() = old_player.advancements.lock().clone();
+        self.recipe_book
+            .lock()
+            .copy_from(&old_player.recipe_book.lock());
         *self.seen_credits.lock() = *old_player.seen_credits.lock();
         self.restore_shoulder_entities_from(old_player);
         *self.warden_spawn_tracker.lock() = *old_player.warden_spawn_tracker.lock();

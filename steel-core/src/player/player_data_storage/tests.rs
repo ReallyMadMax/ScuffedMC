@@ -892,3 +892,69 @@ async fn in_memory_permission_subjects_round_trip() {
         subjects
     );
 }
+
+#[tokio::test]
+async fn recipe_book_survives_file_save_and_load() {
+    init_vanilla_registry();
+    let root = temp_storage_root("recipe_book");
+    let storage = match FilePlayerDataStorage::new(root.clone()).await {
+        Ok(storage) => storage,
+        Err(error) => panic!("test storage should initialize: {error}"),
+    };
+    let uuid = Uuid::from_u128(8);
+    let planks = Identifier::vanilla_static("oak_planks");
+    let table = Identifier::vanilla_static("crafting_table");
+    let mut data = sample_player_file(PLAYER_DATA_VERSION)
+        .into_persistent()
+        .expect("player file should convert");
+    data.recipe_book.recipes = vec![planks.clone(), table.clone()];
+    data.recipe_book.to_be_displayed = vec![planks.clone()];
+    data.recipe_book.settings[1].open = true;
+
+    storage
+        .save_domain_data("lobby", uuid, &data)
+        .await
+        .expect("player data should be stored");
+    let loaded = storage
+        .load_domain("lobby", uuid)
+        .await
+        .expect("player data should load")
+        .expect("player data should be present");
+
+    assert_eq!(loaded.recipe_book, data.recipe_book);
+    fs::remove_dir_all(root)
+        .await
+        .expect("temporary storage should be removable");
+}
+
+#[tokio::test]
+async fn missing_recipe_book_file_loads_empty() {
+    init_vanilla_registry();
+    let root = temp_storage_root("recipe_book_missing");
+    let storage = match FilePlayerDataStorage::new(root.clone()).await {
+        Ok(storage) => storage,
+        Err(error) => panic!("test storage should initialize: {error}"),
+    };
+    let uuid = Uuid::from_u128(9);
+    let data = sample_player_file(PLAYER_DATA_VERSION)
+        .into_persistent()
+        .expect("player file should convert");
+    storage
+        .save_domain_data("lobby", uuid, &data)
+        .await
+        .expect("player data should be stored");
+    let book =
+        FilePlayerDataStorage::player_recipe_book_file(&storage.domain_players_dir("lobby"), uuid);
+    let _ = fs::remove_file(&book).await;
+
+    let loaded = storage
+        .load_domain("lobby", uuid)
+        .await
+        .expect("player data should load")
+        .expect("player data should be present");
+
+    assert!(loaded.recipe_book.recipes.is_empty());
+    fs::remove_dir_all(root)
+        .await
+        .expect("temporary storage should be removable");
+}

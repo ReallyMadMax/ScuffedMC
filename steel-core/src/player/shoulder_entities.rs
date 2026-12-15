@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use simdnbt::owned::NbtCompound;
 use simdnbt::owned::read_compound;
+use steel_registry::item_stack::ItemStack;
 use steel_registry::{ParrotVariant, vanilla_entities};
 use steel_utils::Identifier;
 use steel_utils::random::Random as _;
@@ -14,8 +15,8 @@ use steel_utils::random::Random as _;
 use super::Player;
 use crate::entity::entities::ParrotEntity;
 use crate::entity::{
-    Entity, EntitySpawnReason, LivingEntity as _, SharedEntity, load_entity_recursive_owned,
-    runtime_random,
+    Entity, EntitySpawnReason, LIVING_ENTITY_FLAG_SPIN_ATTACK, LivingEntity as _,
+    LivingEntitySyncedData as _, SharedEntity, load_entity_recursive_owned, runtime_random,
 };
 use crate::world::World;
 
@@ -126,10 +127,17 @@ impl Player {
         true
     }
 
+    /// Vanilla `startAutoSpinAttack`: a riptide launch, which also throws off what rides
+    /// on the shoulders.
+    pub fn start_auto_spin_attack(&self, ticks: i32, damage: f32, item: ItemStack) {
+        self.living_base()
+            .start_auto_spin_attack(ticks, damage, item);
+        self.remove_entities_on_shoulder();
+        self.entity_data
+            .set_living_entity_flag(LIVING_ENTITY_FLAG_SPIN_ATTACK, true);
+    }
+
     /// Vanilla `removeEntitiesOnShoulder`: entities that rode at least a second jump off.
-    ///
-    /// TODO(riptide): vanilla `startAutoSpinAttack` also calls this; Steel has no riptide
-    /// spin attack yet.
     pub fn remove_entities_on_shoulder(&self) {
         let Some(world) = self.level() else {
             return;

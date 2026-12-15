@@ -3,8 +3,10 @@
 //! Mirrors vanilla's `DispenserBlock.DISPENSER_REGISTRY`: behaviors are registered per item,
 //! and unregistered items fall back like `DispenserBlock.getDefaultDispenseMethod`.
 
+mod block_targets;
 mod brush;
 mod default;
+mod entity_targets;
 mod projectile;
 mod world_effects;
 
@@ -16,16 +18,24 @@ use steel_registry::blocks::block_state_ext::BlockStateExt as _;
 use steel_registry::blocks::properties::BlockStateProperties;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::items::ItemRef;
-use steel_registry::{REGISTRY, RegistryEntry as _, RegistryExt as _, vanilla_items};
+use steel_registry::vanilla_item_tags::ItemTag;
+use steel_registry::{
+    REGISTRY, RegistryEntry as _, RegistryExt as _, TaggedRegistryExt as _, vanilla_blocks,
+    vanilla_entities, vanilla_items,
+};
 use steel_utils::{BlockPos, BlockStateId, Direction};
 
 use crate::block_entity::entities::DispenserBlockEntity;
 use crate::world::World;
 
+pub use block_targets::{FlintAndSteelDispenseBehavior, ShulkerBoxDispenseBehavior};
 pub use brush::BrushDispenseBehavior;
 pub use default::{
     DefaultDispense, DefaultDispenseItemBehavior, Dispensed, dispense_position,
     dispense_position_with, play_default_animation, play_default_sound, spawn_item,
+};
+pub use entity_targets::{
+    BoatDispenseBehavior, EquipmentDispenseBehavior, SulfurCubeBlockDispenseBehavior,
 };
 pub use projectile::ProjectileDispenseBehavior;
 pub use world_effects::{
@@ -94,11 +104,18 @@ impl DispenseBehaviorRegistry {
     }
 
     /// Vanilla `DispenserBlock.getDefaultDispenseMethod`.
-    // TODO: Return `EquipmentDispenseItemBehavior` for equippable items,
-    // `SulfurCubeBlockDispenseItemBehavior` for `sulfur_cube_swallowable` items, and
-    // `SpawnEggItemBehavior` for spawn eggs with entity data, once those are ported.
-    fn default_dispense_method(_stack: &ItemStack) -> &'static dyn DispenseItemBehavior {
-        &DefaultDispenseItemBehavior
+    // TODO: Return `SpawnEggItemBehavior` for spawn eggs with entity data once it is ported.
+    fn default_dispense_method(stack: &ItemStack) -> &'static dyn DispenseItemBehavior {
+        if stack.get_equippable().is_some() {
+            &EquipmentDispenseBehavior
+        } else if REGISTRY
+            .items
+            .is_in_tag(stack.item(), &ItemTag::SULFUR_CUBE_SWALLOWABLE)
+        {
+            &SulfurCubeBlockDispenseBehavior
+        } else {
+            &DefaultDispenseItemBehavior
+        }
     }
 }
 
@@ -123,11 +140,12 @@ impl Deref for DispenseBehaviorLock {
 pub static DISPENSE_BEHAVIORS: DispenseBehaviorLock = DispenseBehaviorLock(OnceLock::new());
 
 /// Vanilla `DispenseItemBehavior.bootstrap`.
-// TODO: Register vanilla's remaining per-item behaviors (projectiles, buckets, boats,
-// minecarts, shulker boxes, ...) as they are ported.
+// TODO: Register vanilla's remaining per-item behaviors (armor stand, chests on chested
+// horses, buckets, glowstone, shears, honeycomb, water potions, minecarts) as they are ported.
 pub(super) fn register_dispense_behaviors(registry: &mut DispenseBehaviorRegistry) {
     // TODO: Add experience bottles once their item implements `ProjectileItem`.
     for item in [
+        &vanilla_items::TRIDENT,
         &vanilla_items::ARROW,
         &vanilla_items::TIPPED_ARROW,
         &vanilla_items::SPECTRAL_ARROW,
@@ -160,4 +178,161 @@ pub(super) fn register_dispense_behaviors(registry: &mut DispenseBehaviorRegistr
         Box::new(WitherSkullDispenseBehavior),
     );
     registry.register(&vanilla_items::BRUSH, Box::new(BrushDispenseBehavior));
+    registry.register(
+        &vanilla_items::FLINT_AND_STEEL,
+        Box::new(FlintAndSteelDispenseBehavior),
+    );
+    register_boats(registry);
+    register_shulker_boxes(registry);
 }
+
+/// Vanilla's `BoatDispenseItemBehavior` registrations, one per boat and raft.
+fn register_boats(registry: &mut DispenseBehaviorRegistry) {
+    for (boat, entity_type) in [
+        (&vanilla_items::OAK_BOAT, &vanilla_entities::OAK_BOAT),
+        (&vanilla_items::SPRUCE_BOAT, &vanilla_entities::SPRUCE_BOAT),
+        (&vanilla_items::BIRCH_BOAT, &vanilla_entities::BIRCH_BOAT),
+        (&vanilla_items::JUNGLE_BOAT, &vanilla_entities::JUNGLE_BOAT),
+        (
+            &vanilla_items::DARK_OAK_BOAT,
+            &vanilla_entities::DARK_OAK_BOAT,
+        ),
+        (&vanilla_items::ACACIA_BOAT, &vanilla_entities::ACACIA_BOAT),
+        (&vanilla_items::CHERRY_BOAT, &vanilla_entities::CHERRY_BOAT),
+        (
+            &vanilla_items::MANGROVE_BOAT,
+            &vanilla_entities::MANGROVE_BOAT,
+        ),
+        (&vanilla_items::POPLAR_BOAT, &vanilla_entities::POPLAR_BOAT),
+        (
+            &vanilla_items::PALE_OAK_BOAT,
+            &vanilla_entities::PALE_OAK_BOAT,
+        ),
+        (&vanilla_items::BAMBOO_RAFT, &vanilla_entities::BAMBOO_RAFT),
+        (
+            &vanilla_items::OAK_CHEST_BOAT,
+            &vanilla_entities::OAK_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::SPRUCE_CHEST_BOAT,
+            &vanilla_entities::SPRUCE_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::BIRCH_CHEST_BOAT,
+            &vanilla_entities::BIRCH_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::JUNGLE_CHEST_BOAT,
+            &vanilla_entities::JUNGLE_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::DARK_OAK_CHEST_BOAT,
+            &vanilla_entities::DARK_OAK_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::ACACIA_CHEST_BOAT,
+            &vanilla_entities::ACACIA_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::CHERRY_CHEST_BOAT,
+            &vanilla_entities::CHERRY_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::MANGROVE_CHEST_BOAT,
+            &vanilla_entities::MANGROVE_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::POPLAR_CHEST_BOAT,
+            &vanilla_entities::POPLAR_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::PALE_OAK_CHEST_BOAT,
+            &vanilla_entities::PALE_OAK_CHEST_BOAT,
+        ),
+        (
+            &vanilla_items::BAMBOO_CHEST_RAFT,
+            &vanilla_entities::BAMBOO_CHEST_RAFT,
+        ),
+    ] {
+        registry.register(boat, Box::new(BoatDispenseBehavior::new(entity_type)));
+    }
+}
+
+/// Vanilla's `ShulkerBoxDispenseBehavior` registrations, one per shulker box.
+fn register_shulker_boxes(registry: &mut DispenseBehaviorRegistry) {
+    for (shulker_box, block) in [
+        (&vanilla_items::SHULKER_BOX, &vanilla_blocks::SHULKER_BOX),
+        (
+            &vanilla_items::WHITE_SHULKER_BOX,
+            &vanilla_blocks::WHITE_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::ORANGE_SHULKER_BOX,
+            &vanilla_blocks::ORANGE_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::MAGENTA_SHULKER_BOX,
+            &vanilla_blocks::MAGENTA_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::LIGHT_BLUE_SHULKER_BOX,
+            &vanilla_blocks::LIGHT_BLUE_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::YELLOW_SHULKER_BOX,
+            &vanilla_blocks::YELLOW_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::LIME_SHULKER_BOX,
+            &vanilla_blocks::LIME_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::PINK_SHULKER_BOX,
+            &vanilla_blocks::PINK_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::GRAY_SHULKER_BOX,
+            &vanilla_blocks::GRAY_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::LIGHT_GRAY_SHULKER_BOX,
+            &vanilla_blocks::LIGHT_GRAY_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::CYAN_SHULKER_BOX,
+            &vanilla_blocks::CYAN_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::PURPLE_SHULKER_BOX,
+            &vanilla_blocks::PURPLE_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::BLUE_SHULKER_BOX,
+            &vanilla_blocks::BLUE_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::BROWN_SHULKER_BOX,
+            &vanilla_blocks::BROWN_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::GREEN_SHULKER_BOX,
+            &vanilla_blocks::GREEN_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::RED_SHULKER_BOX,
+            &vanilla_blocks::RED_SHULKER_BOX,
+        ),
+        (
+            &vanilla_items::BLACK_SHULKER_BOX,
+            &vanilla_blocks::BLACK_SHULKER_BOX,
+        ),
+    ] {
+        registry.register(
+            shulker_box,
+            Box::new(ShulkerBoxDispenseBehavior::new(block)),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests;

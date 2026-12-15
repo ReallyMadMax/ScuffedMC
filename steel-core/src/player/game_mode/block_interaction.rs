@@ -150,6 +150,13 @@ impl Player {
                     return;
                 }
 
+                if self.is_crouching()
+                    && let Some(server) = self.server.upgrade()
+                    && let Some(store) = &server.heritage
+                    && store.powers.swap_runes(self, false)
+                {
+                    return;
+                }
                 let changed = self.inventory.lock().swap_hands();
                 self.stop_using_item();
                 if changed {

@@ -755,6 +755,16 @@ struct LivingEntityState {
     no_jump_delay: i32,
     no_action_time: i32,
     combat_tracker: CombatTracker,
+    auto_spin_attack: AutoSpinAttack,
+}
+
+/// Vanilla `autoSpinAttackTicks`, `autoSpinAttackDmg` and `autoSpinAttackItemStack`: a
+/// riptide launch that hurts what it touches.
+#[derive(Debug, Clone)]
+struct AutoSpinAttack {
+    ticks: i32,
+    damage: f32,
+    item: Option<ItemStack>,
 }
 
 impl LivingEntityState {
@@ -798,6 +808,11 @@ impl LivingEntityState {
             no_jump_delay: 0,
             no_action_time: 0,
             combat_tracker: CombatTracker::new(),
+            auto_spin_attack: AutoSpinAttack {
+                ticks: 0,
+                damage: 0.0,
+                item: None,
+            },
         }
     }
 
@@ -1023,6 +1038,55 @@ impl LivingEntityBase {
     /// Stops vanilla active item use without calling item hooks.
     pub fn stop_using_item(&self) -> Option<ActiveItemUseState> {
         self.state.lock().active_item_use.take()
+    }
+
+    /// Vanilla `startAutoSpinAttack`'s state: `ticks` of hurting what it touches for
+    /// `damage`, with `item` as the weapon.
+    pub fn start_auto_spin_attack(&self, ticks: i32, damage: f32, item: ItemStack) {
+        self.state.lock().auto_spin_attack = AutoSpinAttack {
+            ticks,
+            damage,
+            item: Some(item),
+        };
+    }
+
+    /// Counts a running auto spin attack down a tick; returns whether one was running.
+    pub fn tick_auto_spin_attack(&self) -> bool {
+        let mut state = self.state.lock();
+        if state.auto_spin_attack.ticks <= 0 {
+            return false;
+        }
+        state.auto_spin_attack.ticks -= 1;
+        true
+    }
+
+    /// Ends the auto spin attack's ticks early, on a hit or a wall.
+    pub fn end_auto_spin_attack(&self) {
+        self.state.lock().auto_spin_attack.ticks = 0;
+    }
+
+    /// Clears the damage and weapon of an auto spin attack whose ticks ran out; returns
+    /// whether it has ended.
+    pub fn clear_ended_auto_spin_attack(&self) -> bool {
+        let mut state = self.state.lock();
+        if state.auto_spin_attack.ticks > 0 {
+            return false;
+        }
+        state.auto_spin_attack.damage = 0.0;
+        state.auto_spin_attack.item = None;
+        true
+    }
+
+    /// The damage an auto spin attack deals.
+    #[must_use]
+    pub fn auto_spin_attack_damage(&self) -> f32 {
+        self.state.lock().auto_spin_attack.damage
+    }
+
+    /// The weapon of an auto spin attack.
+    #[must_use]
+    pub fn auto_spin_attack_item(&self) -> Option<ItemStack> {
+        self.state.lock().auto_spin_attack.item.clone()
     }
 
     /// Decrements active-use remaining ticks and returns the updated state.

@@ -298,6 +298,12 @@ impl World {
         if new_state != block_state {
             return;
         }
+        if !old_state.is_air()
+            && old_state.get_block() != block_state.get_block()
+            && self.builds.protected(pos)
+        {
+            self.builds.forget(pos);
+        }
 
         let chunk_pos = Self::chunk_pos_for_block(pos);
         if flags.contains(UpdateFlags::UPDATE_CLIENTS)

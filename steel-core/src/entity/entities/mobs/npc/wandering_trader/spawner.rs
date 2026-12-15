@@ -13,7 +13,6 @@ use steel_registry::dimension_type::DimensionTypeRef;
 use steel_registry::vanilla_biome_tags::BiomeTag;
 use steel_registry::vanilla_dimension_types;
 use steel_registry::{vanilla_entities, vanilla_game_rules, vanilla_poi_types};
-use steel_utils::locks::SyncMutex;
 use steel_utils::random::legacy_random::LegacyRandom;
 use steel_utils::random::{Random, RandomSource};
 use steel_utils::saved_data::{SavedDataManager, names as saved_data_names};
@@ -281,17 +280,15 @@ impl WanderingTraderSpawner {
         Some(Self::new(data))
     }
 
-    /// Saves the spawner's data, if the world has a spawner.
-    pub(crate) async fn save(saved_data: &SavedDataManager, spawner: &SyncMutex<Option<Self>>) {
-        let Some(data) = spawner.lock().as_ref().map(Self::data) else {
-            return;
-        };
-        if let Err(error) = saved_data
-            .save(saved_data_names::WANDERING_TRADER, &data)
-            .await
-        {
+    /// Writes spawner data snapshotted by [`Self::data`], returning whether it succeeded.
+    pub(crate) async fn write(saved_data: &SavedDataManager, data: &WanderingTraderData) -> bool {
+        let result = saved_data
+            .save(saved_data_names::WANDERING_TRADER, data)
+            .await;
+        if let Err(error) = &result {
             log::error!("Failed to save wandering trader data: {error}");
         }
+        result.is_ok()
     }
 
     /// Ticks the world's spawner (vanilla `ServerLevel.tickCustomSpawners`).

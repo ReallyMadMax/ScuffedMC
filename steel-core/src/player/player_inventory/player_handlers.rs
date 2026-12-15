@@ -13,19 +13,21 @@ use crate::{
         slots::CraftingHandler,
     },
     player::{Player, connection::NetworkConnection as _},
+    recipe_book::place::PostPlaceAction,
 };
 use glam::DVec3;
 use steel_math::trig;
 use steel_protocol::packets::game::SSeenAdvancement::Opened;
 use steel_protocol::packets::game::{
-    CContainerClose, CMountScreenOpen, COpenScreen, CSetPlayerInventory, ClickType,
-    SContainerButtonClick, SContainerClick, SContainerClose, SContainerSlotStateChanged,
-    SRenameItem, SSeenAdvancement, SSelectTrade, SSetBeacon, SSetCarriedItem, SSetCreativeModeSlot,
-    SoundSource,
+    CContainerClose, CMountScreenOpen, COpenScreen, CPlaceGhostRecipe, CSetPlayerInventory,
+    ClickType, SContainerButtonClick, SContainerClick, SContainerClose, SContainerSlotStateChanged,
+    SPlaceRecipe, SRenameItem, SSeenAdvancement, SSelectTrade, SSetBeacon, SSetCarriedItem,
+    SSetCreativeModeSlot, SoundSource,
 };
 use steel_registry::data_components::vanilla_components::SwingAnimation;
 use steel_registry::item_stack::ItemStack;
 use steel_registry::mob_effect::MobEffectRef;
+use steel_registry::recipe::PlacementInfo;
 use steel_registry::sound_events;
 use steel_registry::stat::vanilla_stat_types;
 use steel_registry::vanilla_custom_stats;
@@ -192,6 +194,16 @@ impl Player {
                 continue;
             }
 
+            // Ancestry performs the normal pickup once a recalled arrow reaches
+            // its owner. Other players along the flight path must not intercept it.
+            if entity.no_physics()
+                && entity.as_abstract_arrow().is_some()
+                && let Some(server) = self.server.upgrade()
+                && let Some(store) = &server.heritage
+                && store.powers.collecting(entity.id())
+            {
+                continue;
+            }
             entity.player_touch(&player_arc);
         }
     }
@@ -265,6 +277,65 @@ impl Player {
             }
             Err(OpenMenuUnavailable::Unavailable) => {}
         }
+    }
+
+    /// Vanilla `handlePlaceRecipe`: a known, placeable recipe clicked in the book of the
+    /// open menu moves its ingredients into the grid, or shows the ghost recipe.
+    pub fn handle_place_recipe(&self, packet: SPlaceRecipe) {
+        self.reset_last_action_time();
+        if self.game_mode() == GameType::Spectator {
+            return;
+        }
+        match self.take_open_menu_for_callback(Some(packet.container_id)) {
+            Ok(mut menu) => {
+                self.place_recipe_in(&mut menu, &packet);
+                self.finish_open_menu_callback(menu);
+            }
+            Err(OpenMenuUnavailable::Closed) => {
+                let mut menu = self.inventory_menu.lock();
+                if i32::from(menu.behavior().container_id()) == packet.container_id {
+                    self.place_recipe_in(&mut menu, &packet);
+                }
+            }
+            Err(OpenMenuUnavailable::Unavailable) => {}
+        }
+    }
+
+    fn place_recipe_in(&self, menu: &mut Menu, packet: &SPlaceRecipe) {
+        if !menu.still_valid(self) {
+            log::debug!(
+                "Player {} interacted with invalid menu {}",
+                self.gameprofile.name(),
+                packet.container_id
+            );
+            return;
+        }
+        let Some((entry, recipe)) = REGISTRY.recipes.display_by_id(packet.recipe) else {
+            return;
+        };
+        if !self.recipe_book.lock().contains(recipe.key()) {
+            return;
+        }
+        if recipe
+            .placement()
+            .is_none_or(PlacementInfo::is_impossible_to_place)
+        {
+            log::debug!(
+                "Player {} tried to place impossible recipe {}",
+                self.gameprofile.name(),
+                recipe.key()
+            );
+            return;
+        }
+        let creative = self.game_mode() == GameType::Creative;
+        let action = menu.place_recipe(packet.use_max_items, creative, recipe, self);
+        if action == Some(PostPlaceAction::PlaceGhostRecipe) {
+            self.send_packet(CPlaceGhostRecipe {
+                container_id: packet.container_id,
+                display: &entry.display,
+            });
+        }
+        menu.broadcast_changes(self);
     }
 
     /// Handles a container click packet (slot interaction).
@@ -1164,6 +1235,12 @@ impl Player {
         entity.set_pickup_delay(40);
         if thrown_from_hand {
             entity.set_thrower(self.gameprofile.id());
+            if item_ref == &*steel_registry::vanilla_items::CHARCOAL
+                && let Some(server) = self.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.powers.dropped_charcoal(self, entity.id());
+            }
             self.award_stat_with_count(&vanilla_stat_types::ITEM_DROPPED, item_ref, item_count);
             self.award_custom_stat(&vanilla_custom_stats::DROP);
         }

@@ -9,6 +9,7 @@ use steel_utils::Identifier;
 
 use crate::RegistryEntry;
 use crate::item_stack::ItemStack;
+use crate::recipe::display::RecipeDisplays;
 
 use super::{
     BrewingRecipe, CookingRecipe, Ingredient, RecipeInput, RecipeMatches, RecipeRegistry,
@@ -78,6 +79,7 @@ pub type StonecutterRecipeRef = TypedRecipeRef<StonecuttingRecipe, SingleItemRec
 pub(super) struct DerivedRecipeData {
     property_sets: Vec<(&'static Identifier, RecipePropertySet)>,
     stonecutter_recipes: Vec<StonecutterRecipeRef>,
+    displays: RecipeDisplays,
 }
 
 impl DerivedRecipeData {
@@ -146,7 +148,12 @@ impl DerivedRecipeData {
         Self {
             property_sets,
             stonecutter_recipes,
+            displays: RecipeDisplays::build(registry.iter()),
         }
+    }
+
+    pub(super) const fn displays(&self) -> &RecipeDisplays {
+        &self.displays
     }
 
     pub(super) fn property_set(&self, key: &Identifier) -> &RecipePropertySet {

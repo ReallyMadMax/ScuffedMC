@@ -235,3 +235,28 @@ fn only_input_changes_rebuild_the_recipe_list() {
     );
     assert!(kind(&menu).result_container.lock().get_item(0).is_empty());
 }
+
+#[test]
+fn stonecutting_unlocks_the_used_recipe() {
+    let (_world, player, mut menu) = test_stonecutter("stonecutter_unlocks_recipe");
+    let stone = ItemStack::with_count(&vanilla_items::STONE, 2);
+    insert_input(&mut menu, &player, stone.clone());
+    assert!(menu.click_menu_button(slab_button(&stone), &player));
+
+    menu.clicked(
+        Click::Pickup {
+            slot: RESULT_SLOT,
+            button: MouseButton::Left,
+        },
+        &player,
+    );
+
+    assert!(
+        player
+            .recipe_book
+            .lock()
+            .contains(&steel_utils::Identifier::vanilla_static(
+                "stone_slab_from_stone_stonecutting"
+            ))
+    );
+}

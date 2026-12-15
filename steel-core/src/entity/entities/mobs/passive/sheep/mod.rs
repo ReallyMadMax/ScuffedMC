@@ -466,10 +466,11 @@ impl Mob for SheepEntity {
             self.shear(world.as_ref(), &item_stack);
             // Vanilla `Sheep.mobInteract` sources the shear game event to the player.
             self.game_event_with_source_entity(&vanilla_game_events::SHEAR, Some(player));
-            player
-                .inventory
-                .lock()
-                .hurt_item_in_hand(hand, 1, player.has_infinite_materials());
+            player.inventory.lock().hurt_item_in_hand(
+                hand,
+                1,
+                player.has_infinite_materials() || player.arcane_flood(),
+            );
             return InteractionResult::SuccessServer;
         }
 

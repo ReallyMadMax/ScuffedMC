@@ -68,7 +68,12 @@ pub(crate) fn use_on(context: &mut UseOnContext) -> InteractionResult {
         let old_state = context.world.get_block_state(pos);
         drop_loot(transform, context, old_state);
         let broken_item = context.inv.with_item(|item| {
-            consume_transform_item(item, transform, context.player.has_infinite_materials())
+            consume_transform_item(
+                item,
+                transform,
+                context.player,
+                context.player.has_infinite_materials(),
+            )
         });
 
         if let Some(item) = broken_item {
@@ -137,6 +142,7 @@ fn player_has_blocking_item_use_intent(context: &UseOnContext) -> bool {
 fn consume_transform_item(
     item: &mut ItemStack,
     transform: &BlockTransformData,
+    player: &crate::player::Player,
     has_infinite_materials: bool,
 ) -> Option<ItemRef> {
     if item.is_stackable() {
@@ -148,7 +154,8 @@ fn consume_transform_item(
     }
 
     let item_ref = item.item();
-    item.hurt_and_break(transform.item_damage_per_use, has_infinite_materials)
+    player
+        .ancestry_wear(item, transform.item_damage_per_use, has_infinite_materials)
         .then_some(item_ref)
 }
 

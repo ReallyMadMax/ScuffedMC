@@ -115,7 +115,7 @@ pub(crate) fn get_hit_entities_along(
 /// `target`, by jab or charge.
 #[must_use]
 pub(crate) fn piercing_can_hit_entity(jabber: &dyn Entity, target: &dyn Entity) -> bool {
-    if is_invulnerable_to_piercing_weapon(target) || !target.is_alive() {
+    if target.is_invulnerable_to_piercing_weapon() || !target.is_alive() {
         return false;
     }
     if target.entity_type() == &vanilla_entities::INTERACTION {
@@ -130,16 +130,6 @@ pub(crate) fn piercing_can_hit_entity(jabber: &dyn Entity, target: &dyn Entity) 
         return false;
     }
     !jabber.is_passenger_of_same_vehicle(target)
-}
-
-/// Vanilla `Entity.isInvulnerableToPiercingWeapon`: `isInvulnerable`, which counts the
-/// permanent flag and any remaining hurt invulnerability.
-// TODO(sulfur cube): vanilla sulfur cubes are only invulnerable while not primed.
-fn is_invulnerable_to_piercing_weapon(target: &dyn Entity) -> bool {
-    target.is_invulnerable()
-        || target
-            .as_living_entity()
-            .is_some_and(|living| living.invulnerable_time() > 0)
 }
 
 /// Vanilla passes `0.4F` as the fixed push of every knocking-back stab, before the

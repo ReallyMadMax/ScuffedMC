@@ -113,6 +113,9 @@ pub trait LivingEntitySyncedData: EntitySyncedData {
     /// Vanilla `LivingEntity.setLivingEntityFlag`: sets or clears `flag` in
     /// `DATA_LIVING_ENTITY_FLAGS`.
     fn set_living_entity_flag(&self, flag: i8, value: bool);
+
+    /// Whether `flag` is set in `DATA_LIVING_ENTITY_FLAGS`.
+    fn living_entity_flag(&self, flag: i8) -> bool;
 }
 
 impl<T> LivingEntitySyncedData for SyncMutex<T>
@@ -143,6 +146,10 @@ where
         let flags = *data.living_entity().living_entity_flags.get();
         let flags = if value { flags | flag } else { flags & !flag };
         data.living_entity_mut().living_entity_flags.set(flags);
+    }
+
+    fn living_entity_flag(&self, flag: i8) -> bool {
+        *self.lock().living_entity().living_entity_flags.get() & flag != 0
     }
 }
 

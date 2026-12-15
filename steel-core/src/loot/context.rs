@@ -398,7 +398,8 @@ impl LootContext<'_> {
             }
             entity.with_equipment_slot(slot, &mut |item| {
                 if !item.is_empty() {
-                    best = best.max(item.get_enchantment_level(key));
+                    let boosted = entity.as_player().and_then(|p| p.ancestry_enchanted(item));
+                    best = best.max(boosted.as_ref().unwrap_or(item).get_enchantment_level(key));
                 }
             });
         }

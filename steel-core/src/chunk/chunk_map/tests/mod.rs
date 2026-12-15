@@ -290,6 +290,7 @@ fn unloaded_full_holder(pos: ChunkPos) -> Arc<ChunkHolder> {
 
 mod dropped_world;
 mod light_updates;
+mod loaded_saves;
 mod persistence_unloads;
 mod player_tracking;
 #[cfg(feature = "region-generation")]

@@ -10,6 +10,8 @@ pub mod registry_cache;
 /// Reloadable server resources.
 pub mod resources;
 mod run_loop;
+mod save;
+use save::ServerSaves;
 mod service_keys;
 mod tick_overload;
 /// The tick rate manager for the server.
@@ -130,9 +132,6 @@ use uuid::Uuid;
 const TAB_LIST_UPDATE_INTERVAL: u64 = 20;
 /// Interval in ticks between player info broadcasts (600 ticks = 30 seconds).
 const SEND_PLAYER_INFO_INTERVAL: u64 = 600;
-/// Wall-clock interval between saves of domain persistent server data.
-/// Matches vanilla's intended five-minute autosave cadence.
-const COMMAND_DATA_AUTOSAVE_INTERVAL: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy)]
 struct TabListTickStats {
@@ -254,6 +253,7 @@ pub async fn test_server_with_worlds_and_config(
     }
 
     Ok(Arc::new(Server {
+        heritage: None,
         damage_history,
         config,
         permission_groups,
@@ -288,6 +288,7 @@ pub async fn test_server_with_worlds_and_config(
         pending_player_disconnects: PlayerDisconnectQueue::new(),
         pending_world_changes: SyncMutex::new(Vec::new()),
         pending_domain_switches: SyncMutex::new(Vec::new()),
+        saves: ServerSaves::new(),
         player_idle_timeout: AtomicI32::new(0),
     }))
 }
@@ -483,6 +484,8 @@ use jobs::teleport::{
 
 /// The main server struct.
 pub struct Server {
+    /// Optional server-wide ancestry and class selections.
+    pub heritage: Option<crate::heritage::Heritage>,
     pub(crate) damage_history: Arc<DamageHistory>,
     /// Runtime configuration (view distance, compression, etc.).
     pub config: Arc<RuntimeConfig>,
@@ -552,6 +555,8 @@ pub struct Server {
     pub pending_world_changes: SyncMutex<Vec<(SharedEntity, WorldChangeRequest)>>,
     /// Queued domain switches to process after world ticks.
     pending_domain_switches: SyncMutex<Vec<DomainSwitchRequest>>,
+    /// Running saves and the players they still have to write.
+    pub(crate) saves: ServerSaves,
 }
 
 struct GameTickTaskGuard {
@@ -672,7 +677,7 @@ impl Server {
         chunk_runtime: Arc<Runtime>,
         cancel_token: CancellationToken,
         config: RuntimeConfig,
-        worlds_config: WorldsConfig,
+        mut worlds_config: WorldsConfig,
         permission_groups: PermissionGroupManager,
         command_registry: CommandRegistry,
     ) -> Result<Self, String> {
@@ -695,6 +700,11 @@ impl Server {
         let registry_cache = RegistryCache::new(config.compression);
 
         let (generator_registry, storage_registry) = world_config_registries()?;
+        let heritage = crate::heritage::Heritage::configured()
+            .map_err(|e| format!("Cannot load Ancestry: {e}"))?;
+        if heritage.is_some() {
+            crate::heritage::powers::inn::register(&mut worlds_config)?;
+        }
         let resolved_worlds = worlds_config
             .validate_and_resolve(&generator_registry, &storage_registry)
             .map_err(|e| format!("failed to validate worlds.toml: {e}"))?;
@@ -870,6 +880,7 @@ impl Server {
         }
 
         Ok(Server {
+            heritage,
             damage_history,
             config,
             permission_groups,
@@ -905,6 +916,7 @@ impl Server {
             pending_player_disconnects: PlayerDisconnectQueue::new(),
             pending_world_changes: SyncMutex::new(vec![]),
             pending_domain_switches: SyncMutex::new(vec![]),
+            saves: ServerSaves::new(),
         })
     }
 

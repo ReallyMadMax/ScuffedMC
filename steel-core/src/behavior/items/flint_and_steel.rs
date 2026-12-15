@@ -45,9 +45,11 @@ impl ItemBehavior for FlintAndSteelItem {
             flint_and_steel_pitch(),
         ) {
             let has_infinite_materials = context.player.has_infinite_materials();
-            context
-                .inv
-                .with_item(|item| item.hurt_and_break(1, has_infinite_materials));
+            context.inv.with_item(|item| {
+                context
+                    .player
+                    .ancestry_wear(item, 1, has_infinite_materials)
+            });
             return InteractionResult::Success;
         }
 
@@ -78,9 +80,11 @@ impl ItemBehavior for FlintAndSteelItem {
         );
 
         let has_infinite_materials = context.player.has_infinite_materials();
-        context
-            .inv
-            .with_item(|item| item.hurt_and_break(1, has_infinite_materials));
+        context.inv.with_item(|item| {
+            context
+                .player
+                .ancestry_wear(item, 1, has_infinite_materials)
+        });
 
         InteractionResult::Success
     }
@@ -197,7 +201,8 @@ fn try_light_block(
     true
 }
 
-fn can_light(state: BlockStateId) -> bool {
+/// Vanilla `CampfireBlock.canLight || CandleBlock.canLight || CandleCakeBlock.canLight`.
+pub(crate) fn can_light(state: BlockStateId) -> bool {
     let Some(lit) = state.try_get_value(&BlockStateProperties::LIT) else {
         return false;
     };

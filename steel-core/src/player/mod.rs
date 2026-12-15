@@ -22,6 +22,7 @@ pub mod player_data;
 pub mod player_data_storage;
 pub mod player_inventory;
 mod profile;
+pub mod recipe_book;
 mod session;
 mod shoulder_entities;
 mod sleep;
@@ -84,7 +85,7 @@ use steel_registry::vanilla_game_rules::{
 };
 use steel_registry::{
     level_events, sound_events, vanilla_attributes, vanilla_custom_stats, vanilla_damage_type_tags,
-    vanilla_entities, vanilla_game_events,
+    vanilla_entities, vanilla_game_events, vanilla_items,
 };
 use steel_utils::{entity_events::EntityStatus, locks::Shared, translations};
 use tick_state::PlayerTickState;
@@ -100,6 +101,7 @@ use text_components::{
 };
 use text_components::{content::Resolvable, custom::CustomData};
 
+use crate::behavior::items::projectile_weapon;
 use crate::behavior::{
     BlockStateBehaviorExt as _, ITEM_BEHAVIORS, InteractionResult, InventoryTickContext,
     ItemBehavior, apply_use_remainder,
@@ -110,6 +112,7 @@ use crate::enchantment_helper;
 use crate::entity::LivingEntityRef;
 use crate::entity::blocks_attacks;
 use crate::entity::damage::DamageSource;
+use crate::entity::dismount_vehicle;
 use crate::entity::entities::ExperienceOrbEntity;
 use crate::entity::kinetic_weapon;
 use crate::entity::warden::WardenSpawnTracker;
@@ -169,6 +172,7 @@ use crate::entity::entities::objects::projectiles::FishingHookEntity;
 use crate::inventory::ender_chest::{PlayerEnderChestContainer, SyncPlayerEnderChest};
 use crate::player::advancement::PlayerAdvancement;
 use crate::player::chunk_sender::ChunkSender;
+use crate::player::recipe_book::ServerRecipeBook;
 use crate::player::stats_counter::StatsCounter;
 use crate::portal::{
     PortalTicketTarget, TeleportPostAction, TeleportPostTransition, TeleportTransition,
@@ -197,6 +201,10 @@ pub struct Player {
 
     /// Client lifecycle flags.
     lifecycle: SyncMutex<PlayerLifecycleState>,
+
+    /// Safe side of an active Ancestry Titanfall crossing. Never persist a
+    /// position inside solid terrain, even on disconnect or autosave.
+    pub(crate) titan_entry: SyncMutex<Option<(Weak<World>, DVec3)>>,
 
     /// Movement tracking state
     pub(crate) movement: SyncMutex<MovementState>,
@@ -314,6 +322,9 @@ pub struct Player {
 
     /// Manage the advancements of the player
     pub advancements: SyncMutex<PlayerAdvancement>,
+
+    /// The recipes this player knows (vanilla `ServerRecipeBook`).
+    pub recipe_book: SyncMutex<ServerRecipeBook>,
 }
 
 // SAFETY: This key is owned by Steel and uniquely identifies `Player`.
@@ -361,6 +372,21 @@ impl PlayerResidenceState {
 impl Player {
     const USING_ITEM_FLAG: i8 = 1;
     const OFF_HAND_ACTIVE_ITEM_FLAG: i8 = 1 << 1;
+
+    /// Keep the performer of a directed heal separate from its recipient.
+    pub(crate) fn heal_from(&self, healer: &Player, amount: f32) {
+        let before = self.get_health();
+        if before > 0. {
+            self.set_health(before + amount);
+            if let Some(server) = self.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store
+                    .powers
+                    .record_heal(healer, self, self.get_health() - before);
+            }
+        }
+    }
 
     /// Returns the chunk sender owned by this player's connection session.
     pub(crate) fn chunk_sender(&self) -> &SyncMutex<ChunkSender> {
@@ -429,8 +455,12 @@ impl Player {
         };
         let stack_before_using = item.clone();
         let world = self.get_world();
+        let Some(user) = LivingEntityRef::new(entity) else {
+            self.stop_using_item();
+            return;
+        };
         let apply_side_effects =
-            behavior.release_using(&mut item, &world, self, active.remaining_ticks());
+            behavior.release_using(&mut item, &world, user, active.remaining_ticks());
         let use_on_release = behavior.use_on_release(&item);
         let result = if apply_side_effects {
             self.apply_item_use_cooldown(&stack_before_using);
@@ -524,6 +554,12 @@ impl Player {
         };
         let stack_before_finish = item.clone();
         let result = behavior.finish_using(&mut item, &self.get_world(), user);
+        if stack_before_finish.is(&steel_registry::vanilla_items::POTION)
+            && let Some(server) = self.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store.powers.drink(self);
+        }
         self.apply_item_use_cooldown(&stack_before_finish);
         self.inventory.lock().write_use_result(hand, item, result);
         self.stop_using_item();
@@ -631,6 +667,7 @@ impl Player {
                 world_ref,
             ),
             lifecycle: SyncMutex::new(PlayerLifecycleState::default()),
+            titan_entry: SyncMutex::default(),
             movement: SyncMutex::new(MovementState::new()),
             entity_data: SyncMutex::new({
                 let mut data = PlayerEntityData::new();
@@ -674,6 +711,7 @@ impl Player {
             stats: SyncMutex::new(StatsCounter::new()),
             last_action_time: SyncMutex::new(Instant::now()),
             advancements: SyncMutex::new(PlayerAdvancement::default()), // TODO save the advancement
+            recipe_book: SyncMutex::new(ServerRecipeBook::default()),
         }
     }
 
@@ -846,8 +884,14 @@ impl Player {
     }
 
     /// Handles a custom payload packet.
-    #[expect(clippy::unused_self, reason = "this is an api function")]
-    pub fn handle_custom_payload(&self, _packet: SCustomPayload) {}
+    pub fn handle_custom_payload(self: &Arc<Self>, packet: SCustomPayload) {
+        if packet.identifier == crate::heritage::CHANNEL
+            && let Some(server) = self.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store.cast(self, &packet.payload.0);
+        }
+    }
 
     /// Handles the end of a client tick.
     pub fn handle_client_tick_end(&self) {
@@ -867,6 +911,14 @@ impl Player {
     /// difficulty scaling and damage gamerules.
     pub fn hurt(&self, world: &World, source: &DamageSource, amount: f32) -> bool {
         if LivingEntity::is_invulnerable_to(self, world, source) {
+            return false;
+        }
+
+        if let Some(source_entity) = source.causing_entity()
+            && let Some(server) = self.server.upgrade()
+            && let Some(heritage) = server.heritage.as_ref()
+            && heritage.powers.in_band(source_entity.id())
+        {
             return false;
         }
 
@@ -954,7 +1006,32 @@ impl Player {
         if damage != 0.0 {
             self.cause_food_exhaustion(source.damage_type.exhaustion);
             self.record_combat_damage(source, damage);
-            self.set_health(self.get_health() - damage);
+            let protected = self.server.upgrade().and_then(|server| {
+                if source.bypasses_invulnerability() {
+                    return None;
+                }
+                let powers = &server.heritage.as_ref()?.powers;
+                if let Some(source) = source.causing_entity() {
+                    powers.thorn_mail(self, source.as_ref());
+                }
+                let projectile = source.is(&vanilla_damage_type_tags::DamageTypeTag::IS_PROJECTILE);
+                let now = server.current_tick();
+                let damage_after_escort = powers.wands.screen_physical(self, source, damage, now);
+                let remaining = powers.wands.defend(
+                    self,
+                    damage_after_escort,
+                    projectile,
+                    source.causing_entity().map(|e| e.id()),
+                    now,
+                );
+                if remaining <= 0. {
+                    return Some(self.get_health() - remaining);
+                }
+                powers
+                    .protect(self, remaining, now, projectile)
+                    .or_else(|| (remaining != damage).then(|| self.get_health() - remaining))
+            });
+            self.set_health(protected.unwrap_or_else(|| self.get_health() - damage));
             if damage < f32::MAX {
                 self.award_custom_stat_with_count(
                     &vanilla_custom_stats::DAMAGE_TAKEN,
@@ -1523,6 +1600,7 @@ impl Entity for Player {
         let Some(old_vehicle) = old_vehicle else {
             return;
         };
+        dismount_vehicle(self, &old_vehicle);
 
         self.remove_active_effects_for_vehicle(old_vehicle.as_ref());
         self.send_packet(CSetPassengers::new(
@@ -1696,6 +1774,14 @@ impl Entity for Player {
             );
         }
 
+        // An armed Ancestry slam consumes the full measured drop once.
+        if let Some(server) = self.server.upgrade()
+            && let Some(store) = &server.heritage
+            && (store.powers.slam_landing(&self, fall_distance) || store.powers.moss_landing(&self))
+        {
+            return false;
+        }
+
         LivingEntity::cause_living_fall_damage(
             self.as_ref(),
             fall_distance,
@@ -1751,7 +1837,12 @@ impl Entity for Player {
     }
 
     fn may_interact(&self, world: &World, pos: BlockPos) -> bool {
-        world.may_interact(self, pos)
+        (world.key.path != crate::heritage::powers::inn::WORLD
+            || self
+                .server
+                .upgrade()
+                .is_none_or(|server| server.heritage.is_none()))
+            && world.may_interact(self, pos)
     }
 
     fn is_swimming(&self) -> bool {
@@ -1841,7 +1932,11 @@ impl Entity for Player {
         entity: &dyn LivingEntity,
         _source: &DamageSource,
     ) -> bool {
-        log::debug!("1");
+        if let Some(server) = self.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store.powers.wands.killed(self, entity.position());
+        }
         self.award_stat(&vanilla_stat_types::ENTITY_KILLED, entity.entity_type());
         true
     }
@@ -1868,6 +1963,10 @@ const fn protocol_look_at_anchor(anchor: EntityAnchor) -> LookAtAnchor {
 }
 
 impl LivingEntity for Player {
+    fn is_in_wall(&self) -> bool {
+        !self.is_sleeping() && Entity::is_in_wall(self) && self.titan_return().is_none()
+    }
+
     fn living_synced_data(&self) -> Option<&dyn LivingEntitySyncedData> {
         Some(&self.entity_data)
     }
@@ -1947,6 +2046,7 @@ impl LivingEntity for Player {
 
             self.update_player_attributes();
             self.advancements.lock().flush_dirty(self, true);
+            self.flush_recipe_book();
             self.living_base.refresh_speed_from_attributes();
             self.tick_food_data();
 
@@ -2002,6 +2102,10 @@ impl LivingEntity for Player {
         *self.entity_data.lock().living_entity().health.get()
     }
 
+    fn heal(&self, amount: f32) {
+        self.heal_from(self, amount);
+    }
+
     fn set_health(&self, health: f32) {
         let max_health = self.get_max_health();
         let clamped = health.clamp(0.0, max_health);
@@ -2054,6 +2158,13 @@ impl LivingEntity for Player {
                 seconds_to_disable_blocking,
                 &blocking_with,
             );
+            if !self.is_blocking()
+                && let Some(player) = attacker.as_player()
+                && let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.powers.broken_guard(player, self.position());
+            }
         }
     }
 
@@ -2231,6 +2342,72 @@ impl LivingEntity for Player {
         Player::has_infinite_materials(self)
     }
 
+    /// Vanilla `Player.getProjectile`: ammo from a hand or the inventory, or an arrow for
+    /// a creative player with none.
+    fn get_projectile(&self, weapon: &ItemStack) -> ItemStack {
+        let Some(weapon_item) = ITEM_BEHAVIORS
+            .get_behavior(weapon.item())
+            .as_projectile_weapon_item()
+        else {
+            return ItemStack::empty();
+        };
+        {
+            let inventory = self.inventory.lock();
+            if let Some(slot) = inventory.projectile_slot(weapon_item) {
+                return inventory.get_item(slot).clone();
+            }
+        }
+        if self.has_infinite_materials() || (weapon.is(&vanilla_items::BOW) && self.arcane_flood())
+        {
+            ItemStack::new(&vanilla_items::ARROW)
+        } else {
+            ItemStack::empty()
+        }
+    }
+
+    /// Vanilla `Player.getDismountPoses`.
+    fn dismount_poses(&self) -> &'static [EntityPose] {
+        &[
+            EntityPose::Standing,
+            EntityPose::Sneaking,
+            EntityPose::Swimming,
+        ]
+    }
+
+    /// Vanilla `Player.doAutoAttackOnTouch`: a riptide spin attacks what it touches.
+    fn do_auto_attack_on_touch(&self, target: &SharedEntity) {
+        let Some(world) = self.level() else {
+            return;
+        };
+        if let Some(player) = world.players.get_by_entity_id(self.id()) {
+            let _ = player.attack(target);
+        }
+    }
+
+    /// Draws from the inventory slot [`Self::get_projectile`] finds, in place.
+    fn draw_projectiles(&self, weapon: &ItemStack) -> Vec<ItemStack> {
+        let Some(weapon_item) = ITEM_BEHAVIORS
+            .get_behavior(weapon.item())
+            .as_projectile_weapon_item()
+        else {
+            return Vec::new();
+        };
+        {
+            let mut inventory = self.inventory.lock();
+            if let Some(slot) = inventory.projectile_slot(weapon_item) {
+                return inventory.with_item_mut(slot, |projectile| {
+                    projectile_weapon::draw(weapon, projectile, self)
+                });
+            }
+        }
+        if self.has_infinite_materials() || (weapon.is(&vanilla_items::BOW) && self.arcane_flood())
+        {
+            projectile_weapon::draw(weapon, &mut ItemStack::new(&vanilla_items::ARROW), self)
+        } else {
+            Vec::new()
+        }
+    }
+
     fn handle_extra_items_created_on_use(&self, extra: ItemStack) {
         let leftover = self.inventory.lock().add_or_return(extra);
         if !leftover.is_empty() {
@@ -2350,6 +2527,13 @@ impl LivingEntity for Player {
     }
 
     fn on_equipped_item_broken(&self, item: ItemRef, slot: EquipmentSlot) {
+        if let Some(server) = self.server.upgrade()
+            && let Some(heritage) = &server.heritage
+        {
+            heritage
+                .powers
+                .release_xp(self, item, server.current_tick());
+        }
         self.broadcast_entity_event(slot.into());
         self.refresh_equipment_attribute_modifiers(slot);
         self.award_stat(&vanilla_stat_types::ITEM_BROKEN, item);
@@ -2372,3 +2556,14 @@ impl TextResolutor for Player {
 
 #[cfg(test)]
 mod tests;
+
+impl Player {
+    pub(crate) fn titan_return(&self) -> Option<DVec3> {
+        let entry = self.titan_entry.lock();
+        let (level, at) = entry.as_ref()?;
+        level
+            .upgrade()
+            .filter(|world| Arc::ptr_eq(world, &self.get_world()))
+            .map(|_| *at)
+    }
+}

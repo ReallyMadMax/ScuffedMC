@@ -59,9 +59,11 @@ impl ItemBehavior for ShearsItem {
         Self::block_age(context, plant, pos, state);
 
         let has_infinite_materials = context.player.has_infinite_materials();
-        context
-            .inv
-            .with_item(|item| item.hurt_and_break(1, has_infinite_materials));
+        context.inv.with_item(|item| {
+            context
+                .player
+                .ancestry_wear(item, 1, has_infinite_materials)
+        });
 
         InteractionResult::Success
     }

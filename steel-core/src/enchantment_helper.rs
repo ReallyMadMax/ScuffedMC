@@ -14,6 +14,7 @@ use steel_registry::enchantment_effect::{
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::item_stack::ItemStack;
+use steel_registry::sound_event::SoundEventRef;
 use steel_registry::{REGISTRY, RegistryExt, TaggedRegistryExt, vanilla_entities, vanilla_items};
 
 use crate::entity::damage::DamageSource;
@@ -204,12 +205,13 @@ pub(crate) fn process_projectile_spread(
 }
 
 /// Vanilla `EnchantmentHelper.processAmmoUse`: how much ammo one shot of `weapon` uses.
+/// Its effects see only `ammo`, as the tool (vanilla `modifyItemFilteredCount`).
 #[must_use]
-pub(crate) fn process_ammo_use(weapon: &ItemStack, shooter: EntityTypeRef, count: i32) -> i32 {
-    let count = apply_value_effects(
+pub(crate) fn process_ammo_use(weapon: &ItemStack, ammo: &ItemStack, count: i32) -> i32 {
+    let count = apply_item_filtered_value_effects(
         weapon,
         EnchantmentEffectComponent::AmmoUse,
-        &EnchantmentDamageContext::for_entity(shooter),
+        ammo,
         count as f32,
     );
     (count as i32).max(0)
@@ -268,6 +270,42 @@ pub(crate) fn crossbow_charging_sounds(
         best = Some((level, &sounds[index]));
     }
     best.map(|(_, sounds)| sounds)
+}
+
+/// Vanilla `EnchantmentHelper.getTridentSpinAttackStrength`: riptide's launch strength,
+/// 0 without it.
+#[must_use]
+pub(crate) fn trident_spin_attack_strength(trident: &ItemStack, user: EntityTypeRef) -> f32 {
+    apply_value_effects(
+        trident,
+        EnchantmentEffectComponent::TridentSpinAttackStrength,
+        &EnchantmentDamageContext::for_entity(user),
+        0.0,
+    )
+}
+
+/// Vanilla `EnchantmentHelper.pickHighestLevel(trident, TRIDENT_SOUND)`: the throw or
+/// riptide sound of the highest-level enchantment that has one.
+#[must_use]
+pub(crate) fn trident_sound(trident: &ItemStack) -> Option<SoundEventRef> {
+    let enchantments = trident.get_enchantments()?;
+    let mut best: Option<(i32, SoundEventRef)> = None;
+    for (key, level) in enchantments.iter() {
+        let level = *level as i32;
+        if level <= 0 {
+            continue;
+        }
+        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
+            continue;
+        };
+        let sounds = enchantment.effects.trident_sound;
+        if sounds.is_empty() || best.is_some_and(|(best_level, _)| best_level >= level) {
+            continue;
+        }
+        let index = (level as usize).min(sounds.len()) - 1;
+        best = Some((level, sounds[index]));
+    }
+    best.map(|(_, sound)| sound)
 }
 
 pub(crate) fn modify_knockback(
@@ -337,8 +375,11 @@ pub(crate) fn get_damage_protection<V: LivingEntity + ?Sized>(
 
     for slot in EquipmentSlot::ALL {
         victim.with_equipment_slot(slot, &mut |item| {
+            let empowered = victim
+                .as_player()
+                .and_then(|player| player.ancestry_enchanted(item));
             protection = apply_value_effects_for_slot(
-                item,
+                empowered.as_ref().unwrap_or(item),
                 Some(slot),
                 EnchantmentEffectComponent::DamageProtection,
                 &context,
@@ -487,6 +528,38 @@ fn apply_value_effects_for_slot(
     value
 }
 
+/// Vanilla `Enchantment.modifyItemFilteredCount`: value effects of `item`'s enchantments
+/// whose requirements see only `filtered`, as the tool.
+fn apply_item_filtered_value_effects(
+    item: &ItemStack,
+    component: EnchantmentEffectComponent,
+    filtered: &ItemStack,
+    input: f32,
+) -> f32 {
+    let Some(enchantments) = item.get_enchantments() else {
+        return input;
+    };
+    let mut value = input;
+    for (key, level) in enchantments.iter() {
+        if *level == 0 {
+            continue;
+        }
+        let Some(enchantment) = REGISTRY.enchantments.by_key(key) else {
+            continue;
+        };
+        let level = *level as i32;
+        for effect in enchantment.effects.value_effects(component) {
+            let matches = effect.requirements.is_none_or(|requirements| {
+                requirements.matches_item_context(filtered.item()) == Some(true)
+            });
+            if matches && let Some(updated) = effect.effect.process_without_random(level, value) {
+                value = updated;
+            }
+        }
+    }
+    value
+}
+
 fn item_damage_immunity_matches(
     item: &ItemStack,
     slot: EquipmentSlot,
@@ -532,7 +605,17 @@ fn apply_post_attack_effects(
     let mut enchantments = None;
     item.with_item(&mut |stack| {
         if slot.is_none() || !stack.is_empty() {
-            enchantments = stack.get_enchantments().cloned();
+            let boosted = match &*item {
+                EnchantedItemInUse::Equipped { owner, .. } => {
+                    owner.as_player().and_then(|p| p.ancestry_enchanted(stack))
+                }
+                EnchantedItemInUse::Stack(_) => None,
+            };
+            enchantments = boosted
+                .as_ref()
+                .unwrap_or(stack)
+                .get_enchantments()
+                .cloned();
         }
     });
     let Some(enchantments) = enchantments else {
@@ -628,7 +711,14 @@ pub(crate) fn do_post_piercing_attack_effects(world: &World, user: &dyn LivingEn
     user.with_equipment_slot(EquipmentSlot::MainHand, &mut |stack| {
         item_stack = stack.copy_with_count(stack.count());
     });
-    let enchantments = item_stack.get_enchantments().cloned();
+    let boosted = user
+        .as_player()
+        .and_then(|p| p.ancestry_enchanted(&item_stack));
+    let enchantments = boosted
+        .as_ref()
+        .unwrap_or(&item_stack)
+        .get_enchantments()
+        .cloned();
     let Some(enchantments) = enchantments else {
         return;
     };
@@ -838,7 +928,11 @@ fn apply_supported_post_piercing_entity_effect(
             let has_infinite_materials = user.has_infinite_materials();
             let mut item_broke = false;
             user.with_equipment_slot_mut(EquipmentSlot::MainHand, &mut |stack| {
-                item_broke = stack.hurt_and_break(amount, has_infinite_materials);
+                item_broke = if let Some(p) = user.as_player() {
+                    p.ancestry_wear(stack, amount, has_infinite_materials)
+                } else {
+                    stack.hurt_and_break(amount, has_infinite_materials)
+                };
             });
             item_broke
         }

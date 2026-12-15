@@ -26,7 +26,7 @@ use steel_utils::types::InteractionHand;
 use steel_utils::{BlockPos, DowncastType, DowncastTypeKey};
 
 use goals::WanderToPositionGoal;
-pub use spawner::WanderingTraderSpawner;
+pub use spawner::{WanderingTraderData, WanderingTraderSpawner};
 
 use super::{AbstractVillager, AbstractVillagerBase};
 use crate::behavior::InteractionResult;

@@ -629,6 +629,14 @@ pub trait Projectile: Entity + ProjectileEventSource {
     /// border instead of resolving the hit when deflection applies.
     fn hit_target_or_deflect_self(self: Arc<Self>, hit: &ProjectileHit) -> ProjectileDeflection {
         if let ProjectileHit::Entity(entity_hit) = hit {
+            if let Some(player) = entity_hit.entity.as_player()
+                && let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+                && store.powers.catch_shot(player, self.as_entity_event_source())
+            {
+                self.set_removed(crate::entity::RemovalReason::Discarded);
+                return ProjectileDeflection::None;
+            }
             let deflection = entity_hit
                 .entity
                 .deflection(self.as_projectile_event_source());
@@ -834,7 +842,7 @@ where
 
     spawn_projectile_from_rotation(
         world,
-        player,
+        player.as_ref(),
         item_stack,
         pitch_offset,
         power,
@@ -850,7 +858,7 @@ where
 #[must_use]
 pub fn spawn_projectile_from_rotation<E>(
     world: &Arc<World>,
-    source: &Arc<Player>,
+    source: &dyn Entity,
     item_stack: &mut ItemStack,
     pitch_offset: f32,
     power: f32,
@@ -861,14 +869,7 @@ where
     E: Projectile + Entity + 'static,
 {
     let (yaw, pitch) = source.rotation();
-    projectile.shoot_from_rotation(
-        source.as_ref(),
-        pitch,
-        yaw,
-        pitch_offset,
-        power,
-        uncertainty,
-    );
+    projectile.shoot_from_rotation(source, pitch, yaw, pitch_offset, power, uncertainty);
     let owner = projectile.get_owner();
 
     let entity: SharedEntity = Arc::new(projectile);

@@ -38,8 +38,21 @@ impl Player {
     fn get_destroy_speed(&self, state: BlockStateId) -> f32 {
         let mut speed = {
             let inv = self.inventory.lock();
-            inv.get_item_in_hand(InteractionHand::MainHand)
-                .get_destroy_speed(state)
+            let held = inv.get_item_in_hand(InteractionHand::MainHand);
+            let base = held.get_destroy_speed(state);
+            if base > 1.0
+                && let Some(boosted) = self.ancestry_enchanted(held)
+            {
+                let key = &steel_registry::vanilla_enchantments::EFFICIENCY.key;
+                let level = boosted.get_enchantment_level(key);
+                if level > held.get_enchantment_level(key) {
+                    base + (level * level + 1) as f32
+                } else {
+                    base
+                }
+            } else {
+                base
+            }
         };
 
         let attributes = self.attributes().lock();
@@ -84,7 +97,7 @@ impl Player {
     }
 
     /// Mirrors vanilla `Player.blockActionRestricted` for block breaking.
-    pub(super) fn block_action_restricted(&self, world: &World, pos: BlockPos) -> bool {
+    pub(crate) fn block_action_restricted(&self, world: &World, pos: BlockPos) -> bool {
         let game_mode = self.game_mode();
         if !matches!(game_mode, GameType::Adventure | GameType::Spectator) {
             return false;
@@ -106,6 +119,16 @@ impl Player {
         };
         !adventure_mode::can_break(&item, world, pos)
     }
+}
+
+/// Temporary loot policies for one successful tool use.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Harvest {
+    Wand,
+    Normal,
+    SilkPocket,
+    Heart,
+    Midas,
 }
 
 /// Manages the block breaking state for a player.
@@ -245,6 +268,14 @@ impl BlockBreakingManager {
         action: BlockBreakAction,
         direction: Direction,
     ) {
+        if action == BlockBreakAction::Start
+            && player.is_within_block_interaction_range(pos)
+            && let Some(server) = player.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store.powers.binding_used(player);
+            store.powers.swap_runes(player, true);
+        }
         // Validate interaction range
         if !player.is_within_block_interaction_range(pos) {
             if self.is_destroying_block && action == BlockBreakAction::Abort {
@@ -277,6 +308,12 @@ impl BlockBreakingManager {
                     return;
                 }
 
+                if let Some(server) = player.server.upgrade()
+                    && let Some(store) = &server.heritage
+                    && !player.block_action_restricted(world, pos)
+                {
+                    store.powers.tap_stone(player, world, pos);
+                }
                 // Creative mode: instant break
                 if player.game_mode() == GameType::Creative {
                     self.destroy_and_ack(player, world, pos);
@@ -388,11 +425,34 @@ impl BlockBreakingManager {
     /// Destroys a block at the given position.
     ///
     /// Returns true if the block was successfully destroyed.
+    fn destroy_block(&self, player: &Player, world: &Arc<World>, pos: BlockPos) -> bool {
+        self.break_with_loot(player, world, pos, |item| {
+            world.pop_resource(pos, item);
+        })
+    }
+
+    pub(crate) fn break_with_loot(
+        &self,
+        player: &Player,
+        world: &Arc<World>,
+        pos: BlockPos,
+        receive: impl FnMut(ItemStack),
+    ) -> bool {
+        self.break_for_harvest(player, world, pos, Harvest::Normal, receive)
+    }
+
     #[expect(
         clippy::unused_self,
         reason = "method belongs logically to BlockBreakingManager and will use self when additional state is added"
     )]
-    fn destroy_block(&self, player: &Player, world: &Arc<World>, pos: BlockPos) -> bool {
+    pub(crate) fn break_for_harvest(
+        &self,
+        player: &Player,
+        world: &Arc<World>,
+        pos: BlockPos,
+        harvest: Harvest,
+        mut receive: impl FnMut(ItemStack),
+    ) -> bool {
         let state = world.get_block_state(pos);
 
         if player.get_abilities().instabuild && !held_item_can_destroy_in_creative(player) {
@@ -442,6 +502,24 @@ impl BlockBreakingManager {
 
         if removed_by_player_break {
             behavior.destroy(adjusted_state, world, pos);
+            if let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.powers.seal_breach(player, world, pos);
+            }
+            if (state.get_block() == &vanilla_blocks::RED_MUSHROOM
+                || state.get_block() == &vanilla_blocks::BROWN_MUSHROOM)
+                && let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.powers.mushroom(player, pos.get_center());
+            }
+            if state.get_block() == &vanilla_blocks::FROSTED_ICE
+                && let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.powers.shatterstep(player, world, pos);
+            }
 
             // Play block destruction particles and sound (skip for fire blocks like vanilla)
             // Exclude the breaking player as they see the effect client-side
@@ -457,13 +535,35 @@ impl BlockBreakingManager {
             // consume it, then uses that snapshot for loot and post-break effects.
             let (has_correct_tool, destroyed_with) = {
                 let inv = player.inventory.lock();
-                let main_hand = inv.get_item_in_hand(InteractionHand::MainHand);
+                let wand_tool;
+                let main_hand = if harvest == Harvest::Wand {
+                    wand_tool = steel_registry::item_stack::ItemStack::new(
+                        &steel_registry::vanilla_items::IRON_PICKAXE,
+                    );
+                    &wand_tool
+                } else {
+                    inv.get_item_in_hand(InteractionHand::MainHand)
+                };
                 (
                     main_hand.is_correct_tool_for_drops(adjusted_state)
                         || !requires_correct_tool(adjusted_state),
                     main_hand.copy_with_count(main_hand.count),
                 )
             };
+
+            let mut destroyed_with = player
+                .ancestry_enchanted(&destroyed_with)
+                .unwrap_or(destroyed_with);
+            if harvest == Harvest::Heart {
+                use steel_registry::vanilla_enchantments::{FORTUNE, SILK_TOUCH};
+                destroyed_with.set_enchantments(&[(SILK_TOUCH.key.clone(), 0)], false);
+                destroyed_with.upgrade_enchantment(FORTUNE.key.clone(), 3);
+            } else if harvest == Harvest::SilkPocket {
+                destroyed_with.upgrade_enchantment(
+                    steel_registry::vanilla_enchantments::SILK_TOUCH.key.clone(),
+                    1,
+                );
+            }
 
             // Damage the tool if the block has non-zero destroy time
             // This is done before playerDestroy, matching vanilla's Item.mineBlock
@@ -472,7 +572,7 @@ impl BlockBreakingManager {
                 .by_state_id(adjusted_state)
                 .map_or(0.0, |b| b.config.destroy_time);
 
-            if block_destroy_time != 0.0 {
+            if block_destroy_time != 0.0 && harvest != Harvest::Wand {
                 let broke = {
                     let mut inv = player.inventory.lock();
                     let damage_per_block = inv.get_selected_item().get_tool_damage_per_block();
@@ -483,8 +583,8 @@ impl BlockBreakingManager {
                         let has_infinite_materials = player.has_infinite_materials();
                         inv.with_selected_item_mut(|main_hand| {
                             let item = main_hand.item;
-                            main_hand
-                                .hurt_and_break(damage_per_block, has_infinite_materials)
+                            player
+                                .ancestry_wear(main_hand, damage_per_block, has_infinite_materials)
                                 .then_some(item)
                         })
                     } else {
@@ -500,20 +600,41 @@ impl BlockBreakingManager {
 
             // Handle drops (skip for creative/spectator)
             let game_mode = player.game_mode();
-            if game_mode != GameType::Spectator
+            let temporary = player.server.upgrade().is_some_and(|server| {
+                server
+                    .heritage
+                    .as_ref()
+                    .is_some_and(|store| store.powers.wands.release_tile(world, pos, state))
+            });
+            if !temporary
+                && game_mode != GameType::Spectator
                 && game_mode != GameType::Creative
                 && has_correct_tool
             {
                 player.award_stat(&vanilla_stat_types::BLOCK_MINED, state.get_block());
                 player.cause_food_exhaustion(food_constants::EXHAUSTION_MINE);
 
-                drop_block_loot(
+                route_block_loot(
                     player,
                     world,
                     pos,
                     behavior.player_destroy_drop_state(adjusted_state),
                     &destroyed_with,
                     block_entity.as_deref(),
+                    |stack| {
+                        if harvest != Harvest::Normal {
+                            receive(stack);
+                        } else {
+                            player.route_ore(
+                                world,
+                                pos,
+                                state,
+                                &destroyed_with,
+                                stack,
+                                &mut receive,
+                            );
+                        }
+                    },
                 );
                 behavior.player_destroy(
                     world,
@@ -622,6 +743,20 @@ pub(crate) fn drop_block_loot(
     tool: &ItemStack,
     block_entity: Option<&dyn BlockEntity>,
 ) {
+    route_block_loot(player, world, pos, state, tool, block_entity, |item| {
+        world.pop_resource(pos, item);
+    });
+}
+
+fn route_block_loot(
+    player: &Player,
+    world: &Arc<World>,
+    pos: BlockPos,
+    state: BlockStateId,
+    tool: &ItemStack,
+    block_entity: Option<&dyn BlockEntity>,
+    mut receive: impl FnMut(ItemStack),
+) {
     let luck = player
         .attributes()
         .lock()
@@ -634,10 +769,9 @@ pub(crate) fn drop_block_loot(
         .with_block_entity(block_entity)
         .get_drops(state);
 
-    // Spawn each dropped item using the player's world reference (Arc<World>)
     for item in drops {
         if !item.is_empty() {
-            player.get_world().pop_resource(pos, item);
+            receive(item);
         }
     }
 

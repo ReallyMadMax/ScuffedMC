@@ -16,7 +16,7 @@ use std::sync::Arc;
 use steel_math::{round_f32, round_f64, wrap_degrees};
 use steel_protocol::packets::game::{
     CMoveVehicle, CPlayerPosition, PlayerCommandAction, RelativeMovement, SAcceptTeleportation,
-    SMovePlayer, SMoveVehicle, SPlayerCommand, SPlayerInput,
+    SMovePlayer, SMoveVehicle, SPaddleBoat, SPlayerCommand, SPlayerInput,
 };
 use steel_registry::entity_type::EntityTypeRef;
 use steel_registry::stat::custom::CustomStatRef;
@@ -98,6 +98,7 @@ struct PlayerFloatingValidation {
     may_fly: bool,
     has_levitation: bool,
     is_fall_flying: bool,
+    is_auto_spin_attack: bool,
 }
 
 impl PlayerFloatingValidation {
@@ -109,6 +110,7 @@ impl PlayerFloatingValidation {
             && !self.may_fly
             && !self.has_levitation
             && !self.is_fall_flying
+            && !self.is_auto_spin_attack
     }
 }
 
@@ -125,7 +127,7 @@ impl Player {
         false
     }
 
-    fn move_vehicle_packet_from_entity(entity: &dyn Entity) -> CMoveVehicle {
+    pub(crate) fn move_vehicle_packet_from_entity(entity: &dyn Entity) -> CMoveVehicle {
         let rotation = entity.rotation();
         CMoveVehicle {
             position: entity.position(),
@@ -477,6 +479,15 @@ impl Player {
         self.handle_player_known_movement(client_delta);
     }
 
+    /// Vanilla `handlePaddleBoat`: the boat the player steers rows as the client says.
+    pub fn handle_paddle_boat(&self, packet: SPaddleBoat) {
+        if let Some(vehicle) = self.controlled_vehicle()
+            && let Some(boat) = vehicle.as_abstract_boat()
+        {
+            boat.set_paddle_state(packet.left, packet.right);
+        }
+    }
+
     /// Handles a controlled-vehicle movement packet.
     #[expect(
         clippy::too_many_lines,
@@ -506,6 +517,14 @@ impl Player {
             return;
         };
         if vehicle.is_world_change_pending() {
+            return;
+        }
+        // While an island carries the mount the pilot owns its position.
+        // Ignore stale rider predictions until disembarkation.
+        if let Some(server) = self.server.upgrade()
+            && let Some(heritage) = &server.heritage
+            && heritage.powers.carries_vehicle(vehicle.id())
+        {
             return;
         }
         let controlled_by_player = vehicle
@@ -686,7 +705,6 @@ impl Player {
         is_spectator: bool,
         is_fall_flying: bool,
     ) {
-        // TODO: Add auto-spin exemption when riptide/spin attack state exists.
         let can_violate_floating = PlayerFloatingValidation {
             y_dist,
             player_stands_on_something,
@@ -695,6 +713,7 @@ impl Player {
             may_fly: self.abilities.lock().may_fly,
             has_levitation: self.has_mob_effect(vanilla_mob_effects::LEVITATION),
             is_fall_flying,
+            is_auto_spin_attack: self.is_auto_spin_attack(),
         }
         .can_violate();
 
@@ -1221,6 +1240,7 @@ mod tests {
             may_fly: false,
             has_levitation: false,
             is_fall_flying: false,
+            is_auto_spin_attack: false,
         };
 
         assert!(validation.can_violate());

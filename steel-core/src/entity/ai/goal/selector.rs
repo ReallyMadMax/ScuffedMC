@@ -186,6 +186,7 @@ pub struct GoalSelector {
     available_goals: Vec<WrappedGoal>,
     next_goal_id: GoalId,
     disabled_controls: GoalControls,
+    resume_at: Option<i32>,
 }
 
 impl GoalSelector {
@@ -195,6 +196,7 @@ impl GoalSelector {
             available_goals: Vec::new(),
             next_goal_id: GoalId(0),
             disabled_controls: GoalControls::EMPTY,
+            resume_at: None,
         }
     }
 
@@ -241,6 +243,19 @@ impl GoalSelector {
             .retain(|wrapped| !predicate(wrapped.goal()));
     }
 
+    /// Cancel the current actions without removing their registrations.
+    /// Ancestry uses this to interrupt a charge, including goal-local windup timers.
+    pub(crate) fn interrupt_running(&mut self, mob: &dyn PathfinderMob, recovery_ticks: i32) {
+        if recovery_ticks > 0 {
+            self.resume_at = Some(mob.tick_count().wrapping_add(recovery_ticks));
+        }
+        for goal in &mut self.available_goals {
+            if goal.is_running() && goal.goal().is_interruptable() {
+                goal.stop(mob);
+            }
+        }
+    }
+
     pub fn tick(&mut self, mob: &dyn PathfinderMob, entity: &SharedEntity) {
         for index in 0..self.available_goals.len() {
             let should_stop = {
@@ -255,6 +270,15 @@ impl GoalSelector {
             }
         }
 
+        // Existing non-interruptible actions may finish during recovery.
+        if self
+            .resume_at
+            .is_some_and(|end| end.wrapping_sub(mob.tick_count()) > 0)
+        {
+            self.tick_running_goals(mob, entity, true);
+            return;
+        }
+        self.resume_at = None;
         for index in 0..self.available_goals.len() {
             if !self.can_start_goal(index) {
                 continue;

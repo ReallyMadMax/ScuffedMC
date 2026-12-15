@@ -89,8 +89,14 @@ impl Player {
         DVec3::new(position.x, self.get_eye_y(), position.z)
     }
 
-    /// Returns a copy of the current main-hand item.
+    /// Vanilla `Player.getWeaponItem`: the riptide trident while spinning, else a copy of
+    /// the main-hand item.
     fn weapon_item(&self) -> ItemStack {
+        if self.is_auto_spin_attack()
+            && let Some(item) = self.living_base().auto_spin_attack_item()
+        {
+            return item;
+        }
         let inventory = self.inventory.lock();
         let stack = inventory.get_item_in_hand(InteractionHand::MainHand);
         stack.copy_with_count(stack.count())
@@ -336,7 +342,9 @@ impl Player {
 
         let mut attacking_item = ItemStack::empty();
         self.with_equipment_slot(stab.slot, &mut |stack| {
-            attacking_item = stack.copy_with_count(stack.count());
+            attacking_item = self
+                .ancestry_enchanted(stack)
+                .unwrap_or_else(|| stack.copy_with_count(stack.count()));
         });
         let damage_source = self.attack_damage_source(&attacking_item);
         let enchantment_context = EnchantmentDamageContext::new(
@@ -464,11 +472,21 @@ impl Player {
             return false;
         }
 
-        let attacking_item = self.weapon_item();
+        if let Some(server) = self.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store.powers.binding_used(self);
+        }
+        let weapon = self.weapon_item();
+        let attacking_item = self.ancestry_enchanted(&weapon).unwrap_or(weapon);
         let (attack_damage, attack_speed, attack_knockback) = {
             let attributes = self.attributes().lock();
             (
-                attributes.required_value(vanilla_attributes::ATTACK_DAMAGE) as f32,
+                if self.is_auto_spin_attack() {
+                    self.living_base().auto_spin_attack_damage()
+                } else {
+                    attributes.required_value(vanilla_attributes::ATTACK_DAMAGE) as f32
+                },
                 attributes.required_value(vanilla_attributes::ATTACK_SPEED),
                 attributes.required_value(vanilla_attributes::ATTACK_KNOCKBACK),
             )
@@ -527,6 +545,16 @@ impl Player {
         let Some(target_world) = entity.level() else {
             return false;
         };
+        // Resolve a banked Fighter counter inside this hit. A delayed second
+        // hit could miss during invulnerability or consume later arrow catches.
+        let server = self.server.upgrade();
+        let powers = server
+            .as_ref()
+            .and_then(|s| s.heritage.as_ref())
+            .filter(|_| entity.is_enemy() || entity.is_monster())
+            .map(|store| &store.powers);
+        let counter = powers.and_then(|book| book.melee_counter(self));
+        let total_damage = total_damage + counter.as_ref().map_or(0., |(_, amount)| *amount);
         let was_hurt = entity.hurt(&target_world, &damage_source, total_damage);
         if was_hurt {
             let sprint_knockback = if knockback_attack { 0.5 } else { 0.0 };
@@ -545,6 +573,11 @@ impl Player {
             let visual_kind =
                 AttackVisualKind::melee(critical_attack, sweep_attack, full_strength_attack);
             self.attack_visual_effects(entity, visual_kind, magic_boost);
+            if let Some(book) = powers {
+                book.shadow_strike(self, !entity.is_alive());
+                book.ink_strike(self, entity);
+                book.fighter_strike(self, entity, full_strength_attack, critical_attack, counter);
+            }
             self.set_last_hurt_mob(Some(target));
             self.item_attack_interaction(target, attacking_item, &damage_source, true);
             self.damage_stats_and_hearts(entity, old_entity_living_health);
@@ -761,7 +794,7 @@ impl Player {
             let behavior = ITEM_BEHAVIORS.get_behavior(stack.item());
             behavior.post_hurt_enemy(stack, living_target, self);
             if let Some(damage) = behavior.item_damage_per_attack(stack) {
-                stack.hurt_and_break(damage, has_infinite_materials);
+                self.ancestry_wear(stack, damage, has_infinite_materials);
             }
         });
     }
@@ -773,6 +806,11 @@ impl Player {
         hand: InteractionHand,
         location: DVec3,
     ) -> InteractionResult {
+        if let Some(server) = self.server.upgrade()
+            && let Some(store) = &server.heritage
+        {
+            store.powers.binding_used(self);
+        }
         if self.is_spectator() {
             // TODO: Open entity menu providers in spectator once that foundation exists.
             return InteractionResult::Pass;

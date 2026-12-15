@@ -507,6 +507,11 @@ impl EntityEntry {
             && !self.entity.is_passenger()
             && !self.entity.has_exactly_one_player_passenger()
             && self.entity.entity_type().can_serialize
+            && !self
+                .entity
+                .base()
+                .temporary_summon
+                .load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -759,6 +764,8 @@ impl EntityTickList {
 
 /// Central world entity manager.
 pub struct WorldEntityManager {
+    // Rebuilt before the world tick by active time-stop fields.
+    pub(crate) stasis: SyncRwLock<FxHashSet<i32>>,
     state: SyncRwLock<ManagerState>,
 }
 
@@ -778,6 +785,7 @@ impl WorldEntityManager {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            stasis: SyncRwLock::default(),
             state: SyncRwLock::new(ManagerState::default()),
         }
     }
@@ -1860,7 +1868,11 @@ impl WorldEntityManager {
     pub fn tick_entities(&self, _tick_count: i32, runs_normally: bool) -> FxHashSet<ChunkPos> {
         let mut dirty_chunks = FxHashSet::default();
         let tick_candidates = self.ticking_entities_snapshot();
+        let stasis = self.stasis.read();
         for entity in tick_candidates {
+            if stasis.contains(&entity.id()) {
+                continue;
+            }
             let Some(tick_context) = self.tick_context(entity.id()) else {
                 continue;
             };

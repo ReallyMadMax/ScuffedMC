@@ -26,10 +26,28 @@ pub fn use_item_on(
     let pos = hit_result.block_pos;
     let state = world.get_block_state(pos);
 
+    if let Some(server) = player.server.upgrade()
+        && let Some(store) = &server.heritage
+    {
+        store.powers.binding_used(player);
+    }
     // Spectator mode: can only open menus
     // TODO: Implement menu providers for blocks like chests
     if player.game_mode() == GameType::Spectator {
         return InteractionResult::Pass;
+    }
+
+    if hand == InteractionHand::MainHand
+        && let Some(server) = player.server.upgrade()
+        && let Some(store) = &server.heritage
+        && {
+            let item = player.inventory.lock().get_selected_item().item();
+            item == &*steel_registry::vanilla_items::STICK
+                || item == &*steel_registry::vanilla_items::BLAZE_ROD
+        }
+        && store.powers.tap_spell(player, world, pos)
+    {
+        return InteractionResult::Success;
     }
 
     // Check if block interaction should be suppressed (sneaking + holding items in either hand)
@@ -155,6 +173,11 @@ pub fn use_item(
     world: &Arc<World>,
     hand: InteractionHand,
 ) -> InteractionResult {
+    if let Some(server) = player.server.upgrade()
+        && let Some(store) = &server.heritage
+    {
+        store.powers.binding_used(player);
+    }
     // Spectator mode: can only open menus
     if player.game_mode() == GameType::Spectator {
         return InteractionResult::Pass;

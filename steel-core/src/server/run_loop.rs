@@ -1,15 +1,15 @@
 use super::tick_overload::TickOverloadGuard;
 use super::world_tick_workers::{WorldTickWorkerError, WorldTickWorkers};
 use super::{
-    Arc, CCommandSuggestions, CHUNK_SENDING_TPS, COMMAND_DATA_AUTOSAVE_INTERVAL,
-    COMMAND_REQUESTS_PER_TICK, COMMAND_RESUMPTIONS_PER_TICK, CancellationToken, ChunkPos,
-    ChunkSender, CommandExecutionContext, CommandExecutionOwner, CommandRequest,
-    CommandResultCallback, CommandSender, CommandSource, Duration, EncodedChunk,
-    ExecutionCommandSource, ExecutionStop, GameTickTaskGuard, GlobalPlayerData, Instant, JoinSet,
-    MenuRemovalStatus, NetworkConnection, PendingCommandExecutionQueue, PersistentPlayerData,
-    Player, SEND_PLAYER_INFO_INTERVAL, SLOW_CHUNK_TICK_THRESHOLD, Server, StringReader,
-    SuggestionError, Suggestions, TAB_LIST_UPDATE_INTERVAL, TabListTickStats, ThreadPool, World,
-    command_suggestions_packet, sleep, spawn_blocking,
+    Arc, CCommandSuggestions, CHUNK_SENDING_TPS, COMMAND_REQUESTS_PER_TICK,
+    COMMAND_RESUMPTIONS_PER_TICK, CancellationToken, ChunkPos, ChunkSender,
+    CommandExecutionContext, CommandExecutionOwner, CommandRequest, CommandResultCallback,
+    CommandSender, CommandSource, Duration, EncodedChunk, ExecutionCommandSource, ExecutionStop,
+    GameTickTaskGuard, GlobalPlayerData, Instant, JoinSet, MenuRemovalStatus, NetworkConnection,
+    PendingCommandExecutionQueue, PersistentPlayerData, Player, SEND_PLAYER_INFO_INTERVAL,
+    SLOW_CHUNK_TICK_THRESHOLD, Server, StringReader, SuggestionError, Suggestions,
+    TAB_LIST_UPDATE_INTERVAL, TabListTickStats, ThreadPool, World, command_suggestions_packet,
+    sleep, spawn_blocking,
 };
 use crate::command::signing_context::CommandSigningContext;
 use crate::entity::Entity;
@@ -95,6 +95,9 @@ impl Server {
     /// processed. Callers must stop packet processing before calling this; the standalone
     /// server does so by closing its task tracker and awaiting the drain.
     pub async fn save_and_shutdown(&self) {
+        if let Some(store) = &self.heritage {
+            store.powers.wands.clear_tiles();
+        }
         if let Err(error) = self.flush_known_players().await {
             log::error!("Failed to flush known player cache during shutdown: {error}");
         }
@@ -200,11 +203,9 @@ impl Server {
         };
         let mut next_tick_time = Instant::now();
         let mut overload_guard = TickOverloadGuard::new();
-        let mut next_command_data_autosave = Instant::now() + COMMAND_DATA_AUTOSAVE_INTERVAL;
         let mut player_info_ticks = 0_u64;
         let mut pending_command_executions = PendingCommandExecutionQueue::<CommandSource>::new();
         let mut player_disconnect_saves = JoinSet::new();
-        let mut command_data_autosaves = JoinSet::new();
 
         loop {
             if cancel_token.is_cancelled() {
@@ -220,6 +221,7 @@ impl Server {
                 if let Some(report) = sprint_report {
                     self.broadcast_sprint_report(&report);
                     self.broadcast_ticking_state();
+                    self.on_tick_rate_changed();
                 }
 
                 (nanoseconds_per_tick, should_sprint)
@@ -286,10 +288,7 @@ impl Server {
 
             self.process_domain_switches();
 
-            self.tick_command_data_autosave(
-                &mut next_command_data_autosave,
-                &mut command_data_autosaves,
-            );
+            self.tick_autosave();
 
             let tick_elapsed = tick_start.elapsed();
             let tab_list_tick_stats =
@@ -330,11 +329,7 @@ impl Server {
                 log::error!("Player disconnect save task failed during shutdown: {error}");
             }
         }
-        while let Some(result) = command_data_autosaves.join_next().await {
-            if let Err(error) = result {
-                log::error!("Command data autosave task failed during shutdown: {error}");
-            }
-        }
+        self.wait_for_saves().await;
     }
 
     fn record_tick_and_capture_tab_stats(
@@ -349,9 +344,14 @@ impl Server {
             .then(|| TabListTickStats::capture(&tick_manager))
     }
 
-    async fn autosave_command_data(&self) {
+    /// Saves the domain command data, returning whether every save succeeded.
+    pub(super) async fn autosave_command_data(&self) -> bool {
         tracing::debug!("Command data autosave started");
         let results = self.save_command_data().await;
+        let success = results.scoreboards.is_ok()
+            && results.storage.is_ok()
+            && results.random_sequences.is_ok()
+            && results.maps.is_ok();
         match results.scoreboards {
             Ok(saved) => tracing::debug!(saved, "Domain scoreboard autosave completed"),
             Err(error) => tracing::error!(%error, "Domain scoreboard autosave failed"),
@@ -368,30 +368,7 @@ impl Server {
             Ok(saved) => tracing::debug!(saved, "Domain map autosave completed"),
             Err(error) => tracing::error!(%error, "Domain map autosave failed"),
         }
-    }
-
-    fn tick_command_data_autosave(
-        self: &Arc<Self>,
-        next_autosave: &mut Instant,
-        saves: &mut JoinSet<()>,
-    ) {
-        while let Some(result) = saves.try_join_next() {
-            if let Err(error) = result {
-                log::error!("Command data autosave task failed: {error}");
-            }
-        }
-        if Instant::now() < *next_autosave {
-            return;
-        }
-        if saves.is_empty() {
-            let server = Arc::clone(self);
-            saves.spawn(async move {
-                server.autosave_command_data().await;
-            });
-        } else {
-            tracing::warn!("Skipping command data autosave while the previous save runs");
-        }
-        *next_autosave = Instant::now() + COMMAND_DATA_AUTOSAVE_INTERVAL;
+        success
     }
 
     fn tick_pending_command_executions(
@@ -661,6 +638,9 @@ impl Server {
     ) -> Result<Vec<WorldGameTickTimings>, WorldTickWorkerError> {
         if runs_normally {
             self.worlds.advance_domain_game_times();
+            if let Some(store) = &self.heritage {
+                store.powers.tick(tick_count);
+            }
         }
         self.update_effective_respawn_data();
         self.damage_history.expire();

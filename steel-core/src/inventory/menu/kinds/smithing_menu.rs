@@ -142,7 +142,6 @@ impl SmithingKind {
 
         let recipe_input =
             SmithingRecipeInput::new(template.clone(), base.clone(), addition.clone());
-        // TODO: Record the used recipe once recipe unlocking exists (vanilla `setRecipeUsed`).
         let result = REGISTRY
             .recipes
             .find_match(&vanilla_recipe_types::SMITHING, &recipe_input)

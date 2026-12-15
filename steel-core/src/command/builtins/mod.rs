@@ -3,6 +3,7 @@
 pub mod advancement;
 mod attribute;
 mod block_region;
+mod character;
 mod clear;
 mod clone;
 mod damage;
@@ -31,9 +32,11 @@ mod perf;
 mod perms;
 mod playsound;
 mod position;
+mod recipe;
 mod reload;
 mod return_command;
 mod ride;
+mod save_all;
 mod say;
 mod seed;
 mod setblock;
@@ -88,6 +91,7 @@ pub(crate) fn create_registered_dispatcher(
     builder.declare_permission(perms::METADATA_PERMISSION)?;
     builder.register(advancement::registration())?;
     builder.register(attribute::registration())?;
+    builder.register(character::registration())?;
     builder.register(clear::registration())?;
     builder.register(clone::registration())?;
     builder.register(operator::deop_registration())?;
@@ -115,9 +119,11 @@ pub(crate) fn create_registered_dispatcher(
     builder.register(perf::registration())?;
     builder.register(perms::registration())?;
     builder.register(playsound::registration())?;
+    builder.register(recipe::registration())?;
     builder.register(reload::registration())?;
     builder.register(return_command::registration())?;
     builder.register(ride::registration())?;
+    builder.register(save_all::registration())?;
     builder.register(say::registration())?;
     builder.register(seed::registration())?;
     builder.register(setblock::registration())?;
@@ -186,6 +192,7 @@ mod tests {
             [
                 "advancement",
                 "attribute",
+                "character",
                 "clear",
                 "clone",
                 "deop",
@@ -216,9 +223,11 @@ mod tests {
                 "perf",
                 "perms",
                 "playsound",
+                "recipe",
                 "reload",
                 "return",
                 "ride",
+                "save-all",
                 "say",
                 "seed",
                 "setblock",

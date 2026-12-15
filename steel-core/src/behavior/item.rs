@@ -22,6 +22,7 @@ use steel_utils::translations::CHAT_SQUARE_BRACKETS;
 use steel_utils::types::{InteractionHand, SignTextSlot};
 use text_components::{Modifier as _, TextComponent};
 
+use crate::behavior::items::projectile_weapon::ProjectileWeaponItem;
 use crate::behavior::items::{
     ArrowItemBehavior, BannerItem, DefaultItemBehavior, MapItem, ProjectileItem, SpawnEggItem,
     block_transformer,
@@ -217,7 +218,7 @@ pub trait ItemBehavior: Send + Sync {
         &self,
         _stack: &mut ItemStack,
         _world: &Arc<World>,
-        _user: &dyn LivingEntity,
+        _user: LivingEntityRef<'_>,
         _time_left: i32,
     ) -> bool {
         false
@@ -341,6 +342,11 @@ pub trait ItemBehavior: Send + Sync {
         None
     }
 
+    /// Returns the vanilla `ProjectileWeaponItem` capability of bows and crossbows.
+    fn as_projectile_weapon_item(&self) -> Option<&dyn ProjectileWeaponItem> {
+        None
+    }
+
     /// Returns the capability used by sign block interactions.
     fn as_sign_applicator(&self) -> Option<&dyn SignApplicator> {
         None
@@ -402,6 +408,11 @@ pub(crate) fn finish_consuming_stack(
             );
         }
         if let Some(player) = user.as_player() {
+            if let Some(server) = player.server.upgrade()
+                && let Some(store) = &server.heritage
+            {
+                store.powers.share_meal(player, world);
+            }
             player
                 .food_data
                 .lock()

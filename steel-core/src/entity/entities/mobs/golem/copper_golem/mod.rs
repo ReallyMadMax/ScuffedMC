@@ -379,10 +379,11 @@ impl CopperGolemEntity {
     }
 
     fn hurt_item_in_hand(player: &Player, hand: InteractionHand) {
-        player
-            .inventory
-            .lock()
-            .hurt_item_in_hand(hand, 1, player.has_infinite_materials());
+        player.inventory.lock().hurt_item_in_hand(
+            hand,
+            1,
+            player.has_infinite_materials() || player.arcane_flood(),
+        );
     }
 }
 
