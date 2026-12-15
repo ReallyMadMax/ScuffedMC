@@ -85,7 +85,7 @@ final class WandVolume extends SingleQuadParticle {
         modifiers=null;
         radius=weight=1;
         elementTicks=motion.ticks();
-        lifetime=SpellMotion.visualTicks(elementTicks);
+        lifetime=motion instanceof SolarMotion?1:SpellMotion.visualTicks(elementTicks);
         setSize(4,4);
     }
 
@@ -162,7 +162,7 @@ final class WandVolume extends SingleQuadParticle {
         double t=Math.clamp(elapsed/elementTicks,0,1);
         float dx=(float)(x-eye.x),dy=(float)(y-eye.y),dz=(float)(z-eye.z);
         if(path!=null){
-            if(t<1)path.draw(new Mesh(camera,state,dx,dy,dz,t),t,partial);
+            if(t<1)path.draw(new Mesh(camera,state,dx,dy,dz,t),path instanceof SolarMotion?partial:t,partial);
             return;
         }
         boolean grounded=impact && (facing!=ImpactFace.UP || surface.grounded(origin));
@@ -238,6 +238,27 @@ final class WandVolume extends SingleQuadParticle {
             u=(getU0()+getU1())*.5f;
             v=(getV0()+getV1())*.5f;
         }
+        @Override public void cylinder(Vec3 start,Vec3 end,double radius,boolean portal){
+            tube(start,end,radius,portal,null,0);
+        }
+        @Override public void conduit(Vec3 start,Vec3 end,double radius,RiftGeometry.Surface surface,double time){
+            tube(start,end,radius,false,surface,time);
+        }
+        private void tube(Vec3 start,Vec3 end,double radius,boolean portal,RiftGeometry.Surface surface,double time){
+            var span=end.subtract(start);
+            double length=span.length();
+            if(length<.001)return;
+            var pose=new com.mojang.blaze3d.vertex.PoseStack();
+            pose.translate(ox+start.x,oy+start.y,oz+start.z);
+            pose.rotate(new Quaternionf().rotationTo(0,0,1,(float)(span.x/length),(float)(span.y/length),(float)(span.z/length)));
+            pose.scale((float)radius,(float)radius,(float)length);
+            if(surface!=null){
+                var eye=new Vector3f((float)(-ox-start.x),(float)(-oy-start.y),(float)(-oz-start.z)).normalize();
+                new Quaternionf().rotationTo(0,0,1,(float)(span.x/length),(float)(span.y/length),(float)(span.z/length)).transformInverse(eye);
+                ((RiftState)out).addDarkCore(pose,(m,v)->RiftGeometry.conduit(m,v,surface,length,time,eye.x,eye.y));
+            }else if(portal)((RiftState)out).addRift(pose,RiftGeometry::portalTube);
+            else ((RiftState)out).addDarkCore(pose,RiftGeometry::darkTube);
+        }
         private void volume(Shape type,QuenchVolume model,float cx,float cy,float cz,float h,float yaw,float pitch){
             rotation.set(facing.rotation).rotateY(yaw).rotateX(pitch);
             float size=h*model.half;
@@ -250,8 +271,8 @@ final class WandVolume extends SingleQuadParticle {
             boolean burning=type.rift() && fusion!=null && fusion.isPair(Tone.Fire,Tone.Void);
             boolean radiant=type.rift() && fusion!=null && fusion.isPair(Tone.Light,Tone.Void);
             boolean toxic=type.rift() && fusion!=null && fusion.isPair(Tone.Venom,Tone.Void);
-            boolean poisonedDrop=type==Shape.DROP && fusion!=null && fusion.isPair(Tone.Water,Tone.Venom);
-            boolean green=type.floorFlame() && fusion!=null && fusion.isPair(Tone.Fire,Tone.Venom);
+            boolean poisonedDrop=type==Shape.DROP && ((fusion!=null && fusion.isPair(Tone.Water,Tone.Venom)) || (path instanceof ChannelMotion beam && beam.pair(Tone.Water,Tone.Venom)));
+            boolean green=type.floorFlame() && ((fusion!=null && fusion.isPair(Tone.Fire,Tone.Venom)) || (path instanceof ChannelMotion beam && beam.pair(Tone.Fire,Tone.Venom)));
             boolean frozen=type==Shape.ICEBERG && fusion!=null;
             boolean venom=frozen && fusion.isPair(Tone.Ice,Tone.Venom);
             boolean black=frozen && fusion.isPair(Tone.Ice,Tone.Dark);
@@ -286,6 +307,8 @@ final class WandVolume extends SingleQuadParticle {
                         if(wither)tint=leaf?(cell.y()>.54?0x3f1c45:0x1a0c24):0x240c1c;
                         if(storm && branch>0 && Math.abs(cell.x())<.05)tint=split<.85?0xffac2b:0x381626;
                     }
+                    if(type==Shape.PUFF && path instanceof ChannelMotion)tint=cell.y()<-.38?0xdee7ee:0xffffff;
+                    if(type==Shape.ICE_DROP && path instanceof ChannelMotion)tint=cell.x()<-.2?0xffffff:cell.y()>.2?0xd5ffff:0x89dfff;
                     if(green)tint=FirePair.venomTint(tint);
                     if(frozen && fusion.isPair(Tone.Earth,Tone.Ice))alpha*=.34f;
                     if(poisonedDrop)tint=cell.y()>.38?0xd4ff73:cell.x()>.08?0x58cb05:0x25892d;
@@ -323,7 +346,8 @@ final class WandVolume extends SingleQuadParticle {
             }
             var model=QuenchVolume.get(type);
             if(model!=null){
-                volume(type,model,cx,cy,cz,h,(float)angle,type.rift() || type==Shape.AMETHYST || (type==Shape.ICE_DROP && Double.isFinite(tilt)) || type==Shape.JAW_A || type==Shape.JAW_B?(float)tilt:0);
+                boolean aimedDrop=Double.isFinite(tilt) && (type==Shape.ICE_DROP || (type==Shape.DROP && path instanceof ChannelMotion));
+                volume(type,model,cx,cy,cz,h,(float)angle,type.rift() || type==Shape.AMETHYST || aimedDrop || type==Shape.JAW_A || type==Shape.JAW_B?(float)tilt:0);
                 return;
             }
             if(sprites==null)sprites=new TextureAtlasSprite[MASKS.length];

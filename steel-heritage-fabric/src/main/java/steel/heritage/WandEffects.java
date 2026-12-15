@@ -42,7 +42,7 @@ final class WandEffects {
     }
 
     static void receive(String[] fields) {
-        if ((fields.length != 10 && fields.length != 15 && !(fields.length==16 && (fields[1].equals("guard")||fields[1].equals("raise")||fields[1].equals("burst"))) && !(fields.length==12 && (fields[1].equals("trail")||fields[1].equals("reflect")))) || Minecraft.getInstance().level == null) return;
+        if ((fields.length != 10 && fields.length != 15 && !(fields.length==16 && (fields[1].equals("guard")||fields[1].equals("raise")||fields[1].equals("burst"))) && !(fields.length==12 && (fields[1].equals("trail")||fields[1].equals("reflect")||fields[1].equals("beam")))) || Minecraft.getInstance().level == null) return;
         String[] names = fields[2].split(",");
         if (names.length < 1 || names.length > 2) return;
         Tone[] tones = new Tone[names.length];
@@ -63,9 +63,13 @@ final class WandEffects {
             }
             SpellMotion spell=SpellMotion.read(fields);
             switch (fields[1]) {
+                case "sun" -> {
+                    if(delta.lengthSqr()<=256*256)
+                        WandVolume.path(at,new SolarMotion(delta,Math.clamp(spell.radius()/2.5,.5,8.),Minecraft.getInstance().level.getGameTime()));
+                }
                 case "beam" -> {
                     if(delta.lengthSqr()>.0001 && delta.lengthSqr()<=256*256)
-                        WandVolume.path(at,new ChannelMotion(tones,delta,spell.radius(),Minecraft.getInstance().level.getGameTime()));
+                        WandVolume.path(at,new ChannelMotion(tones,delta,spell.radius(),Minecraft.getInstance().level.getGameTime(),fields.length==12 && fields[11].equals("continuation")));
                 }
                 case "trail", "arc" -> {
                     if(delta.lengthSqr()>256*256)return;
@@ -191,6 +195,7 @@ final class WandEffects {
     private static void flare(Vec3 at,Tone[] tones,SpellMotion spell,Phase phase,ImpactFace facing) {
         if(spell.has("Channel") && !spell.has("Ward") && !spell.has("Familiar") && phase==Phase.HIT){
             // A short contact flare replaces stacks of overlapping full-duration bursts.
+            if(tones.length==2 && channelContact(at,tones,spell,facing))return;
             for(var tone:tones)accent(at,tone,Math.min(1,spell.size()),facing);
             return;
         }
@@ -208,6 +213,43 @@ final class WandEffects {
                 spark(at.add(v.scale(7)),tone.shape,HALO,tone.color,.12f,8,v.scale(-1));
             else spark(at,tone.shape,SHARD,tone.color,.125f,10+i%6,v);
         }
+    }
+
+    private static boolean channelContact(Vec3 at,Tone[] tones,SpellMotion spell,ImpactFace facing){
+        Tone other=tones[1];
+        int color,count=5;
+        if(tones[0]==Tone.Fire){
+            switch(other){
+                case Ice,Water -> {color=0xffffff;count=10;}
+                case Earth -> {color=0xff8714;count=4;}
+                case Lightning -> color=0xff1625;
+                case Light -> {color=0xffe147;count=14;}
+                case Venom -> color=0x80ff18;
+                case Nature -> color=0x33292a;
+                case Void -> {color=0xe32312;count=3;}
+                default -> {return false;}
+            }
+        }else if((tones[0]==Tone.Earth && other==Tone.Water)||(tones[0]==Tone.Water && other==Tone.Earth)){
+            color=0x93572e;count=8;
+        }else{
+            Tone first=tones[0];
+            if(first==other || first==Tone.Divine || other==Tone.Divine)return false;
+            if(FusionBeam.rank(first)>FusionBeam.rank(other)){
+                other=first;
+                first=tones[1];
+            }
+            // Keep the approved waterspout, frozen rain and conductive rain contacts.
+            if(first==Tone.Water && FusionBeam.rank(other)<=FusionBeam.rank(Tone.Lightning))return false;
+            color=PairChannel.contact(first,other);
+            count=other==Tone.Void || other==Tone.Dark?3:5;
+        }
+        double phase=Minecraft.getInstance().level.getGameTime()*.8;
+        for(int i=0;i<count;i++){
+            double a=phase+i*2.4;
+            Vec3 v=facing.orient(new Vec3(Math.cos(a),.45+.23*(i%4),Math.sin(a))).scale(.065*spell.size());
+            spark(at.add(v.scale(1.4)),Tone.Earth.shape,SHARD,color,.085f,5+i%3,v);
+        }
+        return true;
     }
 
     private static void spark(Vec3 at,Identifier mask,CastParticle.Motion motion,int color,float size,int life,Vec3 velocity) {

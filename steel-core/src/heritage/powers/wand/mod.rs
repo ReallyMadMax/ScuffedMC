@@ -38,11 +38,17 @@ pub(crate) struct Wands {
 struct ImpactDirection {
     travel: DVec3,
     face: Option<Direction>,
+    // Segment origin and remaining path length before this beam contact.
+    beam: Option<(DVec3, f64)>,
 }
 
 impl From<DVec3> for ImpactDirection {
     fn from(travel: DVec3) -> Self {
-        Self { travel, face: None }
+        Self {
+            travel,
+            face: None,
+            beam: None,
+        }
     }
 }
 
@@ -228,7 +234,19 @@ impl Wands {
             return;
         }
         let mut children = Vec::new();
-        bolts.retain_mut(|bolt| bolt.advance(now, &mut children, self));
+        bolts.retain_mut(|bolt| {
+            if !bolt.is_beam() || bolt.is_sun() {
+                return bolt.advance(now, &mut children, self);
+            }
+            // Each continuation consumes one bounce, pierce or relay. Resolve the
+            // entire pulse this tick so a released beam never keeps travelling.
+            for _ in 0..=bolt.bounces + bolt.pierces + u32::from(bolt.relay) {
+                if !bolt.advance(now, &mut children, self) {
+                    break;
+                }
+            }
+            false
+        });
         bolts.append(&mut children);
         self.flight.lock().append(&mut bolts);
     }
@@ -264,7 +282,37 @@ fn visible(w: &World, a: DVec3, b: DVec3) -> bool {
     w.clip(a, b, ClipBlockShape::Collider, ClipFluid::None).miss
 }
 
+// Check section entries, including diagonal crossings, without loading terrain.
+// A long Reach cast may still hit a wall before the first unavailable section.
+fn loaded_beam_length(w: &World, start: DVec3, dir: DVec3, range: f64) -> f64 {
+    let mut distance = 0.;
+    const EPS: f64 = 1e-6;
+    while distance < range {
+        let point = start + dir * (distance + EPS);
+        if !w.is_loaded(BlockPos::from(point)) {
+            return (distance - EPS).max(0.);
+        }
+        let mut next = range;
+        for (v, d) in point.to_array().into_iter().zip(dir.to_array()) {
+            if d != 0. {
+                let edge = (v / 16.).floor() * 16. + if d > 0. { 16. } else { 0. };
+                next = next.min(distance + EPS + (edge - v) / d);
+            }
+        }
+        distance = next;
+    }
+    range
+}
+
 impl Bolt {
+    fn is_beam(&self) -> bool {
+        self.spell.channels() && matches!(self.stage, Stage::Primary) && self.inherited.is_none()
+    }
+
+    fn is_sun(&self) -> bool {
+        self.is_beam() && self.spell.contains(Element::Fire) && self.spell.contains(Element::Light)
+    }
+
     fn advance(&mut self, now: u64, children: &mut Vec<Bolt>, book: &Wands) -> bool {
         let (Some(p), Some(w)) = (self.caster.upgrade(), self.world.upgrade()) else {
             return false;
@@ -310,6 +358,7 @@ impl Bolt {
                     ImpactDirection {
                         travel: DVec3::ZERO,
                         face,
+                        beam: None,
                     },
                 );
             }
@@ -317,9 +366,24 @@ impl Bolt {
         }
         let seek = s.bonus(Rune::Homing) + s.wood_bonus(Wood::PaleOak);
         // Sweep the whole beam using the same blockers and target checks as bolts.
-        let beam = s.channels() && matches!(self.stage, Stage::Primary) && self.inherited.is_none();
-        let speed = if beam { self.left } else { s.speed() };
-        let trail = if beam { "beam" } else { "trail" };
+        let beam = self.is_beam();
+        // Solar pulses travel independently after release. Sweep one tick of
+        // their flight, keeping the same collision and range budget as Channel.
+        let sun = self.is_sun();
+        let speed = if sun {
+            s.speed() * 0.64
+        } else if beam {
+            self.left
+        } else {
+            s.speed()
+        };
+        let trail = if sun {
+            "sun"
+        } else if beam {
+            "beam"
+        } else {
+            "trail"
+        };
         let start = self.pos;
         // Fast bolts can cross the entire seek radius in a single tick.
         let seek_range = SEEK_RADIUS * s.factor(Rune::Homing, Rune::Reach);
@@ -356,8 +420,14 @@ impl Bolt {
                 }
             }
         }
-        let end = start + self.dir * speed.min(self.left);
-        if !w.is_loaded(BlockPos::containing(end.x, end.y, end.z)) {
+        let budget = self.left;
+        let distance = if beam {
+            loaded_beam_length(&w, start, self.dir, speed.min(self.left))
+        } else {
+            speed.min(self.left)
+        };
+        let end = start + self.dir * distance;
+        if distance <= 0. || (!beam && !w.is_loaded(BlockPos::from(end))) {
             return false;
         }
         // Absorption needs a surface to land on even over deep open water.
@@ -377,8 +447,13 @@ impl Bolt {
             Stage::Spark => SPARK_RANGE * s.factor(Rune::Split, Rune::Reach),
             _ => s.range(),
         } - self.left;
+        let hit_radius = if beam {
+            0.18 * (s.radius() / 2.5).clamp(0.5, 8.)
+        } else {
+            0.18
+        };
         let mut consider = |target: &dyn Entity| {
-            let bounds = target.bounding_box().inflate(0.18);
+            let bounds = target.bounding_box().inflate(hit_radius);
             if barrage::crosses(bounds, start, stop) && visible(&w, start, bounds.center()) {
                 let along = (bounds.center() - start)
                     .dot(self.dir)
@@ -411,6 +486,15 @@ impl Bolt {
         self.left -= start.distance(stop);
         self.pos = stop;
         s.fx(&w, trail, start, stop - start, traveled as f32);
+        let impact = ImpactDirection {
+            travel: if sun || contact.is_some() || !wall.miss {
+                self.dir
+            } else {
+                DVec3::ZERO
+            },
+            face: (contact.is_none() && !wall.miss).then_some(wall.direction),
+            beam: beam.then_some((start, budget)),
+        };
         if contact.is_none() && !wall.miss {
             if !wall.world_border_hit && !s.has(Rune::Mercy) {
                 book.effects.terrain.strike(&w, wall.block_pos, s, now);
@@ -418,26 +502,29 @@ impl Bolt {
             let normal = wall.direction.offset_vec().as_dvec3();
             self.pos += normal * WALL_GAP;
             if self.bounces > 0 && !wall.world_border_hit && self.left > WALL_GAP {
+                if beam {
+                    book.resolve_scaled(&p, s, self.pos, None, impact, now, scale);
+                    self.left -= WALL_GAP;
+                }
                 self.bounces -= 1;
                 self.dir -= 2. * self.dir.dot(normal) * normal;
                 s.fx(&w, "bounce", self.pos, normal, 1.);
                 return true;
             }
-        } else if contact.is_none() && self.left > WALL_GAP {
+        } else if sun && contact.is_none() {
+            if distance + 1e-7 < speed.min(budget) {
+                return false;
+            }
+            if self.left > 1e-7 {
+                return true;
+            }
+        } else if !beam && contact.is_none() && self.left > WALL_GAP {
             return true;
         }
-        if beam && contact.is_none() && wall.miss {
+        if beam && !sun && contact.is_none() && wall.miss {
             return false;
         }
-        let hit_dir = if contact.is_some() || !wall.miss {
-            self.dir
-        } else {
-            DVec3::ZERO
-        };
-        let impact = ImpactDirection {
-            travel: hit_dir,
-            face: (contact.is_none() && !wall.miss).then_some(wall.direction),
-        };
+        let hit_dir = impact.travel;
         let spark = matches!(self.stage, Stage::Spark);
         let mut strength = scale
             * if spark {
@@ -598,6 +685,8 @@ impl Spell {
             if !marks.is_empty() {
                 text.push_str(&format!(" {strength_or_distance:.3} {marks}"));
             }
+        } else if phase == "beam" && strength_or_distance > 0. {
+            text.push_str(" 0 continuation");
         } else if matches!(phase, "cast" | "selfcast" | "burst" | "bounce") {
             let runes = if self.runes.is_empty() {
                 String::from("-")

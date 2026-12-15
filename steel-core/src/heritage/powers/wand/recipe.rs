@@ -406,11 +406,29 @@ impl Spell {
             * focus
     }
     pub fn range(&self) -> f64 {
+        // A channel has one path, regardless of which socket follows Reach.
+        // Count each arrow once, even beside Swift or Focus.
+        if self.channels() {
+            let reach = self
+                .runes
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| **r == Rune::Reach)
+                .map(|(i, _)| self.modifier_scale(i))
+                .sum::<f64>();
+            return self.beam_range(reach);
+        }
         (24. + 12. * (self.bonus(Rune::Reach) + self.wood_bonus(Wood::Spruce)))
             * (1. + 0.5 * self.bonus(Rune::Focus))
             * f64::from(self.range_factor())
             * self.factor(Rune::Swift, Rune::Reach)
             * self.factor(Rune::Focus, Rune::Reach)
+    }
+    fn beam_range(&self, reach: f64) -> f64 {
+        ((24. + 12. * (reach + self.wood_bonus(Wood::Spruce)))
+            * (1. + 0.5 * self.bonus(Rune::Focus))
+            * f64::from(self.range_factor()))
+        .min(super::FX_RADIUS)
     }
     pub(super) fn familiar_count(&self) -> usize {
         let high = self
@@ -545,7 +563,11 @@ impl Spell {
             let scale = self.modifier_scale(index);
             let detail = match r {
                 Rune::Channel if self.channels() => {
-                    format!(" · Hold use or wand key · {} mana/pulse", self.mana())
+                    format!(
+                        " · Hold use or wand key · {} mana/pulse · {:.1} blocks",
+                        self.mana(),
+                        self.range()
+                    )
                 }
                 Rune::Channel => " · Single activation with familiar or timed trigger".into(),
                 Rune::Surge => format!(" +{:.0}% damage / −25% range", 50. * scale),

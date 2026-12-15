@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import net.minecraft.resources.Identifier;
 import steel.heritage.RiftState;
 
 // Keep the portal pass on the exact same frame and transform as its particle rim.
@@ -20,6 +21,15 @@ abstract class RiftStateMixin implements RiftState {
     @Unique private final ArrayList<PoseStack> ancestryPoses=new ArrayList<>();
     @Unique private final ArrayList<CustomGeometryRenderer> ancestryPortals=new ArrayList<>();
 
+    // Opaque geometry writes depth before the translucent helix particles.
+    @Unique private static final Identifier DARK_CORE_TEXTURE=Identifier.fromNamespaceAndPath("steel_heritage","textures/particle/glint.png");
+    @Unique private final java.util.BitSet ancestryDark=new java.util.BitSet();
+
+    public void addDarkCore(PoseStack pose,CustomGeometryRenderer geometry){
+        ancestryDark.set(ancestryPortals.size());
+        addRift(pose,geometry);
+    }
+
     public void addRift(PoseStack pose,CustomGeometryRenderer geometry){
         ancestryPoses.add(pose);
         ancestryPortals.add(geometry);
@@ -27,6 +37,7 @@ abstract class RiftStateMixin implements RiftState {
 
     @Inject(method="clear",at=@At("HEAD"))
     private void ancestryReset(CallbackInfo ci){
+        ancestryDark.clear();
         ancestryPoses.clear();
         ancestryPortals.clear();
     }
@@ -34,6 +45,6 @@ abstract class RiftStateMixin implements RiftState {
     @Inject(method="submit",at=@At("HEAD"))
     private void ancestrySubmit(SubmitNodeCollector collector,CameraRenderState camera,CallbackInfo ci){
         for(int i=0;i<ancestryPortals.size();i++)
-            collector.submitCustomGeometry(ancestryPoses.get(i),RenderTypes.endPortal(),ancestryPortals.get(i));
+            collector.submitCustomGeometry(ancestryPoses.get(i),ancestryDark.get(i)?RenderTypes.entitySolid(DARK_CORE_TEXTURE):RenderTypes.endPortal(),ancestryPortals.get(i));
     }
 }

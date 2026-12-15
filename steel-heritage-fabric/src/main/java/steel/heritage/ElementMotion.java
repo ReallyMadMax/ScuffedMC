@@ -28,6 +28,16 @@ final class ElementMotion {
         default void sprite(Shape shape,double x,double y,double z,double radius,double roll,int rgb) {
             shape(shape,x,y,z,radius,roll,Double.NaN,rgb);
         }
+        // Custom geometry on the client. Sampling plots record the core's midpoint.
+        default void cylinder(net.minecraft.world.phys.Vec3 start,net.minecraft.world.phys.Vec3 end,double radius,boolean portal){
+            var mid=start.lerp(end,.5);
+            block(mid.x,mid.y,mid.z,radius,0,portal?0x42106b:0x05020c);
+        }
+        default void conduit(net.minecraft.world.phys.Vec3 start,net.minecraft.world.phys.Vec3 end,
+                             double radius,RiftGeometry.Surface surface,double time){
+            var mid=start.lerp(end,.5);
+            block(mid.x,mid.y,mid.z,radius,time,surface.color);
+        }
         default void beginStroke(){}
         default void endStroke(boolean closed){}
         void block(double x,double y,double z,double size,double roll,int rgb);

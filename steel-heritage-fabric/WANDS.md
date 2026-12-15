@@ -104,7 +104,9 @@ For example, a Unique Phoenix (4), Legendary Air (2), cherry wood (0), Power (1)
 
 ## Channel
 
-Add an **End Rod** to a modifier socket. Hold right-click or the wand key (default **V**) to send a continuous beam along your aim. Release to stop. Each element gives the beam its own color and motion. With two elements the strands twist together. Blocks and targets stop the beam unless a modifier redirects it.
+Add an **End Rod** to a modifier socket. Hold right-click or the wand key (default **V**) to send a continuous beam along your aim. Release to stop. Each element gives the beam its own color and motion. Each of the 66 distinct element pairs has its own combination effect. Fire with Water or Ice produces white steam. Water droplets travel toward the target, and lightning arcs connect moving drops. Fire with Light launches individual suns that keep flying after release until contact or maximum range.
+
+Reach adds 12 blocks per Common arrow to the standard 24-block beam, from any modifier socket. Gunpowder increases beam width, hit detection and compatible impact areas. Excavation mines the block under the beam on each pulse within range. A bounce applies contact effects and spends only the remaining range. Blocks and targets stop the beam unless a modifier redirects it.
 
 The server checks aim and mana five times per second. Each pulse costs one fifth of the normal cost rounded up, with a minimum of three mana. A basic single-element Channel wand costs four mana per pulse. Holding at zero mana resumes when enough has regenerated. Crouching casts a single local burst. Familiar and timed trigger bindings keep their normal activation and recovery.
 

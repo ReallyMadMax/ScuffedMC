@@ -511,7 +511,7 @@ impl Wands {
         } else {
             Vec::new()
         };
-        self.effects.terrain.apply(p, &w, s, at, dir.travel, now);
+        self.effects.terrain.apply(p, &w, s, at, dir, now);
         s.impact(p, &w, at, strength, dir, direct);
         if s.has(Ward) {
             let until = now + s.buff_ticks(Ward, super::impact::BUFF_TICKS) as u64;
@@ -761,6 +761,7 @@ impl Wands {
                         super::ImpactDirection {
                             travel: DVec3::Y,
                             face: *face,
+                            beam: None,
                         },
                         0.4,
                         None,

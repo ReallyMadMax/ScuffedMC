@@ -290,7 +290,7 @@ index a432aa15d..8137f952e 100644
      }
  }
 diff --git a/steel-core/src/heritage/powers/wand/mod.rs b/steel-core/src/heritage/powers/wand/mod.rs
-index 665db0aff..8002a1ce0 100644
+index 665db0aff..3c20a09f1 100644
 --- a/steel-core/src/heritage/powers/wand/mod.rs
 +++ b/steel-core/src/heritage/powers/wand/mod.rs
 @@ -12,8 +12,8 @@ use super::{
@@ -304,7 +304,7 @@ index 665db0aff..8002a1ce0 100644
  
  const SPARK_RANGE: f64 = 5.;
  const SEEK_RADIUS: f64 = 8.;
-@@ -34,11 +34,23 @@ pub(crate) struct Wands {
+@@ -34,11 +34,29 @@ pub(crate) struct Wands {
      flight: SyncMutex<Vec<Bolt>>,
  }
  
@@ -312,11 +312,17 @@ index 665db0aff..8002a1ce0 100644
 +struct ImpactDirection {
 +    travel: DVec3,
 +    face: Option<Direction>,
++    // Segment origin and remaining path length before this beam contact.
++    beam: Option<(DVec3, f64)>,
 +}
 +
 +impl From<DVec3> for ImpactDirection {
 +    fn from(travel: DVec3) -> Self {
-+        Self { travel, face: None }
++        Self {
++            travel,
++            face: None,
++            beam: None,
++        }
 +    }
 +}
 +
@@ -329,7 +335,7 @@ index 665db0aff..8002a1ce0 100644
  }
  
  struct Bolt {
-@@ -94,21 +106,42 @@ impl Wands {
+@@ -94,21 +112,42 @@ impl Wands {
      }
  
      pub(super) fn cast(&self, p: &Arc<Player>, now: u64) {
@@ -372,7 +378,7 @@ index 665db0aff..8002a1ce0 100644
          self.sync(p, now);
          if let Err(error) = result {
              shared::report(p, &error);
-@@ -128,6 +161,9 @@ impl Wands {
+@@ -128,6 +167,9 @@ impl Wands {
          let cast = if self_cast { "selfcast" } else { "cast" };
          spell.fx(&w, cast, eye, aim, 1.);
          if !spell.has(Rune::OnImpact) {
@@ -382,7 +388,27 @@ index 665db0aff..8002a1ce0 100644
              self.movement(p, &spell, aim, now);
          }
          if self_cast {
-@@ -199,9 +235,22 @@ impl Wands {
+@@ -192,16 +234,41 @@ impl Wands {
+             return;
+         }
+         let mut children = Vec::new();
+-        bolts.retain_mut(|bolt| bolt.advance(now, &mut children, self));
++        bolts.retain_mut(|bolt| {
++            if !bolt.is_beam() || bolt.is_sun() {
++                return bolt.advance(now, &mut children, self);
++            }
++            // Each continuation consumes one bounce, pierce or relay. Resolve the
++            // entire pulse this tick so a released beam never keeps travelling.
++            for _ in 0..=bolt.bounces + bolt.pierces + u32::from(bolt.relay) {
++                if !bolt.advance(now, &mut children, self) {
++                    break;
++                }
++            }
++            false
++        });
+         bolts.append(&mut children);
+         self.flight.lock().append(&mut bolts);
+     }
  }
  
  fn spell_targets(w: &World, caster: &Player, at: DVec3, radius: f64) -> Vec<Arc<dyn Entity>> {
@@ -408,7 +434,45 @@ index 665db0aff..8002a1ce0 100644
  }
  
  fn opponents(caster: &Player, target: &Player) -> bool {
-@@ -241,25 +290,36 @@ impl Bolt {
+@@ -215,7 +282,37 @@ fn visible(w: &World, a: DVec3, b: DVec3) -> bool {
+     w.clip(a, b, ClipBlockShape::Collider, ClipFluid::None).miss
+ }
+ 
++// Check section entries, including diagonal crossings, without loading terrain.
++// A long Reach cast may still hit a wall before the first unavailable section.
++fn loaded_beam_length(w: &World, start: DVec3, dir: DVec3, range: f64) -> f64 {
++    let mut distance = 0.;
++    const EPS: f64 = 1e-6;
++    while distance < range {
++        let point = start + dir * (distance + EPS);
++        if !w.is_loaded(BlockPos::from(point)) {
++            return (distance - EPS).max(0.);
++        }
++        let mut next = range;
++        for (v, d) in point.to_array().into_iter().zip(dir.to_array()) {
++            if d != 0. {
++                let edge = (v / 16.).floor() * 16. + if d > 0. { 16. } else { 0. };
++                next = next.min(distance + EPS + (edge - v) / d);
++            }
++        }
++        distance = next;
++    }
++    range
++}
++
+ impl Bolt {
++    fn is_beam(&self) -> bool {
++        self.spell.channels() && matches!(self.stage, Stage::Primary) && self.inherited.is_none()
++    }
++
++    fn is_sun(&self) -> bool {
++        self.is_beam() && self.spell.contains(Element::Fire) && self.spell.contains(Element::Light)
++    }
++
+     fn advance(&mut self, now: u64, children: &mut Vec<Bolt>, book: &Wands) -> bool {
+         let (Some(p), Some(w)) = (self.caster.upgrade(), self.world.upgrade()) else {
+             return false;
+@@ -241,25 +338,52 @@ impl Bolt {
          } else {
              1.
          };
@@ -437,6 +501,7 @@ index 665db0aff..8002a1ce0 100644
 +                    ImpactDirection {
 +                        travel: DVec3::ZERO,
 +                        face,
++                        beam: None,
 +                    },
                  );
              }
@@ -445,14 +510,41 @@ index 665db0aff..8002a1ce0 100644
          let seek = s.bonus(Rune::Homing) + s.wood_bonus(Wood::PaleOak);
 -        let speed = s.speed();
 +        // Sweep the whole beam using the same blockers and target checks as bolts.
-+        let beam = s.channels() && matches!(self.stage, Stage::Primary) && self.inherited.is_none();
-+        let speed = if beam { self.left } else { s.speed() };
-+        let trail = if beam { "beam" } else { "trail" };
++        let beam = self.is_beam();
++        // Solar pulses travel independently after release. Sweep one tick of
++        // their flight, keeping the same collision and range budget as Channel.
++        let sun = self.is_sun();
++        let speed = if sun {
++            s.speed() * 0.64
++        } else if beam {
++            self.left
++        } else {
++            s.speed()
++        };
++        let trail = if sun {
++            "sun"
++        } else if beam {
++            "beam"
++        } else {
++            "trail"
++        };
          let start = self.pos;
          // Fast bolts can cross the entire seek radius in a single tick.
          let seek_range = SEEK_RADIUS * s.factor(Rune::Homing, Rune::Reach);
-@@ -300,7 +360,16 @@ impl Bolt {
-         if !w.is_loaded(BlockPos::containing(end.x, end.y, end.z)) {
+@@ -296,11 +420,26 @@ impl Bolt {
+                 }
+             }
+         }
+-        let end = start + self.dir * speed.min(self.left);
+-        if !w.is_loaded(BlockPos::containing(end.x, end.y, end.z)) {
++        let budget = self.left;
++        let distance = if beam {
++            loaded_beam_length(&w, start, self.dir, speed.min(self.left))
++        } else {
++            speed.min(self.left)
++        };
++        let end = start + self.dir * distance;
++        if distance <= 0. || (!beam && !w.is_loaded(BlockPos::from(end))) {
              return false;
          }
 -        let wall = w.clip(start, end, ClipBlockShape::Collider, ClipFluid::None);
@@ -469,7 +561,22 @@ index 665db0aff..8002a1ce0 100644
          let mut stop = wall.location;
          let mut contact = None;
          // Keep the phase of trail markings continuous across turns and reflections.
-@@ -321,7 +390,7 @@ impl Bolt {
+@@ -308,8 +447,13 @@ impl Bolt {
+             Stage::Spark => SPARK_RANGE * s.factor(Rune::Split, Rune::Reach),
+             _ => s.range(),
+         } - self.left;
++        let hit_radius = if beam {
++            0.18 * (s.radius() / 2.5).clamp(0.5, 8.)
++        } else {
++            0.18
++        };
+         let mut consider = |target: &dyn Entity| {
+-            let bounds = target.bounding_box().inflate(0.18);
++            let bounds = target.bounding_box().inflate(hit_radius);
+             if barrage::crosses(bounds, start, stop) && visible(&w, start, bounds.center()) {
+                 let along = (bounds.center() - start)
+                     .dot(self.dir)
+@@ -321,7 +465,7 @@ impl Bolt {
          for target in &targets {
              consider(target.as_ref());
          }
@@ -478,7 +585,7 @@ index 665db0aff..8002a1ce0 100644
          let mut player_hit = None;
          if !s.has(Rune::Mercy) {
              let mut players = allies(
-@@ -330,13 +399,8 @@ impl Bolt {
+@@ -330,13 +474,8 @@ impl Bolt {
                  speed.min(self.left) + weave::MAX_INTERCEPT_RADIUS + 1.,
              );
              players.retain(|other| opponents(&p, other));
@@ -493,35 +600,61 @@ index 665db0aff..8002a1ce0 100644
                  s.fx(&w, "bounce", at, -self.dir, 1.);
                  return false;
              }
-@@ -346,7 +410,7 @@ impl Bolt {
+@@ -346,7 +485,16 @@ impl Bolt {
          }
          self.left -= start.distance(stop);
          self.pos = stop;
 -        s.fx(&w, "trail", start, stop - start, traveled as f32);
 +        s.fx(&w, trail, start, stop - start, traveled as f32);
++        let impact = ImpactDirection {
++            travel: if sun || contact.is_some() || !wall.miss {
++                self.dir
++            } else {
++                DVec3::ZERO
++            },
++            face: (contact.is_none() && !wall.miss).then_some(wall.direction),
++            beam: beam.then_some((start, budget)),
++        };
          if contact.is_none() && !wall.miss {
              if !wall.world_border_hit && !s.has(Rune::Mercy) {
                  book.effects.terrain.strike(&w, wall.block_pos, s, now);
-@@ -362,11 +426,18 @@ impl Bolt {
-         } else if contact.is_none() && self.left > WALL_GAP {
+@@ -354,19 +502,29 @@ impl Bolt {
+             let normal = wall.direction.offset_vec().as_dvec3();
+             self.pos += normal * WALL_GAP;
+             if self.bounces > 0 && !wall.world_border_hit && self.left > WALL_GAP {
++                if beam {
++                    book.resolve_scaled(&p, s, self.pos, None, impact, now, scale);
++                    self.left -= WALL_GAP;
++                }
+                 self.bounces -= 1;
+                 self.dir -= 2. * self.dir.dot(normal) * normal;
+                 s.fx(&w, "bounce", self.pos, normal, 1.);
+                 return true;
+             }
+-        } else if contact.is_none() && self.left > WALL_GAP {
++        } else if sun && contact.is_none() {
++            if distance + 1e-7 < speed.min(budget) {
++                return false;
++            }
++            if self.left > 1e-7 {
++                return true;
++            }
++        } else if !beam && contact.is_none() && self.left > WALL_GAP {
              return true;
          }
-+        if beam && contact.is_none() && wall.miss {
+-        let hit_dir = if contact.is_some() || !wall.miss {
+-            self.dir
+-        } else {
+-            DVec3::ZERO
+-        };
++        if beam && !sun && contact.is_none() && wall.miss {
 +            return false;
 +        }
-         let hit_dir = if contact.is_some() || !wall.miss {
-             self.dir
-         } else {
-             DVec3::ZERO
-         };
-+        let impact = ImpactDirection {
-+            travel: hit_dir,
-+            face: (contact.is_none() && !wall.miss).then_some(wall.direction),
-+        };
++        let hit_dir = impact.travel;
          let spark = matches!(self.stage, Stage::Spark);
          let mut strength = scale
              * if spark {
-@@ -397,7 +468,7 @@ impl Bolt {
+@@ -397,7 +555,7 @@ impl Bolt {
              target.id()
          });
          if spark {
@@ -530,7 +663,7 @@ index 665db0aff..8002a1ce0 100644
              return false;
          }
          if s.has(Rune::OnImpact) && hit_dir == DVec3::ZERO {
-@@ -406,9 +477,9 @@ impl Bolt {
+@@ -406,9 +564,9 @@ impl Bolt {
          if self.inherited.is_some() {
              // Flight, pierce, relay, split and echo continue normally. Do not re-arm
              // gates, move the owner, edit terrain, or recursively summon a new caster.
@@ -542,7 +675,7 @@ index 665db0aff..8002a1ce0 100644
          }
          if let Some(id) = contact {
              self.visited.push(id);
-@@ -436,14 +507,22 @@ impl Bolt {
+@@ -436,14 +594,22 @@ impl Bolt {
              }
          }
          if s.has(Rune::Split) {
@@ -568,7 +701,7 @@ index 665db0aff..8002a1ce0 100644
          let child = |stage, dir, left| Bolt {
              stage,
              inherited: self.inherited.as_ref().map(Weak::clone),
-@@ -460,7 +539,11 @@ impl Bolt {
+@@ -460,7 +626,11 @@ impl Bolt {
              visited: self.visited.to_vec(),
          };
          if self.spell.has(Rune::Echo) {
@@ -581,8 +714,17 @@ index 665db0aff..8002a1ce0 100644
          }
          if self.spell.has(Rune::Split) {
              for i in 0..3 {
+@@ -515,6 +685,8 @@ impl Spell {
+             if !marks.is_empty() {
+                 text.push_str(&format!(" {strength_or_distance:.3} {marks}"));
+             }
++        } else if phase == "beam" && strength_or_distance > 0. {
++            text.push_str(" 0 continuation");
+         } else if matches!(phase, "cast" | "selfcast" | "burst" | "bounce") {
+             let runes = if self.runes.is_empty() {
+                 String::from("-")
 diff --git a/steel-core/src/heritage/powers/wand/recipe.rs b/steel-core/src/heritage/powers/wand/recipe.rs
-index e6b086889..7a38570fa 100644
+index e6b086889..282ef9d26 100644
 --- a/steel-core/src/heritage/powers/wand/recipe.rs
 +++ b/steel-core/src/heritage/powers/wand/recipe.rs
 @@ -30,6 +30,13 @@ const KEY: &str = "ancestry_wand_v1";
@@ -690,7 +832,7 @@ index e6b086889..7a38570fa 100644
                  Wood::Crimson if self.contains(Element::Fire) => 0.6,
                  Wood::Warped if self.contains(Element::Cosmic) => 0.6,
                  _ => 0.,
-@@ -367,6 +397,9 @@ impl Spell {
+@@ -367,18 +397,39 @@ impl Spell {
              .fold(self.base_radius(), f64::max)
      }
      pub(crate) fn base_radius(&self) -> f64 {
@@ -700,7 +842,37 @@ index e6b086889..7a38570fa 100644
          let focus = if self.has(Rune::Focus) { 0.75 } else { 1. };
          (2.5 + 1.25 * (self.bonus(Rune::Size) + self.wood_bonus(Wood::Mangrove)))
              * (1. + 0.5 * self.bonus(Rune::Bloom))
-@@ -408,6 +441,9 @@ impl Spell {
+             * focus
+     }
+     pub fn range(&self) -> f64 {
++        // A channel has one path, regardless of which socket follows Reach.
++        // Count each arrow once, even beside Swift or Focus.
++        if self.channels() {
++            let reach = self
++                .runes
++                .iter()
++                .enumerate()
++                .filter(|(_, r)| **r == Rune::Reach)
++                .map(|(i, _)| self.modifier_scale(i))
++                .sum::<f64>();
++            return self.beam_range(reach);
++        }
+         (24. + 12. * (self.bonus(Rune::Reach) + self.wood_bonus(Wood::Spruce)))
+             * (1. + 0.5 * self.bonus(Rune::Focus))
+             * f64::from(self.range_factor())
+             * self.factor(Rune::Swift, Rune::Reach)
+             * self.factor(Rune::Focus, Rune::Reach)
+     }
++    fn beam_range(&self, reach: f64) -> f64 {
++        ((24. + 12. * (reach + self.wood_bonus(Wood::Spruce)))
++            * (1. + 0.5 * self.bonus(Rune::Focus))
++            * f64::from(self.range_factor()))
++        .min(super::FX_RADIUS)
++    }
+     pub(super) fn familiar_count(&self) -> usize {
+         let high = self
+             .runes
+@@ -408,6 +459,9 @@ impl Spell {
      }
  
      pub fn recovery(&self) -> u64 {
@@ -710,7 +882,7 @@ index e6b086889..7a38570fa 100644
          const SUMMON_DOWNTIME: u64 = 15 * super::SECOND;
          let cost = 16
              + 6 * self.elements.len() as u64
-@@ -441,6 +477,18 @@ impl Spell {
+@@ -441,6 +495,18 @@ impl Spell {
          let spell: Self = serde_json::from_str(&raw).ok()?;
          spell.valid().then_some(spell)
      }
@@ -729,7 +901,7 @@ index e6b086889..7a38570fa 100644
      fn valid(&self) -> bool {
          (1..=ELEMENTS).contains(&self.elements.len()) && self.runes.len() <= MODIFIERS
      }
-@@ -474,8 +522,16 @@ impl Spell {
+@@ -474,8 +540,16 @@ impl Spell {
              TextComponent::plain(format!("{name} {form}")).color(self.wood_tier.color()),
          );
          let mut lines = vec![
@@ -748,18 +920,22 @@ index e6b086889..7a38570fa 100644
          ];
          if staff {
              lines
-@@ -488,6 +544,10 @@ impl Spell {
+@@ -488,6 +562,14 @@ impl Spell {
          for (index, (r, tier)) in self.runes.iter().zip(self.tiers).enumerate() {
              let scale = self.modifier_scale(index);
              let detail = match r {
 +                Rune::Channel if self.channels() => {
-+                    format!(" · Hold use or wand key · {} mana/pulse", self.mana())
++                    format!(
++                        " · Hold use or wand key · {} mana/pulse · {:.1} blocks",
++                        self.mana(),
++                        self.range()
++                    )
 +                }
 +                Rune::Channel => " · Single activation with familiar or timed trigger".into(),
                  Rune::Surge => format!(" +{:.0}% damage / −25% range", 50. * scale),
                  Rune::Focus => format!(" +{:.0}% range / −25% radius", 50. * scale),
                  Rune::Bloom => format!(" +{:.0}% radius / −25% damage", 50. * scale),
-@@ -577,6 +637,10 @@ pub(crate) fn craft(grid: &[ItemStack]) -> Option<ItemStack> {
+@@ -577,6 +659,10 @@ pub(crate) fn craft(grid: &[ItemStack]) -> Option<ItemStack> {
          return element_rune::inscribe(grid).or_else(|| rarity::inscribe(grid));
      }
      let (spell, used_slots) = resolve(grid)?;
@@ -770,7 +946,7 @@ index e6b086889..7a38570fa 100644
      storage::bind(grid, spell.item(used_slots)?)
  }
  
-@@ -591,8 +655,13 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
+@@ -591,8 +677,13 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
      {
          return None;
      }
@@ -786,7 +962,7 @@ index e6b086889..7a38570fa 100644
      };
      let mut tiers = [Tier::Common; MODIFIERS];
      let mut runes = Vec::new();
-@@ -606,8 +675,7 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
+@@ -606,8 +697,7 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
      let mut elements = Vec::new();
      let mut element_tiers = [Tier::Common; ELEMENTS];
      let mut element_slots = [0; ELEMENTS];
@@ -796,7 +972,7 @@ index e6b086889..7a38570fa 100644
      for stack in [a, b, c].into_iter().filter(|s| !s.is_empty()) {
          let (element, rank) = element_rune::ingredient(stack)?;
          let footprint = rune_slots(stack);
-@@ -623,6 +691,7 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
+@@ -623,6 +713,7 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
          directed: true,
          exponential: true,
          wood,
@@ -876,7 +1052,7 @@ index edc33f199..4bd71047a 100644
 +    assert!(craft(&recovered).is_some());
 +}
 diff --git a/steel-core/src/heritage/powers/wand/recipe/links.rs b/steel-core/src/heritage/powers/wand/recipe/links.rs
-index 2cb9e7302..dd53edc10 100644
+index 2cb9e7302..bd4e3c0ab 100644
 --- a/steel-core/src/heritage/powers/wand/recipe/links.rs
 +++ b/steel-core/src/heritage/powers/wand/recipe/links.rs
 @@ -64,6 +64,9 @@ impl Spell {
@@ -889,7 +1065,7 @@ index 2cb9e7302..dd53edc10 100644
          if self.directed && target > 0 && self.runes[target - 1] == kind {
              self.boost_at(target - 1)
          } else {
-@@ -87,8 +90,22 @@ impl Spell {
+@@ -87,8 +90,26 @@ impl Spell {
          self.unlinked_damage(i) * self.element_factor(i, Power) as f32
      }
  
@@ -909,11 +1085,40 @@ index 2cb9e7302..dd53edc10 100644
 +
      pub(crate) fn element_radius(&self, i: usize) -> f64 {
 -        self.base_radius() * self.element_factor(i, Reach) * self.element_factor(i, Size)
-+        self.base_radius() * self.element_factor(i, Reach)
++        if self.channels() {
++            self.base_radius()
++        } else {
++            self.base_radius() * self.element_factor(i, Reach)
++        }
      }
  
      pub(crate) fn element_ticks(&self, i: usize, base: i32) -> i32 {
-@@ -125,7 +142,11 @@ impl Spell {
+@@ -122,10 +143,36 @@ impl Spell {
+             if kind.boost().is_none() {
+                 continue;
+             }
++            if kind == Reach
++                && self.channels()
++                && let Some(channel) = self.runes.iter().position(|r| *r == Rune::Channel)
++            {
++                let others = self
++                    .runes
++                    .iter()
++                    .enumerate()
++                    .filter(|(j, r)| *j != i && **r == Reach)
++                    .map(|(j, _)| self.modifier_scale(j))
++                    .sum();
++                links.push(Link {
++                    source: i,
++                    target: channel,
++                    from: kind.label(),
++                    to: Rune::Channel.label(),
++                    stat: "Beam range (blocks)",
++                    before: format!("{:.2}", self.beam_range(others)),
++                    after: format!("{:.2}", self.range()),
++                });
++                continue;
++            }
              let j = i + 1;
              let mult = 1. + self.boost_at(i);
              let e = self.left_target();
@@ -926,7 +1131,7 @@ index 2cb9e7302..dd53edc10 100644
              let name = target.map_or_else(|| self.elements[e].label(), Rune::label);
              let scaled = |label, base: f64| (label, base, base * mult);
              let (label, old, new) = match (kind, target) {
-@@ -134,7 +155,12 @@ impl Spell {
+@@ -134,7 +181,12 @@ impl Spell {
                      f64::from(self.unlinked_damage(e)),
                      f64::from(self.element_damage(e)),
                  ),
@@ -940,7 +1145,7 @@ index 2cb9e7302..dd53edc10 100644
                      "Radius (blocks)",
                      self.base_radius(),
                      self.element_radius(e),
-@@ -162,7 +188,9 @@ impl Spell {
+@@ -162,7 +214,9 @@ impl Spell {
                  (Reach, Some(Homing)) => scaled("Seek (blocks)", SEEK_RADIUS),
                  (Reach, Some(Split)) => scaled("Spark travel (blocks)", SPARK_RANGE),
                  (Reach | Size, Some(Magnet)) => {
@@ -951,7 +1156,7 @@ index 2cb9e7302..dd53edc10 100644
                  }
                  (Power, Some(Echo)) => scaled("Repeat strength (%)", 50. * self.modifier_scale(j)),
                  (Power, Some(Split)) => scaled("Spark strength (%)", 30. * self.modifier_scale(j)),
-@@ -185,7 +213,12 @@ impl Spell {
+@@ -185,7 +239,12 @@ impl Spell {
                          && source == kind =>
                  {
                      let new = self.stat_at(j);
@@ -988,7 +1193,7 @@ index 487715187..d7d387c47 100644
              let mut spirit =
                  Spirit::new(&owner, w, &s, Familiar, owner.position(), 0., None).unwrap();
 diff --git a/steel-core/src/heritage/powers/wand/terrain.rs b/steel-core/src/heritage/powers/wand/terrain.rs
-index 7af026e91..6fa0f41c3 100644
+index 7af026e91..2f781c7af 100644
 --- a/steel-core/src/heritage/powers/wand/terrain.rs
 +++ b/steel-core/src/heritage/powers/wand/terrain.rs
 @@ -14,9 +14,9 @@ use steel_registry::{
@@ -1023,7 +1228,25 @@ index 7af026e91..6fa0f41c3 100644
  }
  fn convert(s: &Spell, old: BlockRef) -> Option<BlockRef> {
      use Element::*;
-@@ -180,6 +182,10 @@ impl Terrain {
+@@ -170,16 +172,26 @@ impl Terrain {
+         w: &Arc<World>,
+         s: &Spell,
+         at: DVec3,
+-        dir: DVec3,
++        impact: super::ImpactDirection,
+         now: u64,
+     ) {
+         if !p.get_abilities().may_build {
+             return;
+         }
+-        let center = BlockPos::from(at + dir * 0.05);
++        let dir = impact.travel;
++        let center = match (impact.beam, impact.face) {
++            (Some(_), Some(face)) => {
++                BlockPos::from(at - face.offset_vec().as_dvec3() * (super::WALL_GAP + 0.001))
++            }
++            _ => BlockPos::from(at + dir * 0.05),
++        };
          if !permitted(p, w, center) {
              return;
          }
@@ -1034,7 +1257,7 @@ index 7af026e91..6fa0f41c3 100644
          let mut left = MAX_EDITS;
          let radius = [
              Excavation,
-@@ -219,36 +225,45 @@ impl Terrain {
+@@ -219,36 +231,50 @@ impl Terrain {
                  }
                  let block = state.get_block();
                  let within = |r| s.has(r) && f64::from(d) <= s.stat(r).powi(2);
@@ -1074,6 +1297,11 @@ index 7af026e91..6fa0f41c3 100644
 +                        &sounds::BLOCK_AMETHYST_BLOCK_RESONATE,
 +                    )
                  } else if within(Excavation)
++                    && impact.beam.is_none_or(|(origin, reach)| {
++                        let c = pos.get_center();
++                        let half = DVec3::splat(0.5);
++                        origin.distance_squared(origin.clamp(c - half, c + half)) <= reach * reach
++                    })
                      && (0.0..=5.).contains(&block.config.destroy_time)
                      && (!block.config.requires_correct_tool_for_drops
                          || ItemStack::new(&items::IRON_PICKAXE).is_correct_tool_for_drops(state))
@@ -1091,7 +1319,7 @@ index 7af026e91..6fa0f41c3 100644
                              }
                              if s.has(Magnet) {
                                  stack = p.inventory.lock().add_or_return(stack);
-@@ -257,11 +272,14 @@ impl Terrain {
+@@ -257,11 +283,14 @@ impl Terrain {
                                  w.pop_resource(pos, stack);
                              }
                          },
@@ -1108,7 +1336,7 @@ index 7af026e91..6fa0f41c3 100644
                      left -= 1;
                  }
              }
-@@ -280,11 +298,28 @@ impl Terrain {
+@@ -280,11 +309,28 @@ impl Terrain {
                      && permitted(p, w, entity.block_position())
                  {
                      let mut stack = drop.get_item();
@@ -1139,7 +1367,7 @@ index 7af026e91..6fa0f41c3 100644
          self.construct(p, w, s, (at, dir), now, left, false);
      }
  
-@@ -305,6 +340,20 @@ impl Terrain {
+@@ -305,6 +351,20 @@ impl Terrain {
          escort: bool,
      ) {
          let (at, dir) = placement;
@@ -1160,7 +1388,7 @@ index 7af026e91..6fa0f41c3 100644
          let cover = ((s.has(Wall) || s.has(Dome)) && !s.has(Permanence)).then(|| {
              Arc::new(Cover {
                  elements: s.elements.to_vec(),
-@@ -333,6 +382,10 @@ impl Terrain {
+@@ -333,6 +393,10 @@ impl Terrain {
              let permanent = !light && s.has(Permanence);
              let state = if light {
                  b::LIGHT.default_state()
@@ -1171,7 +1399,7 @@ index 7af026e91..6fa0f41c3 100644
              } else {
                  glass(s.elements[s.left_target()]).default_state()
              };
-@@ -374,16 +427,6 @@ impl Terrain {
+@@ -374,16 +438,6 @@ impl Terrain {
              }
          };
          let origin = BlockPos::from(at - dir * 0.05);
@@ -1188,7 +1416,7 @@ index 7af026e91..6fa0f41c3 100644
          for &r in &s.runes {
              if escort && !matches!(r, Wall | Dome)
                  || !escort && s.has(Familiar) && matches!(r, Wall | Dome)
-@@ -428,8 +471,10 @@ impl Terrain {
+@@ -428,8 +482,10 @@ impl Terrain {
                      }
                  }
                  Staircase => {
@@ -1201,7 +1429,7 @@ index 7af026e91..6fa0f41c3 100644
                  }
                  Platform => {
 diff --git a/steel-core/src/heritage/powers/wand/tests.rs b/steel-core/src/heritage/powers/wand/tests.rs
-index 64fa30e26..e0e2993e7 100644
+index 64fa30e26..f32cfb2ca 100644
 --- a/steel-core/src/heritage/powers/wand/tests.rs
 +++ b/steel-core/src/heritage/powers/wand/tests.rs
 @@ -89,7 +89,7 @@ fn swept_ice_bolt_hits_hostile_and_mercy_only_blesses_players() {
@@ -1408,7 +1636,7 @@ index 64fa30e26..e0e2993e7 100644
  #[test]
  fn staff_owns_two_cells_but_only_one_stack_and_rebinds() {
      use crate::player::player_inventory::PlayerInventory;
-@@ -822,3 +914,340 @@ fn staff_owns_two_cells_but_only_one_stack_and_rebinds() {
+@@ -822,3 +914,468 @@ fn staff_owns_two_cells_but_only_one_stack_and_rebinds() {
  
  mod defense;
  mod stress;
@@ -1749,6 +1977,134 @@ index 64fa30e26..e0e2993e7 100644
 +        assert!(book.flight.lock().is_empty());
 +    }
 +}
++
++#[test]
++fn channel_mines_each_contact_and_spends_one_range_budget() {
++    use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks as b};
++    use steel_utils::types::UpdateFlags;
++    init_vanilla_registry();
++    init_behaviors();
++    init_entities();
++    let fixture = fresh_test_world("channel_mining");
++    let w = &fixture.world;
++    for z in -1..=2 {
++        insert_ready_full_chunk(w, ChunkPos::new(0, z));
++    }
++    let p = TestPlayerBuilder::new(Arc::clone(w), "Miner", next_entity_id()).build();
++    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
++    let _ = p.mark_joined_world();
++    p.teleport_to(DVec3::new(8.5, 64., 8.5)).unwrap();
++    let eye = p.position() + DVec3::Y * p.get_eye_height();
++    let at = |d: f64| BlockPos::from(eye + p.look_angle() * d);
++    let place = |d| w.set_block(at(d), b::STONE.default_state(), UpdateFlags::UPDATE_ALL);
++    let gone = |d| w.get_block_state(at(d)).is_air();
++    let book = Wands::default();
++    let mut input = grid();
++    input[5] = ItemStack::new(&i::END_ROD);
++    input[6] = ItemStack::new(&i::IRON_PICKAXE);
++    let shoot = |input: &[ItemStack; 9], now| {
++        p.inventory.lock().set_selected_item(craft(input).unwrap());
++        book.cast_input(&p, now, true);
++        assert_eq!(book.flight.lock().len(), 1);
++        book.tick(now);
++        assert!(book.flight.lock().is_empty());
++    };
++    for d in [4., 9., 28., 36., 37.] {
++        place(d);
++    }
++    shoot(&input, 1);
++    assert!(gone(4.) && !gone(9.));
++    shoot(&input, 5);
++    assert!(gone(9.) && !gone(28.));
++    shoot(&input, 9);
++    assert!(!gone(28.));
++    input[7] = ItemStack::new(&i::ARROW);
++    shoot(&input, 13);
++    assert!(gone(28.));
++    shoot(&input, 17);
++    assert!(gone(36.) && !gone(37.));
++    input[7] = ItemStack::new(&i::SLIME_BALL);
++    place(5.);
++    place(-6.);
++    shoot(&input, 21);
++    assert!(gone(5.) && gone(-6.));
++    place(10.);
++    place(-9.);
++    shoot(&input, 25);
++    assert!(gone(10.) && !gone(-9.));
++    input[7] = ItemStack::new(&i::ARROW);
++    input[8] = ItemStack::new(&i::ARROW);
++    place(6.);
++    shoot(&input, 29);
++    assert!(gone(6.), "a missing far chunk must not hide nearby walls");
++}
++
++#[test]
++fn channel_reach_and_width_are_independent_of_socket_order() {
++    init_vanilla_registry();
++    for items in [
++        [&i::END_ROD, &i::GUNPOWDER, &i::ARROW],
++        [&i::ARROW, &i::END_ROD, &i::GUNPOWDER],
++        [&i::GUNPOWDER, &i::ARROW, &i::END_ROD],
++    ] {
++        let mut input = grid();
++        for (slot, item) in input[5..].iter_mut().zip(items) {
++            *slot = ItemStack::new(item);
++        }
++        let s = Spell::read(&craft(&input).unwrap()).unwrap();
++        assert_eq!((s.range(), s.radius()), (36., 3.75));
++        let cue = s.visual_cue("beam", DVec3::ZERO, DVec3::Z, 0.);
++        assert!(cue.ends_with(" 3.75"));
++        assert!(
++            s.visual_cue("beam", DVec3::ZERO, DVec3::Z, 4.)
++                .ends_with(" 0 continuation")
++        );
++    }
++}
++
++#[test]
++fn solar_channel_advances_until_contact_or_range() {
++    use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks as b};
++    use steel_utils::types::UpdateFlags;
++    init_vanilla_registry();
++    init_behaviors();
++    init_entities();
++    let fixture = fresh_test_world("solar_channel");
++    let w = &fixture.world;
++    for z in 0..=2 {
++        insert_ready_full_chunk(w, ChunkPos::new(0, z));
++    }
++    let p = TestPlayerBuilder::new(Arc::clone(w), "Solar", next_entity_id()).build();
++    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
++    let _ = p.mark_joined_world();
++    p.teleport_to(DVec3::new(8.5, 64., 8.5)).unwrap();
++    let eye = p.position() + DVec3::Y * p.get_eye_height();
++    let pos = BlockPos::from(eye + p.look_angle() * 6.);
++    w.set_block(pos, b::STONE.default_state(), UpdateFlags::UPDATE_ALL);
++    let mut input = grid();
++    input[1] = ItemStack::new(&i::BLAZE_POWDER);
++    input[2] = ItemStack::new(&i::GLOWSTONE_DUST);
++    input[5] = ItemStack::new(&i::END_ROD);
++    input[6] = ItemStack::new(&i::IRON_PICKAXE);
++    p.inventory.lock().set_selected_item(craft(&input).unwrap());
++    let book = Wands::default();
++    book.cast_input(&p, 1, true);
++    for tick in 1..=6 {
++        book.tick(tick);
++        assert_eq!(book.flight.lock().len(), 1);
++        assert!(!w.get_block_state(pos).is_air());
++    }
++    book.tick(7);
++    assert!(w.get_block_state(pos).is_air());
++    assert!(book.flight.lock().is_empty());
++    book.cast_input(&p, 10, true);
++    for tick in 10..39 {
++        book.tick(tick);
++        assert_eq!(book.flight.lock().len(), 1);
++    }
++    book.tick(39);
++    assert!(book.flight.lock().is_empty());
++}
 diff --git a/steel-core/src/heritage/powers/wand/tests/defense.rs b/steel-core/src/heritage/powers/wand/tests/defense.rs
 index 87a33886b..a3ce0184e 100644
 --- a/steel-core/src/heritage/powers/wand/tests/defense.rs
@@ -1840,7 +2196,7 @@ index 9ef44369d..f17b0f2e0 100644
      for slot in &mut input[5..] {
          *slot = sigil("Rune", "Power", "Unique");
 diff --git a/steel-core/src/heritage/powers/wand/weave.rs b/steel-core/src/heritage/powers/wand/weave.rs
-index cbc90febf..14967598c 100644
+index cbc90febf..e34cfb1d4 100644
 --- a/steel-core/src/heritage/powers/wand/weave.rs
 +++ b/steel-core/src/heritage/powers/wand/weave.rs
 @@ -3,7 +3,7 @@
@@ -1937,13 +2293,7 @@ index cbc90febf..14967598c 100644
          now: u64,
          strength: f32,
      ) {
-@@ -471,12 +511,13 @@ impl Wands {
-         } else {
-             Vec::new()
-         };
--        self.effects.terrain.apply(p, &w, s, at, dir, now);
-+        self.effects.terrain.apply(p, &w, s, at, dir.travel, now);
-         s.impact(p, &w, at, strength, dir, direct);
+@@ -476,7 +516,8 @@ impl Wands {
          if s.has(Ward) {
              let until = now + s.buff_ticks(Ward, super::impact::BUFF_TICKS) as u64;
              for a in allies(&w, at, s.base_radius() + 1.) {
@@ -2038,7 +2388,7 @@ index cbc90febf..14967598c 100644
                      if !w.is_loaded(BlockPos::from(at)) {
                          return false;
                      }
-@@ -714,9 +755,18 @@ impl Wands {
+@@ -714,9 +755,19 @@ impl Wands {
                          } else {
                              SECOND
                          };
@@ -2049,6 +2399,7 @@ index cbc90febf..14967598c 100644
 +                        super::ImpactDirection {
 +                            travel: DVec3::Y,
 +                            face: *face,
++                            beam: None,
 +                        },
 +                        0.4,
 +                        None,
@@ -2059,7 +2410,7 @@ index cbc90febf..14967598c 100644
                              continue;
                          }
                          match *r {
-@@ -735,16 +785,14 @@ impl Wands {
+@@ -735,16 +786,14 @@ impl Wands {
                          }
                      }
                      if *r == Weathercall && !s.has(Mercy) {

@@ -172,13 +172,19 @@ impl Terrain {
         w: &Arc<World>,
         s: &Spell,
         at: DVec3,
-        dir: DVec3,
+        impact: super::ImpactDirection,
         now: u64,
     ) {
         if !p.get_abilities().may_build {
             return;
         }
-        let center = BlockPos::from(at + dir * 0.05);
+        let dir = impact.travel;
+        let center = match (impact.beam, impact.face) {
+            (Some(_), Some(face)) => {
+                BlockPos::from(at - face.offset_vec().as_dvec3() * (super::WALL_GAP + 0.001))
+            }
+            _ => BlockPos::from(at + dir * 0.05),
+        };
         if !permitted(p, w, center) {
             return;
         }
@@ -252,6 +258,11 @@ impl Terrain {
                         &sounds::BLOCK_AMETHYST_BLOCK_RESONATE,
                     )
                 } else if within(Excavation)
+                    && impact.beam.is_none_or(|(origin, reach)| {
+                        let c = pos.get_center();
+                        let half = DVec3::splat(0.5);
+                        origin.distance_squared(origin.clamp(c - half, c + half)) <= reach * reach
+                    })
                     && (0.0..=5.).contains(&block.config.destroy_time)
                     && (!block.config.requires_correct_tool_for_drops
                         || ItemStack::new(&items::IRON_PICKAXE).is_correct_tool_for_drops(state))

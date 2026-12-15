@@ -1251,3 +1251,131 @@ fn channel_requires_binding_pays_each_pulse_and_stops_on_release() {
         assert!(book.flight.lock().is_empty());
     }
 }
+
+#[test]
+fn channel_mines_each_contact_and_spends_one_range_budget() {
+    use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks as b};
+    use steel_utils::types::UpdateFlags;
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("channel_mining");
+    let w = &fixture.world;
+    for z in -1..=2 {
+        insert_ready_full_chunk(w, ChunkPos::new(0, z));
+    }
+    let p = TestPlayerBuilder::new(Arc::clone(w), "Miner", next_entity_id()).build();
+    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
+    let _ = p.mark_joined_world();
+    p.teleport_to(DVec3::new(8.5, 64., 8.5)).unwrap();
+    let eye = p.position() + DVec3::Y * p.get_eye_height();
+    let at = |d: f64| BlockPos::from(eye + p.look_angle() * d);
+    let place = |d| w.set_block(at(d), b::STONE.default_state(), UpdateFlags::UPDATE_ALL);
+    let gone = |d| w.get_block_state(at(d)).is_air();
+    let book = Wands::default();
+    let mut input = grid();
+    input[5] = ItemStack::new(&i::END_ROD);
+    input[6] = ItemStack::new(&i::IRON_PICKAXE);
+    let shoot = |input: &[ItemStack; 9], now| {
+        p.inventory.lock().set_selected_item(craft(input).unwrap());
+        book.cast_input(&p, now, true);
+        assert_eq!(book.flight.lock().len(), 1);
+        book.tick(now);
+        assert!(book.flight.lock().is_empty());
+    };
+    for d in [4., 9., 28., 36., 37.] {
+        place(d);
+    }
+    shoot(&input, 1);
+    assert!(gone(4.) && !gone(9.));
+    shoot(&input, 5);
+    assert!(gone(9.) && !gone(28.));
+    shoot(&input, 9);
+    assert!(!gone(28.));
+    input[7] = ItemStack::new(&i::ARROW);
+    shoot(&input, 13);
+    assert!(gone(28.));
+    shoot(&input, 17);
+    assert!(gone(36.) && !gone(37.));
+    input[7] = ItemStack::new(&i::SLIME_BALL);
+    place(5.);
+    place(-6.);
+    shoot(&input, 21);
+    assert!(gone(5.) && gone(-6.));
+    place(10.);
+    place(-9.);
+    shoot(&input, 25);
+    assert!(gone(10.) && !gone(-9.));
+    input[7] = ItemStack::new(&i::ARROW);
+    input[8] = ItemStack::new(&i::ARROW);
+    place(6.);
+    shoot(&input, 29);
+    assert!(gone(6.), "a missing far chunk must not hide nearby walls");
+}
+
+#[test]
+fn channel_reach_and_width_are_independent_of_socket_order() {
+    init_vanilla_registry();
+    for items in [
+        [&i::END_ROD, &i::GUNPOWDER, &i::ARROW],
+        [&i::ARROW, &i::END_ROD, &i::GUNPOWDER],
+        [&i::GUNPOWDER, &i::ARROW, &i::END_ROD],
+    ] {
+        let mut input = grid();
+        for (slot, item) in input[5..].iter_mut().zip(items) {
+            *slot = ItemStack::new(item);
+        }
+        let s = Spell::read(&craft(&input).unwrap()).unwrap();
+        assert_eq!((s.range(), s.radius()), (36., 3.75));
+        let cue = s.visual_cue("beam", DVec3::ZERO, DVec3::Z, 0.);
+        assert!(cue.ends_with(" 3.75"));
+        assert!(
+            s.visual_cue("beam", DVec3::ZERO, DVec3::Z, 4.)
+                .ends_with(" 0 continuation")
+        );
+    }
+}
+
+#[test]
+fn solar_channel_advances_until_contact_or_range() {
+    use steel_registry::{blocks::block_state_ext::BlockStateExt, vanilla_blocks as b};
+    use steel_utils::types::UpdateFlags;
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("solar_channel");
+    let w = &fixture.world;
+    for z in 0..=2 {
+        insert_ready_full_chunk(w, ChunkPos::new(0, z));
+    }
+    let p = TestPlayerBuilder::new(Arc::clone(w), "Solar", next_entity_id()).build();
+    assert!(w.add_player(Arc::clone(&p), ResetReason::InitialJoin));
+    let _ = p.mark_joined_world();
+    p.teleport_to(DVec3::new(8.5, 64., 8.5)).unwrap();
+    let eye = p.position() + DVec3::Y * p.get_eye_height();
+    let pos = BlockPos::from(eye + p.look_angle() * 6.);
+    w.set_block(pos, b::STONE.default_state(), UpdateFlags::UPDATE_ALL);
+    let mut input = grid();
+    input[1] = ItemStack::new(&i::BLAZE_POWDER);
+    input[2] = ItemStack::new(&i::GLOWSTONE_DUST);
+    input[5] = ItemStack::new(&i::END_ROD);
+    input[6] = ItemStack::new(&i::IRON_PICKAXE);
+    p.inventory.lock().set_selected_item(craft(&input).unwrap());
+    let book = Wands::default();
+    book.cast_input(&p, 1, true);
+    for tick in 1..=6 {
+        book.tick(tick);
+        assert_eq!(book.flight.lock().len(), 1);
+        assert!(!w.get_block_state(pos).is_air());
+    }
+    book.tick(7);
+    assert!(w.get_block_state(pos).is_air());
+    assert!(book.flight.lock().is_empty());
+    book.cast_input(&p, 10, true);
+    for tick in 10..39 {
+        book.tick(tick);
+        assert_eq!(book.flight.lock().len(), 1);
+    }
+    book.tick(39);
+    assert!(book.flight.lock().is_empty());
+}

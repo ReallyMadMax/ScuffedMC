@@ -60,7 +60,7 @@ final class WandLinks {
             } else row=rows[k];
             if(row==null || row.from==null || row.to==null || row.stat==null || row.before==null || row.after==null)continue;
             int i=row.source,j=row.target;
-            if(i<0 || j<=i || j>=count || ids[i]<6)continue;
+            if(i<0 || i>=count || j<0 || j==i || j>=count || ids[i]<6)continue;
             var a=sockets.node(ids[i]);
             var b=sockets.node(ids[j]);
             if(a==null || b==null || sockets.moving(ids[i]) || sockets.moving(ids[j]))continue;

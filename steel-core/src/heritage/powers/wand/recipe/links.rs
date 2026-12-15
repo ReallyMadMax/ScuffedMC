@@ -105,7 +105,11 @@ impl Spell {
     }
 
     pub(crate) fn element_radius(&self, i: usize) -> f64 {
-        self.base_radius() * self.element_factor(i, Reach)
+        if self.channels() {
+            self.base_radius()
+        } else {
+            self.base_radius() * self.element_factor(i, Reach)
+        }
     }
 
     pub(crate) fn element_ticks(&self, i: usize, base: i32) -> i32 {
@@ -137,6 +141,28 @@ impl Spell {
         let mut links = Vec::new();
         for (i, &kind) in self.runes.iter().enumerate() {
             if kind.boost().is_none() {
+                continue;
+            }
+            if kind == Reach
+                && self.channels()
+                && let Some(channel) = self.runes.iter().position(|r| *r == Rune::Channel)
+            {
+                let others = self
+                    .runes
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, r)| *j != i && **r == Reach)
+                    .map(|(j, _)| self.modifier_scale(j))
+                    .sum();
+                links.push(Link {
+                    source: i,
+                    target: channel,
+                    from: kind.label(),
+                    to: Rune::Channel.label(),
+                    stat: "Beam range (blocks)",
+                    before: format!("{:.2}", self.beam_range(others)),
+                    after: format!("{:.2}", self.range()),
+                });
                 continue;
             }
             let j = i + 1;

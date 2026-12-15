@@ -36,6 +36,10 @@ public final class ElementFusionCheck {
             hash=hash*31+shape.ordinal()+Double.doubleToLongBits(tilt);
             hash=hash*31+Double.doubleToLongBits(angle);
         }
+        @Override public void conduit(net.minecraft.world.phys.Vec3 start,net.minecraft.world.phys.Vec3 end,double radius,RiftGeometry.Surface surface,double time){
+            ElementMotion.Plot.super.conduit(start,end,radius,surface,time);
+            hash=hash*31+surface.ordinal()+Double.doubleToLongBits(time);
+        }
         public void block(double x,double y,double z,double size,double angle,int rgb){
             if(!Double.isFinite(x+y+z+size+angle)||size<0||++count>620)throw new AssertionError();
             hash=hash*31+Double.doubleToLongBits(x+2*y+3*z+size);
