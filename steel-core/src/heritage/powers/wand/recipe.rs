@@ -674,8 +674,10 @@ impl Spell {
 }
 
 pub(crate) fn craft(grid: &[ItemStack]) -> Option<ItemStack> {
-    if !grid.get(4)?.is(&i::STICK) {
-        return element_rune::inscribe(grid).or_else(|| rarity::inscribe(grid));
+    if !grid.get(4)?.is(&i::STICK)
+        && let Some(sigil) = element_rune::inscribe(grid).or_else(|| rarity::inscribe(grid))
+    {
+        return Some(sigil);
     }
     let (spell, used_slots) = resolve(grid)?;
     // resolve also validates legacy contents for unpacking, which must stay lossless.
@@ -686,20 +688,28 @@ pub(crate) fn craft(grid: &[ItemStack]) -> Option<ItemStack> {
 }
 
 fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
-    let [a, b, c, plank, stick, d, e, f, g] = grid else {
+    let [a, b, c, legacy_wood, handle, d, e, f, g] = grid else {
         return None;
     };
-    if !stick.is(&i::STICK)
-        || stick
-            .get(CUSTOM_DATA)
-            .is_some_and(|data| data.as_compound().string(KEY).is_some())
+    if handle
+        .get(CUSTOM_DATA)
+        .is_some_and(|data| data.as_compound().string(KEY).is_some())
     {
         return None;
     }
-    let (wood, wood_tier) = if plank.is_empty() {
+    // Existing bindings own both a stick and a separate wood item. Keep
+    // those slots intact on unpack so edits never discard an ingredient.
+    let material = if handle.is(&i::STICK) {
+        legacy_wood
+    } else if !handle.is_empty() && legacy_wood.is_empty() {
+        handle
+    } else {
+        return None;
+    };
+    let (wood, wood_tier) = if material.is_empty() {
         (Wood::Oak, Tier::Common)
     } else {
-        let (Material::Wood(wood), tier) = Material::read(plank)? else {
+        let (Material::Wood(wood), tier) = Material::read(material)? else {
             return None;
         };
         (wood, tier)
@@ -732,7 +742,7 @@ fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
         directed: true,
         exponential: true,
         wood,
-        plain: plank.is_empty(),
+        plain: material.is_empty(),
         wood_tier,
         tiers,
         runes,

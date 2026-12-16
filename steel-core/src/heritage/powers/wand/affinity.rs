@@ -4,6 +4,8 @@ use super::{Element, Rune, Spell};
 use Element::*;
 
 pub(super) const MAJOR: i32 = 30;
+const DOUBLE: i32 = 2;
+pub(super) const MAX_EDGE_PERCENT: i32 = MAJOR * DOUBLE;
 const MINOR: i32 = 15;
 pub(super) const SIGNATURE: u32 = 15;
 
@@ -47,19 +49,37 @@ impl Element {
 }
 
 impl Spell {
-    // Every occupied socket gets one vote. Sum in integer percent before
-    // dividing so opposing matchups cancel exactly, including repeated stones.
     pub(super) fn edge(&self, defense: &[Element]) -> f64 {
+        self.matchup_edge(defense, Element::matchup)
+    }
+
+    pub(super) fn matchup_edge(
+        &self,
+        defense: &[Element],
+        matchup: impl Fn(Element, Element) -> i32,
+    ) -> f64 {
         let pairs = self.elements.len() * defense.len();
         if pairs == 0 {
             return 0.;
         }
-        let net: i32 = self
-            .elements
-            .iter()
-            .flat_map(|&a| defense.iter().map(move |&b| a.matchup(b)))
-            .sum();
+        let mut net = 0;
+        for &attack in &self.elements {
+            for &target in defense {
+                net += matchup(attack, target);
+            }
+        }
+        net *= self.affinity_multiplier(defense);
         f64::from(net) / (100. * pairs as f64)
+    }
+
+    // A doubled wand intensifies both sides of the matchup, once per duel.
+    pub(super) fn affinity_multiplier(&self, defense: &[Element]) -> i32 {
+        let doubled = |slots: &[Element]| matches!(slots, [a, b] if a == b);
+        if doubled(&self.elements) || doubled(defense) {
+            DOUBLE
+        } else {
+            1
+        }
     }
 
     pub(super) fn signature(&self, rune: Rune) -> Option<Element> {

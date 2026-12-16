@@ -6,10 +6,13 @@ import java.util.Arrays;
 final class SocketLayout {
     static final int CAPACITY=8, PITCH=18;
     private static final int HALF=CAPACITY/2, CENTER_Y=67;
-    private static final int[] INPUTS={1,2,3,6,7,8,9};
+    private static final int[] INPUTS={1,2,3,4,6,7,8,9};
     private final int[] order=INPUTS.clone();
     private final int[] costs=new int[10];
-    private final int[] bank={0,-1,-1,-1,0,0,1,1,1,1};
+    private final int[] bank={0,-1,-1,-1,-1,0,1,1,1,1};
+    // Old wands stored an extra wood item beside the stick. It must remain
+    // retrievable even if large runes fill both banks.
+    static final int LEGACY_WOOD=-1;
     private int pinned;
     private final Node[] nodes=new Node[10];
     private static final int MOVE_MS=390, COLLAPSE_MS=300;
@@ -109,11 +112,11 @@ final class SocketLayout {
         return changed;
     }
 
-    // The seven recipe slots are typed, but the visible sockets are not.
+    // The recipe slots are typed, but the visible sockets are not.
     // Exchange empty slot identities before the item enters the menu so its
     // animation starts exactly where the player dropped it.
     void place(int id,int target){
-        if(id==4 || id==5 || target==4 || target==5)return;
+        if(id==5 || target==5 || costs[id]==LEGACY_WOOD || costs[target]==LEGACY_WOOD)return;
         if(target!=id){
             exchange(id,target);
             for(Node[] layer:new Node[][]{nodes,goal,from,departing}){
@@ -151,21 +154,24 @@ final class SocketLayout {
 
     private void layout(){
         Arrays.fill(nodes,null);
-        nodes[4]=new Node(4,123,34,22,22);
+        if(costs[4]==LEGACY_WOOD){
+            nodes[4]=new Node(4,123,34,22,22);
+            bank[4]=0;
+        }
         used=0;
-        for(int id:INPUTS)used+=costs[id];
+        for(int id:INPUTS)used+=Math.max(0,costs[id]);
         if(used>CAPACITY){
             // Show every ingredient of an over-budget vanilla recipe for retrieval.
-            for(int id:INPUTS)bank[id]=costs[id]==0?0:id<4?-1:1;
+            for(int id:INPUTS)bank[id]=costs[id]<=0?0:id<4?-1:1;
         }else{
-            // At most 128 partitions. Keep the requested side, then minimize
+            // At most 256 partitions. Keep the requested side, then minimize
             // movement of already seated items when a large rune needs space.
             int best=Integer.MAX_VALUE,chosen=0;
             for(int mask=0;mask<(1<<order.length);mask++){
                 int left=0,right=0,score=0;
                 for(int i=0;i<order.length;i++){
                     int id=order[i];
-                    if(costs[id]==0)continue;
+                    if(costs[id]<=0)continue;
                     int side=(mask&(1<<i))==0?-1:1;
                     if(side<0)left+=costs[id];else right+=costs[id];
                     if(bank[id]!=side)score+=id==pinned?100:1;
@@ -178,7 +184,7 @@ final class SocketLayout {
             int left=HALF,right=HALF;
             for(int i=0;i<order.length;i++){
                 int id=order[i];
-                if(costs[id]==0)continue;
+                if(costs[id]<=0)continue;
                 bank[id]=(chosen&(1<<i))==0?-1:1;
                 if(bank[id]<0)left-=costs[id];else right-=costs[id];
             }
@@ -187,7 +193,7 @@ final class SocketLayout {
                 else if(bank[id]>0 && right>0)right--;
                 else bank[id]=0;
             }
-            for(int id:order)if(bank[id]==0){
+            for(int id:order)if(bank[id]==0 && costs[id]==0){
                 if(left>right){bank[id]=-1;left--;}
                 else if(right>0){bank[id]=1;right--;}
             }
@@ -262,7 +268,7 @@ final class SocketLayout {
     /** Dragging changes the order around the arc without moving any items. */
     boolean drag(int id,double x,double y){
         Node source=nodes[id];
-        if(id==4 || source==null)return false;
+        if(costs[id]==LEGACY_WOOD || source==null)return false;
         int from=-1,to=-1;
         double best=Double.POSITIVE_INFINITY;
         for(int i=0;i<order.length;i++){

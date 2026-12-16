@@ -20,7 +20,7 @@ const MAX_REPEATS: u8 = 3;
 const CRITICAL: f32 = 0.25;
 const INTERCEPT_RADIUS: f64 = 3.;
 pub(super) const MAX_INTERCEPT_RADIUS: f64 =
-    INTERCEPT_RADIUS * (1. + super::affinity::MAJOR as f64 / 100.);
+    INTERCEPT_RADIUS * (1. + super::affinity::MAX_EDGE_PERCENT as f64 / 100.);
 const MAX_IMPULSE: f64 = 3.8;
 
 #[derive(Default)]

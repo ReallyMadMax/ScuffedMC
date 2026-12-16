@@ -16,7 +16,7 @@ public final class SocketLayoutCheck {
             for(int i=1;i<=9;i++){
                 if(i==5)continue;
                 if(i<=3){costs[i]=new int[]{0,1,2,4}[bits&3];bits>>=2;}
-                else{costs[i]=bits&1;bits>>=1;}
+                else{costs[i]=(i==4?-1:1)*(bits&1);bits>>=1;}
             }
             board.update(costs);
             check(board,costs);
@@ -31,7 +31,7 @@ public final class SocketLayoutCheck {
         System.out.println("2048 ingredient combinations and drag reorders passed");
     }
     static void checkFreePlacement(){
-        for(int item:new int[]{1,2,3,6,7,8,9})for(int target:new int[]{1,2,3,6,7,8,9}){
+        for(int item:new int[]{1,2,3,6,7,8,9})for(int target:new int[]{1,2,3,4,6,7,8,9}){
             for(int size:new int[]{1,2,4}){
                 if(item>=6 && size>1)continue;
                 var grid=new SocketLayout();
@@ -57,7 +57,8 @@ public final class SocketLayoutCheck {
         SocketLayout board=new SocketLayout();
         int[] costs=new int[10];
         costs[1]=4;
-        costs[4]=costs[7]=costs[9]=1;
+        costs[4]=SocketLayout.LEGACY_WOOD;
+        costs[7]=costs[9]=1;
         board.animate(costs,0);
         var end=board.node(9);
         if(!board.drag(7,end.x(),end.y()))throw new AssertionError("Drag failed");
@@ -74,7 +75,7 @@ public final class SocketLayoutCheck {
     static void checkPhoenix(int occupied,int id,int wood){
         SocketLayout grid=new SocketLayout();
         int[] costs=new int[10];
-        costs[4]=wood;
+        costs[4]=wood==0?0:SocketLayout.LEGACY_WOOD;
         for(int i=6;i<=9;i++)costs[i]=(occupied>>(i-6))&1;
         grid.animate(costs,0);
         grid.drag(6,222,102);
@@ -105,7 +106,7 @@ public final class SocketLayoutCheck {
                 if(costs[i]!=0)throw new AssertionError("Lost item "+i);
                 continue;
             }
-            if(i!=4 && costs[i]==0)empty++;
+            if(costs[i]==0)empty++;
             if(i!=4 && n.x()<156)left++;
             if(costs[i]==4)unique++;
             if(n.left()<20||n.left()+n.width()>292||n.top()<19||n.top()+n.height()>117)
@@ -116,8 +117,9 @@ public final class SocketLayoutCheck {
         }
         int used=0, occupied=0;
         for(int i:new int[]{1,2,3,6,7,8,9})if(costs[i]>0){used+=costs[i];occupied++;}
-        if(grid.used()!=used || grid.node(4)==null || grid.node(4).x()!=123)throw new AssertionError("Wood must be independent");
-        if(empty!=Math.min(7-occupied,Math.max(0,8-grid.used())))throw new AssertionError("Incorrect open socket count");
+        boolean legacy=costs[4]==SocketLayout.LEGACY_WOOD;
+        if(grid.used()!=used || legacy && (grid.node(4)==null || grid.node(4).x()!=123))throw new AssertionError("Wood must be independent");
+        if(empty!=Math.min((legacy?7:8)-occupied,Math.max(0,8-grid.used())))throw new AssertionError("Incorrect open socket count");
         if(unique>0 && used<=8){
             for(int i=1;i<=3;i++)if(costs[i]==4){
                 var n=grid.node(i);

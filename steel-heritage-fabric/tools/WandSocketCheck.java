@@ -7,7 +7,7 @@ public final class WandSocketCheck {
     private static void checkCharms(){
         var motifs=java.util.Arrays.stream(WandSocket.values())
             .filter(s->s.charmTexture()!=null).toList();
-        if(motifs.size()!=15)throw new AssertionError("Missing illustrated modifier");
+        if(motifs.size()!=16 || !motifs.contains(WandSocket.Lingering))throw new AssertionError("Missing illustrated modifier");
         var upgraded=new java.util.BitSet();
         upgraded.set(0,4);
         for(var a:motifs)for(var b:motifs)for(var c:motifs)for(var d:motifs){
@@ -36,7 +36,7 @@ public final class WandSocketCheck {
             }
             if(seen!=15)throw new AssertionError("Duplicate face");
         }
-        System.out.println("50,625 illustrated four-slot layouts passed");
+        System.out.println("65,536 illustrated four-slot layouts passed");
     }
 
     public static void main(String[] args){

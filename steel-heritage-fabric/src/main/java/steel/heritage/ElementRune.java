@@ -83,6 +83,10 @@ public record ElementRune(int x,int y,int w,int h,int columns,int rows) {
         }catch(IOException ex){throw new UncheckedIOException(ex);}
     }
 
+    static ElementRune common(WandEffects.Tone tone){
+        return SPRITES.get("common/"+tone.name().toLowerCase(Locale.ROOT));
+    }
+
     public static ElementRune read(ItemStack item){
         if(!item.is(Items.PAPER)||item.getCount()!=1||item.getMaxStackSize()!=1)return null;
         var data=item.get(DataComponents.CUSTOM_DATA);

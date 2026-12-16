@@ -16,24 +16,24 @@ Place the bench with the gold wand facing you. Use it to open **Wandcraft** dire
 
 ## Wandcraft screen
 
-Use the bench, or open a regular crafting table and choose **Wandcraft** above the grid. Place a stick in the center. Place ingredients in any empty side socket. The table routes elements, wood and modifiers to the correct recipe positions. Hover over the result for costs and stats. **Preview** shows the binding animation without consuming ingredients. **Combine** picks up the finished item. Place it in your inventory. The Wand Crafting Bench only accepts Ancestry recipes. Use a regular crafting table for ordinary recipes.
+Use the bench, or open a regular crafting table and choose **Wandcraft** above the grid. Choose one center handle. Use a stick for a plain wand, or use planks or a wood sigil directly for a specific wood. Put elements and modifiers in any open side socket. Hover over the result for costs and stats. **Preview** shows the binding animation without consuming ingredients. **Combine** picks up the finished item. Place it in your inventory. The Wand Crafting Bench only accepts Ancestry recipes. Use a regular crafting table for ordinary recipes.
 
 **Reading the wand** — Hover over a [finished wand](clips/wand-hover-mixed.png) or the [bench result](clips/wand-hover-bench.png). Two columns show the actual ingredients, with each element’s rank first, such as **Mythic · Fire**. Read across each row. The eight segments below the ingredients show the slots used. A high-tier element may fill multiple segments. The wood, modifier effects, mana cost, damage, radius, range and recovery follow.
 
-**Editing a wand** — Place a finished wand in the center of an empty crafting table, or shift-click it from your inventory in Wandcraft. The server moves its original stick, wood, elements and modifiers into their saved slots. Take out, swap or reorder ingredients freely. Close the table to return the finished wand or staff automatically. A valid edit uses one of each ingredient and returns any extras. An unchanged item keeps its name and mana. To take it apart, remove the center stick before closing. Incomplete recipes return loose ingredients. New recipes still need **Combine**. Both the bench and a regular crafting table can open a wand.
+**Editing a wand** — Place a finished wand in the center of an empty crafting table, or shift-click it from your inventory in Wandcraft. The server moves its original handle, elements and modifiers into their saved slots. Take out, swap or reorder ingredients freely. Close the table to return the finished wand or staff automatically. A valid edit uses one of each ingredient and returns any extras. An unchanged item keeps its name and mana. To take it apart, remove the center handle before closing. Older recipes with both wood and a stick return both ingredients. Incomplete recipes return loose ingredients. New recipes still need **Combine**. Both the bench and a regular crafting table can open a wand.
 
-The raised tiles ripple under the sockets. Each element animates its path into the central dial. For example, blaze powder sets the channel on fire, feathers send translucent gusts and spider eyes release green fumes. Wood and modifiers send colored pulses. Upgraded sigils use their tier colors. Only elements color the crystal. Each occupied element slot contributes one share of the blend. A four-slot Fire rune and two-slot Air rune give two parts Fire to one part Air. The wand floats above the dial at up to three times its original size, scaled to fit the screen. Preview and Combine lift the tiles as the rings collapse and the dial releases a wave. Click to dismiss.
+The raised tiles ripple under the sockets. Each element animates its path into the central dial. For example, blaze powder sets the channel on fire, feathers send translucent gusts and spider eyes release green fumes. Modifiers send colored pulses. Upgraded sigils use their tier colors. Only elements color the crystal. Each occupied element slot contributes one share of the blend. A four-slot Fire rune and two-slot Air rune give two parts Fire to one part Air. The wand floats above the dial at up to three times its original size, scaled to fit the screen. Preview and Combine lift the tiles as the rings collapse and the dial releases a wave. Click to dismiss.
 
 Place an element or modifier in any open socket on either arc. Drag a socket with an empty cursor to swap positions, including across the bench. Click without moving to pick up its contents. Drag a rune straight from the inventory or pick it up and click an empty socket. A mint outline means it fits. Red means the placement is unavailable.
 
-Each side has four slots of capacity. The connections spread 32 degrees apart and recenter when the count changes. A Phoenix takes the whole side you choose. Large runes can move neighboring ingredients to the other side to make room. Its single frame shows the same 2×2 artwork as the inventory. The other four points can hold modifiers or additional elements within the recipe limits. Optional wood has its own socket. Removing a rune restores the available sockets. Reopening Wandcraft resets cosmetic positions. The recipe keeps the order of occupied modifiers and elements.
+Each side has four slots of capacity. The connections spread 32 degrees apart and recenter when the count changes. A Phoenix takes the whole side you choose. Large runes can move neighboring ingredients to the other side to make room. Its single frame shows the same 2×2 artwork as the inventory. The other four points can hold modifiers or additional elements within the recipe limits. Removing a rune restores the available sockets. Reopening Wandcraft resets cosmetic positions. The recipe keeps the order of occupied modifiers and elements.
 
 The normal crafting view still accepts the same recipes. Use that view for making upgrade sigils.
 
 | Top left | Top center | Top right |
 |---|---|---|
 | Element | Element | Element |
-| Optional wood planks | Stick | Modifier |
+| Empty | Stick, planks or wood sigil | Modifier |
 | Modifier | Modifier | Modifier |
 
 Use **one or two elements** and zero to four modifiers. Divine must be the only element, including on older wands. It still accepts modifiers. Repeats of other elements count toward the two-element limit. To use a legacy three-element wand or staff, reopen it in the bench and remove one element. Empty slots can be anywhere in their group. Hover over the result to preview the spell. Taking it spends one item from each occupied slot. The wand holds those exact items, including their ranks and custom names. The wand stores one spell and can be traded. Recovery is shared across your wands.
@@ -56,7 +56,7 @@ Dark oak, mangrove, crimson and warped bases bind as staffs at every wood rank. 
 
 A staff occupies two neighboring slots in the same inventory or hotbar row. Put it in the left cell with space to its right. Either number key equips it. With a staff on 3–4 the wheel moves between 2, the staff and 5. Slots 8–9 wrap to 1. The right cell points to the same stack, so picking up or dropping a staff moves it exactly once.
 
-The lower tray in Wandcraft expands for a staff. Take the result from either side. To edit it, put it back into either half of the empty tray or the center socket. The staff still uses one stick and the same eight-slot spell budget. Previously crafted wands keep their original shape and inventory size until rebound. Install the matching Steel server and Ancestry client together.
+The lower tray in Wandcraft expands for a staff. Take the result from either side. To edit it, put it back into either half of the empty tray or the center socket. Use the staff wood directly in the center. Staffs have the same eight-slot spell budget. Previously crafted wands keep their original shape and inventory size until rebound. Install the matching Steel server and Ancestry client together.
 
 ## Wand models
 
@@ -98,7 +98,7 @@ Each socket carries its own animated mark. Click **Preview** to watch the modifi
 
 ## Wand capacity
 
-Elements and modifiers share an eight-point budget. The center stick and optional wood cost nothing. Each modifier costs one point. Raw elements and Common through Epic element runes use one slot each. Legendary, Mythic and Divine runes use two. Unique runes use four. Counts are per ingredient, regardless of stack size.
+Elements and modifiers share an eight-point budget. The center handle costs nothing. Each modifier costs one point. Raw elements and Common through Epic element runes use one slot each. Legendary, Mythic and Divine runes use two. Unique runes use four. Counts are per ingredient, regardless of stack size.
 
 For example, a Unique Phoenix (4), Legendary Air (2), cherry wood (0), Power (1) and Bounce (1) fill all eight slots. The meter above the inventory previews your total while you hover with an item. Wandcraft rejects over-budget drops. If the normal crafting view already contains an over-budget recipe, remove an item to get back within the limit.
 
@@ -178,11 +178,11 @@ The multiplier applies to scalable bonuses such as extra range, healing and dama
 
 ## Try these first
 
-**Stormglass** uses prismarine crystals, a copper ingot and an amethyst shard across the top. Put mangrove planks, a stick and a target block in the middle. Finish with gunpowder, nether quartz and a slimeball. Two seeking bolts pull enemies inward and discharge through a wide area. [Watch from another player's view](clips/testing-ancestry-storm-wand.mp4).
+**Stormglass** uses prismarine crystals and a copper ingot across the top. Put mangrove planks in the center and a target block to the right. Finish with gunpowder, nether quartz and a slimeball. Two seeking bolts pull enemies inward and discharge through a wide area. [Watch from another player's view](clips/testing-ancestry-storm-wand.mp4).
 
-**Miner’s dawn** uses a gold ingot and glowstone dust on top. Put cherry planks, a stick and honeycomb in the middle. Finish with a shield, milk bucket and bone meal. Crouch and cast to heal nearby players, clear harmful effects and grant absorption, night vision and mining haste. The full milk bucket stays inside the wand until you remove it at the table.
+**Miner’s dawn** uses a gold ingot on top. Put cherry planks in the center and honeycomb to the right. Finish with a shield, milk bucket and bone meal. Crouch and cast to heal nearby players, clear harmful effects and grant absorption, night vision and mining haste. The full milk bucket stays inside the wand until you remove it at the table.
 
-**Steam veil** uses blaze powder and prismarine crystals with bamboo planks and a stick. Bounce the spell off a wall to blind hostiles around a corner. Players within the burst gain fire resistance and water breathing.
+**Steam veil** uses blaze powder and prismarine crystals with bamboo planks in the center. Bounce the spell off a wall to blind hostiles around a corner. Players within the burst gain fire resistance and water breathing.
 
 **Meteor shower** combines Lightning and Cosmic on cherry wood. Add Surge, Scatter, Starburst and Aftershock. Three projectiles spread out, each releases three sparks and each original landing bursts again.
 
@@ -220,15 +220,17 @@ Each client picks a visual seed per impact. Repeated casts vary in shape, layout
 
 ## Elemental affinities
 
+Click **?** between **Combine** and **Preview** in Wandcraft. With two elements in the grid, both runes are outlined in gold. The chart averages different elements against each defense. Matching elements show one gold rune and an x2 label, with twice the usual bonuses and penalties. Equal and opposite bonuses cancel. Hover over any rune to see the exact combined percentage, including neutral results. With one or no elements, the wheel starts on the equipped element or Fire. Hover to preview another element or click to keep it selected. The percentages show how much more or less damage that element deals against the listed defenses. Divine sits in the center and always has a neutral matchup. Click **Back** or press Escape to return to the same recipe.
+
 [Interactive affinity wheel](clips/affinity-wheel.html) · [Star chart](clips/affinity-wheel.png) · [Matchup chart](clips/elemental-affinities.png) · [Mixed wand calculator](clips/elemental-affinities.html) · [Full matrix](clips/elemental-affinities.csv)
 
 Divine deals and receives neutral elemental damage against every element. Its Sanctuary modifier bonus is unchanged. The other matchups retain their original major (±30%) and minor (±15%) bonuses and penalties. Unlisted matchups are neutral.
 
-Each attack socket faces each defense socket. Average all pairs, counting repeated gems and neutral results. A Water + Nature bolt into Fire averages +30% and −30% for a neutral hit. Rarity still changes the underlying stats.
+Each attack socket faces each defense socket. Average all pairs, including neutral results. If either wand has two identical elements, double the result once per matchup. Fire + Fire gains 60% against Nature and loses 60% against Water, even against Water + Water. Neutral matchups stay neutral. A Water + Nature bolt into Fire averages +30% and −30% for a neutral hit. Rarity still changes the underlying stats.
 
 - A bolt that crosses a fixed Barrier spends its elemental damage against that panel. Only the unabsorbed fraction continues. The target’s active Fortification or Second Wind sets the matchup for a direct hit. Ward supplies the defense if no other guard applies. Ordinary mob damage and physical projectiles have no elemental type.
 - Reflection scales the usual return from the original hit by the opposite percentage. Interception adjusts its three-block radius in the same direction. Against Water, a Fire interception reaches 2.1 blocks. Against Nature it reaches 3.9.
-- Temporary Wall and Dome panels inherit all cast elements. Their matchup adjusts both damage and remaining life. A major advantage cuts 3.6 seconds from the struck panel’s life and a minor advantage cuts 1.8. Resistance adds the same time up to 15.6 seconds from placement. Ice cover resists Fire by 15%, an exception to the direct combat chart. Ordinary and permanent glass take neutral damage.
+- Temporary Wall and Dome panels inherit all cast elements. Their matchup adjusts both damage and remaining life. A major advantage cuts 3.6 seconds from the struck panel’s life and a minor advantage cuts 1.8. A double element doubles those adjustments. Resistance adds time up to 15.6 seconds from placement, or 19.2 seconds when either wand has a double. Ice cover resists Fire by 15% (30% with a double), an exception to the direct combat chart. Ordinary and permanent glass take neutral damage.
 - Each equipped element boosts its signature modifier’s effect by 15%. The bonus applies once per matching modifier even with repeated gems. It preserves rarity multipliers, tradeoffs and directional links. Look for the element and +15% on the crafted wand. Lightning extends Relay's jump from 8 to 9.2 blocks, Water increases Common Barrier from 6 to 6.9 HP, Fire boosts Starburst spark damage and Earth boosts Mend healing.
 
 To refresh the chart, matrix and calculator after editing the server's wand/affinity.rs, run `python3 tools/affinity_chart.py` from the client project.

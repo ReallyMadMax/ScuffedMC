@@ -380,6 +380,30 @@ fn wand_visuals_keep_flight_compact_and_describe_modified_impacts() {
 }
 
 #[test]
+fn center_wood_rebinds_without_a_stick_or_extra_wood() {
+    init_vanilla_registry();
+    for wood in [
+        ItemStack::new(&i::DARK_OAK_PLANKS),
+        graded(
+            ItemStack::new(&i::DARK_OAK_PLANKS),
+            ItemStack::new(&i::GOLD_BLOCK),
+        ),
+    ] {
+        let mut input = grid();
+        input[4] = wood;
+        assert!(craft(&input).is_none());
+        input[3] = ItemStack::empty();
+        let mut bench = std::array::from_fn::<_, 9, _>(|_| ItemStack::empty());
+        bench[4] = craft(&input).unwrap();
+        assert!(is_staff(&bench[4]));
+        let restored = unpack(&bench).unwrap();
+        assert!(restored[3].is_empty());
+        assert!(ItemStack::matches(&input[4], &restored[4]));
+        assert!(ItemStack::matches(&craft(&restored).unwrap(), &bench[4]));
+    }
+}
+
+#[test]
 fn optional_handle_preserves_the_real_ingredients_and_four_modifiers() {
     init_vanilla_registry();
     let mut input = grid();

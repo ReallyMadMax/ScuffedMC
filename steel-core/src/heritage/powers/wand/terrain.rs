@@ -39,7 +39,7 @@ struct Tile {
 }
 struct Cover {
     elements: Vec<Element>,
-    deadline: u64,
+    placed_at: u64,
 }
 #[derive(Default)]
 pub(super) struct Terrain(SyncMutex<Vec<Tile>>, SyncMutex<Vec<Crack>>);
@@ -57,16 +57,13 @@ const MAX_CRACKS: usize = 2048;
 
 fn cover_edge(spell: &Spell, defense: &[Element]) -> f64 {
     // Ice panels temper fire even though Fire beats Ice in direct duels.
-    let mut edge = spell.edge(defense);
-    for &a in &spell.elements {
-        for &b in defense {
-            if a == Element::Fire && b == Element::Ice {
-                edge -= 2. * f64::from(a.matchup(b))
-                    / (100. * (spell.elements.len() * defense.len()) as f64);
-            }
+    spell.matchup_edge(defense, |a, b| {
+        if a == Element::Fire && b == Element::Ice {
+            -a.matchup(b)
+        } else {
+            a.matchup(b)
         }
-    }
-    edge
+    })
 }
 
 fn permitted(p: &Player, w: &World, pos: BlockPos) -> bool {
@@ -244,10 +241,13 @@ impl Terrain {
         {
             edge = cover_edge(spell, &cover.elements);
             let change = (-edge * weight * COVER_TICKS as f64).round() as i64;
+            let max_bonus = super::affinity::MAJOR * spell.affinity_multiplier(&cover.elements);
+            let deadline = cover.placed_at + COVER_TICKS + COVER_TICKS * max_bonus as u64 / 100;
+            // A later ordinary hit must not erase time already earned by a double.
             tile.until = tile
                 .until
                 .saturating_add_signed(change)
-                .clamp(now, cover.deadline);
+                .clamp(now, deadline.max(tile.until));
         }
         let damage = base * weight as f32 * (1. + edge as f32);
         if damage <= 0. {
@@ -574,7 +574,7 @@ impl Terrain {
         let cover = ((s.has(Wall) || s.has(Dome)) && !s.has(Permanence)).then(|| {
             Arc::new(Cover {
                 elements: s.elements.to_vec(),
-                deadline: now + COVER_TICKS + COVER_TICKS * super::affinity::MAJOR as u64 / 100,
+                placed_at: now,
             })
         });
         // Use local coordinates so holes, terrain and rotation never shift

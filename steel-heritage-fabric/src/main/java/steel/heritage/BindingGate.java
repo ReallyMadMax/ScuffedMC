@@ -42,7 +42,10 @@ final class BindingGate {
     }
     void stop(){started=-1;}
     boolean active(long now){return started>=0 && now-started<BIND_MS;}
-    boolean showWand(){return cache[5].is(net.minecraft.world.item.Items.STICK);}
+    static boolean handle(ItemStack stack){
+        return stack.is(net.minecraft.world.item.Items.STICK) || WandAppearance.ingredient(stack)!=null;
+    }
+    boolean showWand(){return handle(cache[5]);}
     private static int mix(int a,int b,double t){
         int rgb=0;
         for(int shift=0;shift<=16;shift+=8)
@@ -84,7 +87,8 @@ final class BindingGate {
         }
         if(changed){
             var bound=WandAppearance.read(cache[5]);
-            material=WandAppearance.ingredient(cache[4]);
+            material=WandAppearance.ingredient(cache[5]);
+            if(material==null)material=WandAppearance.ingredient(cache[4]);
             staff=material!=null?material.staffIndex()>=0:bound!=null && Staff.is(cache[5]) && bound.material().staffIndex()>=0;
             if(material==null)material=bound==null?WandMaterial.Oak:bound.material();
             crystal=gemColor(bound);

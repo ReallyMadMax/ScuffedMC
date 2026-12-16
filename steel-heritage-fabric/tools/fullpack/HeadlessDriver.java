@@ -65,11 +65,11 @@ public class HeadlessDriver {
                     double y=(screen.height/2.0+Double.parseDouble(a[2]))*window.getScreenHeight()/window.getGuiScaledHeight();
                     mc.mouseHandler.onMove(window.handle(),x,y,0,0);
                 }
-                case "tap","down","up" -> {
+                case "shiftclick","tap","down","up" -> {
                     var window=mc.getWindow();
                     double x=(screen.width/2.0+Double.parseDouble(a[1]))*window.getScreenWidth()/window.getGuiScaledWidth();
                     double y=(screen.height/2.0+Double.parseDouble(a[2]))*window.getScreenHeight()/window.getGuiScaledHeight();
-                    var button=new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT,0);
+                    var button=new MouseButtonInfo(InputConstants.MOUSE_BUTTON_LEFT,a[0].equals("shiftclick")?1:0);
                     mc.mouseHandler.onMove(window.handle(),x,y,0,0);
                     if(!a[0].equals("up"))mc.mouseHandler.onButton(window.handle(),button,InputConstants.PRESS);
                     if(!a[0].equals("down"))mc.mouseHandler.onButton(window.handle(),button,InputConstants.RELEASE);

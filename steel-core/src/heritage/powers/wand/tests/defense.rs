@@ -202,6 +202,22 @@ fn signatures_apply_once_to_matching_modifiers_and_links() {
 }
 
 #[test]
+fn repeated_elements_double_matchups_once_in_either_direction() {
+    use Element::*;
+    let fire = wand(&[Fire, Fire], &[]);
+    assert_eq!(fire.edge(&[Nature]), 0.60);
+    assert_eq!(fire.edge(&[Water]), -0.60);
+    assert_eq!(fire.edge(&[Ice]), 0.30);
+    assert_eq!(fire.edge(&[Earth]), -0.30);
+    assert_eq!(fire.edge(&[Divine]), 0.);
+    assert_eq!(fire.edge(&[Nature, Water]), 0.);
+    assert_eq!(fire.edge(&[Nature, Nature]), 0.60);
+    assert_eq!(wand(&[Water], &[]).edge(&fire.elements), 0.60);
+    assert_eq!(wand(&[Water, Fire], &[]).edge(&[Nature]), 0.075);
+    assert_eq!(wand(&[Water, Fire], &[]).edge(&[Nature, Nature]), 0.15);
+}
+
+#[test]
 fn mixed_matchups_cancel_and_reverse() {
     use Element::*;
     assert_eq!(wand(&[Water, Dark], &[]).edge(&[Fire, Earth]), 0.0375);
@@ -239,13 +255,20 @@ fn elemental_cover_and_interception_follow_the_same_matchup() {
     let book = Wands::default();
     let center = defender.bounding_box().center();
     let start = center - DVec3::Z * 7.;
-    for (attack, radius) in [(Water, 2.1), (Nature, 3.9), (Ice, 3.45), (Fire, 3.)] {
+    for (attack, radius) in [
+        (&[Water][..], 2.1),
+        (&[Nature], 3.9),
+        (&[Ice], 3.45),
+        (&[Fire], 3.),
+        (&[Water, Water], 1.2),
+        (&[Nature, Nature], 4.8),
+    ] {
         book.launch(&defender, wand(&[Fire], &[Interception]), 0, true);
         let at = book
             .intercept(
                 w,
                 std::slice::from_ref(&defender),
-                &wand(&[attack], &[]),
+                &wand(attack, &[]),
                 start,
                 center,
                 1,
@@ -253,7 +276,12 @@ fn elemental_cover_and_interception_follow_the_same_matchup() {
             .unwrap();
         assert!((at.distance(center) - radius).abs() < 1e-6);
     }
-    for (now, kind, element, lifetime) in [(20, Wall, Water, 168), (400, Dome, Nature, 312)] {
+    for (now, kind, elements, lifetime) in [
+        (20, Wall, &[Water][..], 168),
+        (400, Dome, &[Nature], 312),
+        (800, Wall, &[Water, Water], 96),
+        (1200, Dome, &[Nature, Nature], 384),
+    ] {
         let pos = if kind == Wall {
             origin - DVec3::Z * 4.
         } else {
@@ -266,15 +294,20 @@ fn elemental_cover_and_interception_follow_the_same_matchup() {
             &defender,
             w,
             (wall.block_pos, wall.location),
-            &wand(&[element], &[]),
-            1.,
+            &wand(elements, &[]),
+            // Keep the 60% boosted hit below the glass breaking threshold.
+            0.5,
             now + 1,
+        );
+        assert!(
+            !visible(w, start, center),
+            "panel shattered on impact {elements:?}"
         );
         book.tick(now + lifetime - 1);
         assert!(!visible(w, start, center));
         book.tick(now + lifetime);
         assert!(visible(w, start, center));
-        book.tick(now + 320);
+        book.tick(now + 390);
     }
 }
 

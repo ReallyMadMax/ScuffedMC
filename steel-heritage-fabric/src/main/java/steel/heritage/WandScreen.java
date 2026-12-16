@@ -23,6 +23,8 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     static final int CENTER=156, WAND_Y=51, HUB_Y=74;
     private static final int MAX_ELEMENTS=2;
     private static final int CAPACITY=SocketLayout.CAPACITY;
+    private AffinityChart chart;
+    private boolean chartPress;
     private final SocketLayout sockets=new SocketLayout();
     private final WandLinks links=new WandLinks();
     private final int[] costs=new int[10];
@@ -33,7 +35,8 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     private static boolean side(int id){return id>0 && id<10 && id!=5;}
     private boolean wideResult(){
         if(Staff.is(menu.getSlot(0).getItem()) || Staff.is(menu.getSlot(5).getItem()) || Staff.is(menu.getCarried()))return true;
-        var wood=WandAppearance.ingredient(menu.getSlot(4).getItem());
+        var wood=WandAppearance.ingredient(menu.getSlot(5).getItem());
+        if(wood==null)wood=WandAppearance.ingredient(menu.getSlot(4).getItem());
         return wood!=null && wood.staffIndex()>=0;
     }
 
@@ -63,6 +66,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     private void fitRunes(){fitRunes(false);}
     private void fitRunes(boolean placement){
         for(int id=1;id<=9;id++)if(side(id))costs[id]=cost(id,menu.getSlot(id).getItem());
+        if(menu.getSlot(4).hasItem())costs[4]=SocketLayout.LEGACY_WOOD;
         if(sockets.animate(costs,Util.getMillis())){
             // Changes from the ordinary grid must use the server's order.
             if(!placement && !dragging)sockets.commit(null,costs);
@@ -71,8 +75,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     }
 
     private int ingredientSlot(ItemStack stack){
-        if(stack.is(net.minecraft.world.item.Items.STICK))return 5;
-        if(WandAppearance.ingredient(stack)!=null)return 4;
+        if(BindingGate.handle(stack))return 5;
         String name=BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
         if(BindingGate.element(stack,name)!=null)return 1;
         return ModifierHelp.read(stack)==null?0:6;
@@ -108,6 +111,8 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         if(target==null || stack.isEmpty())return target;
         int first=ingredientSlot(stack);
         if(first==0)return null;
+        if(first==5)return target.index==5 || !menu.getSlot(5).hasItem()?menu.getSlot(5):null;
+        if(target.index==5)return null;
         if(first==1 && divineConflict(stack,target.index))return null;
         if(first==1 && elementCount()>=MAX_ELEMENTS &&
                 !(target.index>=1 && target.index<=3 && target.hasItem()))return null;
@@ -124,7 +129,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     }
 
     private static final String[] HELP={"Take the result","Element","Element","Element",
-        "Wood planks or wood sigil","Stick · Place a wand or staff here to edit it",
+        "Element or modifier","Stick, planks or wood sigil · Place a wand or staff here to edit it",
         "Modifier or sigil","Modifier or sigil","Modifier or sigil","Modifier or sigil"};
     private final int[] originalX,originalY;
     private final BindingGate gate=new BindingGate();
@@ -191,7 +196,6 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         piece(g,CENTER-88,138,176,100,423,409,498,280);
         if(!gate.active(ms))fitRunes();
         int used=sockets.used();
-        centered(g,"Wood",123,13,0xffffdcac);
         Slot target=dropTarget(mx+leftPos,my+topPos);
         ItemStack carried=menu.getCarried();
         Slot input=destination(target,carried);
@@ -220,10 +224,8 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
             var n=sockets.node(id);
             if(n==null)continue;
             BindingPlatform.sideSocket(g,n,dragging && pressed==id);
-            if(dragging && pressed!=4 && id!=4 && sockets.node(pressed)!=null)
+            if(dragging && sockets.node(pressed)!=null)
                 g.outline(n.left(),n.top(),n.width(),n.height(),pressed==id?0xffffe898:0xff96e9ec);
-            if(input!=null && input!=target && input.index==id && (id==4 || target.index==4 || target.index==5) && !carried.isEmpty() && projected<=CAPACITY)
-                g.outline(n.left()-1,n.top()-1,n.width()+2,n.height()+2,0xff98ffde);
             if(target!=null && target.index==id && !carried.isEmpty()){
                 boolean fits=input!=null && projected<=CAPACITY;
                 g.outline(n.left(),n.top(),n.width(),n.height(),fits?0xff98ffde:0xffff5058);
@@ -243,8 +245,9 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
             g.fill(CENTER-half,96,CENTER+half,110,0xee21132e);
             centered(g,hint,CENTER,99,0xffffdf9d);
         }
-        button(g,98,120,53,used>CAPACITY?"Over "+(used-CAPACITY):"Combine",canTake(),mx,my);
-        button(g,161,120,53,"Preview",gate.showWand() && validElements(),mx,my);
+        button(g,94,120,53,used>CAPACITY?"Over "+(used-CAPACITY):"Combine",canTake(),mx,my);
+        button(g,149,120,14,"?",true,mx,my);
+        button(g,165,120,53,"Preview",gate.showWand() && validElements(),mx,my);
         g.pose().popMatrix();
     }
 
@@ -281,8 +284,8 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         if(mixedDivine())return "Divine must stand alone";
         if(elementCount()>MAX_ELEMENTS)return "Remove one element";
         if (menu.getSlot(0).hasItem())return null;
-        if (!menu.getSlot(5).getItem().is(net.minecraft.world.item.Items.STICK))return "Add a center stick";
-        if (menu.getSlot(4).hasItem() && WandAppearance.ingredient(menu.getSlot(4).getItem())==null)return "Check wood";
+        if (!BindingGate.handle(menu.getSlot(5).getItem()))return "Add a stick or wood";
+        if (menu.getSlot(4).hasItem() && WandAppearance.ingredient(menu.getSlot(5).getItem())!=null)return "Remove extra wood";
         if (!menu.getSlot(1).hasItem() && !menu.getSlot(2).hasItem() && !menu.getSlot(3).hasItem())return "Add an element";
         if (usedSlots()>CAPACITY)return "Over capacity";
         return "Check ingredients";
@@ -350,7 +353,45 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         }
     }
 
+    @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float partial){
+        if(chart==null){
+            super.extractRenderState(g,mx,my,partial);
+            return;
+        }
+        hoveredSlot=null;
+        g.fill(0,0,width,height,0x940a0611);
+        g.pose().pushMatrix();
+        g.pose().translate(leftPos,topPos);
+        chart.draw(g,font,mx-leftPos,my-topPos);
+        g.pose().popMatrix();
+    }
+
+    @Override public boolean keyPressed(net.minecraft.client.input.KeyEvent event){
+        if(chart==null)return super.keyPressed(event);
+        if(event.isEscape() || minecraft.options.keyInventory.matches(event))chart=null;
+        return true;
+    }
+
+    @Override public boolean mouseScrolled(double x,double y,double dx,double dy){
+        return chart!=null || super.mouseScrolled(x,y,dx,dy);
+    }
+
     @Override public boolean mouseClicked(MouseButtonEvent event,boolean twice) {
+        double cx=event.x()-leftPos,cy=event.y()-topPos;
+        if(chart!=null){
+            chartPress=true;
+            if(event.button()==1 && chart.click(cx,cy))chart=null;
+            return true;
+        }
+        chartPress=false;
+        if(event.button()==1 && cx>=149 && cx<163 && cy>=120 && cy<134){
+            if(menu.getCarried().isEmpty() && !isQuickCrafting && pressed<0){
+                chart=new AffinityChart(menu);
+                hoveredSlot=null;
+            }
+            chartPress=true;
+            return true;
+        }
         if(gate.active(Util.getMillis())) {
             gate.stop();
             if(menu.getCarried().isEmpty())return true;
@@ -375,12 +416,12 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
                 dragging=false;
                 return true;
             }
-            if(x>=98 && x<151 && y>=120 && y<134 && canTake()) {
+            if(x>=94 && x<147 && y>=120 && y<134 && canTake()) {
                 slotClicked(menu.getSlot(0),0,0,ContainerInput.PICKUP);
                 return true;
             }
             if(y>=120 && y<134) {
-                if(x>=161 && x<214 && validElements() && menu.getSlot(5).getItem().is(net.minecraft.world.item.Items.STICK)) {
+                if(x>=165 && x<218 && validElements() && BindingGate.handle(menu.getSlot(5).getItem())) {
                     animate(true);
                     return true;
                 }
@@ -393,6 +434,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     }
 
     @Override public boolean mouseDragged(MouseButtonEvent event,double dx,double dy){
+        if(chart!=null || chartPress)return true;
         if((placedOnPress || carryingFromBag) && event.button()==1)return true;
         // A drag started outside the bench must never distribute into proxy slots.
         if(isQuickCrafting && dropTarget(event.x(),event.y())!=null)return true;
@@ -420,6 +462,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     }
 
     @Override public boolean mouseReleased(MouseButtonEvent event){
+        if(chart!=null || chartPress){chartPress=false;return true;}
         if(placedOnPress && event.button()==1){
             placedOnPress=false;
             return true;
@@ -477,7 +520,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
                 return;
             }
         }
-        if(slot.index==5 && slot.getItem().is(net.minecraft.world.item.Items.STICK)){
+        if(slot.index==5 && BindingGate.handle(slot.getItem())){
             g.itemDecorations(font,slot.getItem(),slot.x,slot.y);
         }else super.extractSlot(g,slot,mx,my);
     }
@@ -485,7 +528,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     @Override protected void extractSlots(GuiGraphicsExtractor g,int mx,int my) {
         super.extractSlots(g,mx,my);
         long now=Util.getMillis();
-        if(gate.active(now) || menu.getSlot(5).getItem().is(net.minecraft.world.item.Items.STICK)){
+        if(gate.active(now) || BindingGate.handle(menu.getSlot(5).getItem())){
             g.nextStratum();
             gate.draw(g,now,topPos);
         }
@@ -499,24 +542,29 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         }
         if(hoveredSlot!=null && side(hoveredSlot.index) && sockets.moving(hoveredSlot.index))return;
         int dx=mx-leftPos,dy=my-topPos;
+        if(dx>=149 && dx<163 && dy>=120 && dy<134){
+            g.setTooltipForNextFrame(font,Component.literal(menu.getCarried().isEmpty()?
+                "Element strengths and weaknesses":"Put the item down to view matchups"),mx,my);
+            return;
+        }
         String hint=missingPart();
         if(hint!=null && menu.getCarried().isEmpty() &&
-                (hoveredSlot==menu.getSlot(0) || (dx>=98 && dx<151 && dy>=120 && dy<134))){
+                (hoveredSlot==menu.getSlot(0) || (dx>=94 && dx<147 && dy>=120 && dy<134))){
             g.setTooltipForNextFrame(font,java.util.List.of(Component.literal(hint).withColor(0xffffba),
                 Component.literal("Add one or two elements. Divine goes alone."),
-                Component.literal("Wood is optional and uses no capacity.")),
+                Component.literal("The center handle uses no capacity.")),
                 java.util.Optional.empty(),mx,my);
             return;
         }
         super.extractTooltip(g,mx,my);
         if(hoveredSlot!=null && !hoveredSlot.hasItem() && hoveredSlot.index<HELP.length && menu.getCarried().isEmpty())
-            g.setTooltipForNextFrame(font,Component.literal(hoveredSlot.index==4?"Optional wood · No slot cost":side(hoveredSlot.index)?"Element (max 2) or modifier · Drag to reorder":HELP[hoveredSlot.index]),mx,my);
+            g.setTooltipForNextFrame(font,Component.literal(side(hoveredSlot.index)?"Element (max 2) or modifier · Drag to reorder":HELP[hoveredSlot.index]),mx,my);
         int x=mx-leftPos,y=my-topPos;
-        if((x>=142 && x<242 && y>=139 && y<152) || (x>=98 && x<151 && y>=120 && y<134 && usedSlots()>CAPACITY))
-            g.setTooltipForNextFrame(font,Component.literal("Wand slots · Wood is free. Modifiers use 1 each. Runes use 1, 2 or 4."),mx,my);
-        if(x>=98 && x<151 && y>=120 && y<134 && canTake())
+        if((x>=142 && x<242 && y>=139 && y<152) || (x>=94 && x<147 && y>=120 && y<134 && usedSlots()>CAPACITY))
+            g.setTooltipForNextFrame(font,Component.literal("Wand slots · Handles are free. Modifiers use 1 each. Runes use 1, 2 or 4."),mx,my);
+        if(x>=94 && x<147 && y>=120 && y<134 && canTake())
             g.setTooltipForNextFrame(font,Component.literal("Combine a new recipe. Valid wand and staff edits also save on close."),mx,my);
-        if(mx-leftPos>=161 && mx-leftPos<214 && my-topPos>=120 && my-topPos<134)
+        if(mx-leftPos>=165 && mx-leftPos<218 && my-topPos>=120 && my-topPos<134)
             g.setTooltipForNextFrame(font,Component.literal(mixedDivine()?"Divine must stand alone":elementCount()>MAX_ELEMENTS?"Remove one element":"Preview the wand binding without using materials"),mx,my);
     }
 }
