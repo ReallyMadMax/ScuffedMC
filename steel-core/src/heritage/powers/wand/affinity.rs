@@ -41,8 +41,12 @@ impl Element {
     }
 
     pub(super) fn matchup(self, other: Self) -> i32 {
-        if self == Divine || other == Divine {
+        if self == Divine || other == Divine || self == other {
             return 0;
+        }
+        // Void amplifies incoming and outgoing hits independently.
+        if self == Void || other == Void {
+            return MAJOR;
         }
         self.advantage(other) - other.advantage(self)
     }

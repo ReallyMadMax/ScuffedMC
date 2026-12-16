@@ -7,6 +7,11 @@ import steel.heritage.ElementMotion.Plot;
 import steel.heritage.WandEffects.Tone;
 
 record LightPair(Tone other,long seed) implements PairMotion {
+    static final float ECLIPSE_Y=.87f;
+    static float eclipseYaw(ImpactFace face,net.minecraft.world.phys.Vec3 delta){
+        var d=face.rotation.transformInverse(new org.joml.Vector3f((float)delta.x,(float)delta.y,(float)delta.z));
+        return d.x*d.x+d.z*d.z<1e-6f?(float)(PI/2):(float)atan2(d.z,-d.x);
+    }
     public int ticks(){return 38;}
     public void draw(Plot out,double t){
         var s=new PairStage(out,t,seed);
@@ -60,22 +65,24 @@ record LightPair(Tone other,long seed) implements PairMotion {
                 }
             }
             case Dark -> {
-                double shift=1.19*cos(PI*t),y=.87;
-                // Emit only from the uncovered limb. No translucent beam traverses the moon.
+                double shift=1.19*cos(PI*t),y=ECLIPSE_Y;
+                // Keep the sun between two separate, depth-writing moons. Each
+                // crosses a different face, so a side view reveals both bodies.
                 double sun=.45*g,moon=.49*g;
                 out.sprite(DISC,0,y,0,sun,0,0xffed79);
+                for(int side=-1;side<=1;side+=2)
+                    out.sprite(DISC,1.04*side*g,y,side*shift,moon,0,0x070314);
+                double light=pop(abs(shift)*3.6);
+                if(light<.001)break;
                 for(int i=0;i<32;i++){
                     double b=a+i*PI/16,dy=sin(b),dz=cos(b);
-                    double d=hypot(sun*dy,sun*dz-shift);
-                    if(d<=moon)continue;
-                    double len=(.45+.14*s.v(i+2))*g*pop((d-moon)*4);
+                    double len=(.45+.14*s.v(i+2))*g*light;
                     s.ray(0,y+sun*dy,sun*dz,copySign(PI/2,dz),dy,len,0xffc446);
                 }
-                out.sprite(DISC,.12,y,shift,moon,0,0x070314);
                 out.sprite(STAR,.14,y+.29,.34,.23*g*exp(-350*pow(t-.59,2)),a,0xffffff);
             }
             case Void -> {
-                s.tear(0,.94,0,.98*g,-1.16+.22*s.v(1),-.16);
+                s.tear(0,.94,0,.98*g,.22*s.v(1),-.16);
                 for(int i=0;i<14;i++){
                     double f=a+2.4*i,h=.94+.63*s.v(i+4);
                     if(i%2==0)s.ray(0,h,0,f,.49*s.v(i+22),(.77+.28*s.v(i+52))*g,0xffef94);

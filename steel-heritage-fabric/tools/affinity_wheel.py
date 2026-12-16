@@ -33,7 +33,7 @@ def render(focus):
     for x in [20,970]:
         for y in [18,968]:
             d.rectangle([xy(x,y),xy(x+24,y+24)],fill='#543750',outline=gold,width=3*S)
-    edges=[(i,j,matrix[a][b]) for i,a in enumerate(names) for j,b in enumerate(names) if matrix[a][b]>0]
+    edges=[(i,j,matrix[a][b]) for i,a in enumerate(names) for j,b in enumerate(names) if matrix[a][b]>0 and not (a=='Void' and focus!=a) and not (focus==b=='Void')]
     for i,j,v in sorted(edges,key=lambda p:(focus in (names[p[0]],names[p[1]]),p[2])):
         on=focus in (names[i],names[j])
         c=(mint if names[i]==focus else red) if on else ('#263953' if focus else gold) if v==major else ('#172740' if focus else '#6498ac')
@@ -65,7 +65,12 @@ def render(focus):
             txt(1042,270,'NEUTRAL',24,gold)
             for k,s in enumerate(['No strengths or weaknesses.','Use Divine on its own.']):
                 txt(1042,325+40*k,s,21,white,False)
-        for k,val in enumerate([] if focus=='Divine' else [major,minor,-minor,-major]):
+        if focus=='Void':
+            txt(1042,270,'+30% DAMAGE DEALT',22,mint)
+            txt(1042,321,'+30% DAMAGE TAKEN',22,red)
+            for k,s in enumerate(['Against every other element','except Divine. Void against','Void stays neutral.']):
+                txt(1042,392+35*k,s,21,white,False)
+        for k,val in enumerate([] if focus in ('Divine','Void') else [major,minor,-minor,-major]):
             y=235+k*115;c=mint if val>0 else red
             txt(1042,y,('STRONG AGAINST' if val>0 else 'WEAK AGAINST')+f'    {val:+}%',16,c)
             txt(1042,y+41,'  ·  '.join(e for e in names if matrix[focus][e]==val) or '—',25)
@@ -73,17 +78,17 @@ def render(focus):
         txt(1042,705,f'SIGNATURE    +{bonus}%',17,gold)
         txt(1042,749,labels.get(r,r),26)
         txt(1042,786,details[r].capitalize(),20,dim,False)
-        lines=['Divine always deals and receives','neutral elemental damage.'] if focus=='Divine' else ['All other matchups are neutral.','Each socket pair counts equally.']
+        lines=['Divine always deals and receives','neutral elemental damage.'] if focus=='Divine' else ['Void bonuses work both ways.','Each socket pair counts equally.']
     else:
         for k,(s,c,w) in enumerate([(f'Major advantage   +{major}%',gold,4),(f'Minor advantage   +{minor}%','#80bdcf',2)]):
             y=255+77*k
             d.line([xy(1042,y),xy(1098,y)],c,w*S)
             d.polygon([xy(1102,y),xy(1085,y-9),xy(1085,y+9)],c)
             txt(1115,y,s,19)
-        for i,s in enumerate(['Arrows point from the stronger','element to the weaker one.','','Reverse the arrow to read the','penalty. No line means neutral.']):
+        for i,s in enumerate(['Arrows show bonus damage.','Reverse for a penalty, except','against Void. Its +30% bonus','applies in both directions.','Divine stays neutral.']):
             txt(1042,416+31*i,s,20,white,False)
         txt(1042,642,'EXAMPLE    /    FIRE',17,gold)
-        for i,s in enumerate(['+30%   Nature','+15%   Dark, Ice','−15%   Earth, Air','−30%   Water']):txt(1042,689+35*i,s,22,mint if i<2 else red)
+        for i,s in enumerate(['+30%   Nature, Void','+15%   Dark, Ice','−15%   Earth, Air','−30%   Water']):txt(1042,689+35*i,s,22,mint if i<2 else red)
         lines=['Mixed wands average the scores','of every attacking and defending','socket pair.']
     for i,s in enumerate(lines):txt(1042,852+i*29,s,19,dim,False)
     return im.resize((W,H),Image.Resampling.LANCZOS)

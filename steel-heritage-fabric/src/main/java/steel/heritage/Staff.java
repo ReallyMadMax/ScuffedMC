@@ -58,10 +58,16 @@ public final class Staff {
         g.pose().rotate(1.29f);
         float scale=width/236f;
         g.pose().scale(scale,scale);
-        g.blit(RenderPipelines.GUI_TEXTURED,BODIES,-36,-120,look.material().staffIndex()*144,0,72,248,144,496,720,496);
+        if(GemFinish.paired(look.finishes()))
+            g.blit(RenderPipelines.GUI_TEXTURED,GemFinish.openHandle(look.material(),true),-36,-120,0,0,72,248,144,496,144,496);
+        else g.blit(RenderPipelines.GUI_TEXTURED,BODIES,-36,-120,look.material().staffIndex()*144,0,72,248,144,496,720,496);
         g.pose().translate(0,-120);
         g.pose().scale(.5f,.5f);
-        GemFinish.crown(g,GemFinish.familiar(look.finishes()),GemFinish.divine(look.finishes()),frame,0,look.crystal(),Util.getMillis());
+        var kind=GemFinish.familiar(look.finishes());
+        var star=GemFinish.divine(look.finishes());
+        long ms=Util.getMillis();
+        GemFinish.crown(g,kind,look.finishes(),frame,0,look.crystal(),ms);
+        if(kind==null && star==null)for(var cut:look.finishes())cut.facets(g,-32,frame,look.crystal(),ms,GemFinish.starCount(look.finishes()));
         g.pose().popMatrix();
         if(fx!=null)fx.front(g,x,y,width);
     }

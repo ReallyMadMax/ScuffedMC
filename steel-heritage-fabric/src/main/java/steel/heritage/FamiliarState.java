@@ -60,6 +60,7 @@ public final class FamiliarState extends BeeRenderState {
                     joint.setLocalTransform(pose);
                     GemLight.familiar(joint);
                 }
+                GemLight.accents(rig,stack,ItemDisplayContext.NONE,form,part,ms,pose);
             }
             return;
         }

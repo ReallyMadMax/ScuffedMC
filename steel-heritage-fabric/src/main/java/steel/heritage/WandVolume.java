@@ -18,7 +18,7 @@ import org.joml.Vector3f;
 import steel.heritage.WandEffects.Tone;
 
 /** One world-space formation per spell, irrespective of frame rate. */
-final class WandVolume extends SingleQuadParticle {
+public final class WandVolume extends SingleQuadParticle {
     private static final Identifier WHITE=Identifier.parse("steel_heritage:glint");
     private static final int MAX_FORMATIONS=24;
     private static final ArrayDeque<WandVolume> live=new ArrayDeque<>();
@@ -32,6 +32,7 @@ final class WandVolume extends SingleQuadParticle {
             .toArray(Identifier[]::new);
     private TextureAtlasSprite[] sprites;
     private final Tone tone;
+    private final boolean darkOrVoid;
     static final int VISIBILITY=256;
     private final SpellSurface surface;
     private final ImpactFace facing;
@@ -51,6 +52,7 @@ final class WandVolume extends SingleQuadParticle {
     private final ModifierMotion modifiers;
     private final int elementTicks;
     private final long visualSeed;
+    private final float viewYaw;
 
     private static final java.util.LinkedHashMap<String,WandVolume> auras=new java.util.LinkedHashMap<>();
     static boolean active(String key){
@@ -101,6 +103,7 @@ final class WandVolume extends SingleQuadParticle {
             .getAtlasOrThrow(AtlasIds.PARTICLES).getSprite(WHITE));
         path=motion;
         visualSeed=0;
+        viewYaw=0;
         facing=ImpactFace.UP;
         origin=at;
         surface=null;
@@ -108,12 +111,14 @@ final class WandVolume extends SingleQuadParticle {
         rim=0;
         ward=impact=hasPhysics=false;
         tone=null;
+        darkOrVoid=motion instanceof ChannelMotion beam && beam.darkOrVoid();
         fusion=null;
         modifiers=null;
         radius=weight=1;
         elementTicks=motion.ticks();
         lifetime=motion instanceof GuardAura?elementTicks:motion instanceof SolarMotion?1:SpellMotion.visualTicks(elementTicks);
         setSize(4,4);
+        if(motion instanceof ChannelMotion beam)setBoundingBox(beam.bounds(at));
     }
 
     private long fieldId;
@@ -136,12 +141,12 @@ final class WandVolume extends SingleQuadParticle {
         if(frame>duration-ramp)return 1-.35*(duration-frame)/ramp;
         return .35+.30*(frame-ramp)/(duration-2*ramp);
     }
-    static ElementFusion emit(Tone[] tones,Vec3 at,SpellMotion spell,ModifierMotion.Phase phase,ImpactFace facing,long field,int duration) {
+    static ElementFusion emit(Tone[] tones,Vec3 at,SpellMotion spell,ModifierMotion.Phase phase,ImpactFace facing,long field,int duration,Vec3 delta) {
         var mc=Minecraft.getInstance();
         if(mc.level==null || mc.gameRenderer.mainCamera().position().distanceToSqr(at)>VISIBILITY*VISIBILITY)return null;
         live.removeIf(v->!v.isAlive() || v.level!=mc.level);
         while(live.size()>=MAX_FORMATIONS)live.removeFirst().remove();
-        var volume=new WandVolume(mc.level,at,tones,spell,phase,facing);
+        var volume=new WandVolume(mc.level,at,tones,spell,phase,facing,delta);
         if(field!=0){
             volume.fieldId=field;
             volume.lifetime=duration;
@@ -168,26 +173,33 @@ final class WandVolume extends SingleQuadParticle {
     boolean eclipse(){return fusion!=null && fusion.isPair(Tone.Light,Tone.Dark);}
 
     private boolean rift(){
-        return fusion==null?tone==Tone.Void:fusion.isPair(Tone.Fire,Tone.Void) || fusion.isPair(Tone.Water,Tone.Void);
+        return fusion==null || fusion.doubled()?tone==Tone.Void:fusion.isPair(Tone.Earth,Tone.Void) || fusion.isPair(Tone.Nature,Tone.Void) || fusion.isPair(Tone.Fire,Tone.Void) || fusion.isPair(Tone.Water,Tone.Void);
     }
 
-    private WandVolume(ClientLevel level,Vec3 at,Tone[] tones,SpellMotion spell,ModifierMotion.Phase phase,ImpactFace facing) {
+    private WandVolume(ClientLevel level,Vec3 at,Tone[] tones,SpellMotion spell,ModifierMotion.Phase phase,ImpactFace facing,Vec3 delta) {
         super(level,at.x,at.y,at.z,Minecraft.getInstance().getAtlasManager()
             .getAtlasOrThrow(AtlasIds.PARTICLES).getSprite(WHITE));
         path=null;
         this.facing=facing;
         origin=at;
+        // Choose a readable front once. The formation stays planted when the viewer moves.
+        Vec3 view=Minecraft.getInstance().gameRenderer.mainCamera().position().subtract(at);
+        var local=facing.rotation.transformInverse(new Vector3f((float)view.x,(float)view.y,(float)view.z));
+
         perimeter=spell.radius();
         int blend=tones[0].color;
         for(int i=1;i<tones.length;i++)blend=ElementFusion.mix(blend,tones[i].color,1./(i+1));
         rim=blend;
         tone=tones[0];
+        darkOrVoid=java.util.Arrays.stream(tones).anyMatch(kind->kind==Tone.Dark || kind==Tone.Void);
         impact=phase==ModifierMotion.Phase.HIT||phase==ModifierMotion.Phase.BURST;
         ward=impact&&spell.has("Ward");
         surface=impact&&facing==ImpactFace.UP?new SpellSurface(level,at,perimeter,ward):null;
         modifiers=spell.runes().isEmpty()?null:new ModifierMotion(spell,phase);
         visualSeed=java.util.concurrent.ThreadLocalRandom.current().nextLong();
         fusion=tones.length>1 ? new ElementFusion(tones,spell,visualSeed) : null;
+        // Project the incoming path onto the struck surface, shared by every viewer.
+        viewYaw=eclipse()?LightPair.eclipseYaw(facing,delta):(float)Math.atan2(local.x,local.z);
         radius=impact?spell.size():.46f+.07f*spell.force();
         weight=(float)Math.sqrt(spell.force());
         int ticks=fusion==null ? spell.life(ElementMotion.ticks(tone)) : fusion.ticks();
@@ -201,7 +213,7 @@ final class WandVolume extends SingleQuadParticle {
     private AbilitySound bed;
     private int pulseTicks;
     private boolean sustained(){
-        return lingering() && fusion==null && (tone==Tone.Ice || tone==Tone.Earth || tone==Tone.Nature || tone==Tone.Divine);
+        return lingering() && (fusion==null || fusion.doubled()) && (tone==Tone.Ice || tone==Tone.Earth || tone==Tone.Nature || tone==Tone.Divine);
     }
     private void startField(){
         pulseTicks=!lingering() || sustained()?20:SpellMotion.visualTicks(elementTicks);
@@ -262,7 +274,8 @@ final class WandVolume extends SingleQuadParticle {
             return;
         }
         boolean grounded=impact && (facing!=ImpactFace.UP || surface.grounded(origin));
-        if(fieldId!=0 || (grounded&&elapsed<14&&(!rift() || ward))){
+        boolean petals=fusion!=null && fusion.isPair(Tone.Air,Tone.Nature);
+        if(fieldId!=0 || (grounded&&elapsed<14&&(!(rift() || petals) || ward))){
             var edge=conform(new Mesh(camera,state,dx,dy,dz,fieldId==0?elapsed/14:0),true);
             edge.beginStroke();
             int steps=Math.clamp((int)(perimeter*23),48,200);
@@ -278,8 +291,11 @@ final class WandVolume extends SingleQuadParticle {
         }
         if(t<1){
             var mesh=new Mesh(camera,state,dx,dy,dz,t);
-            // Keep all parts of a tree in the same frame, even across a ledge.
-            boolean tree=tone==Tone.Nature && fusion==null;
+            if(eclipse() || rift() || (tone==Tone.Dark && fusion!=null && fusion.doubled()) || tone==Tone.Divine || fusion!=null && fusion.isPair(Tone.Light,Tone.Void)){
+                mesh.basis.rotateY(viewYaw);
+            }
+            boolean base=fusion==null || fusion.doubled();
+            boolean tree=tone==Tone.Nature && base;
             mesh.aligned=fusion!=null && fusion.dedicated();
             ElementMotion.Plot shaped=grounded && !tree && (fusion==null || !fusion.rigidFormation())?conform(mesh,ward):mesh;
             ElementMotion.Plot body=shaped;
@@ -293,11 +309,11 @@ final class WandVolume extends SingleQuadParticle {
                     shaped.shape(type,x*k,.22+.62*y,z*k,h*.73,a,tilt,c);
                 }
             };
-            if(fusion!=null)fusion.draw(body,t);
+            if(!base)fusion.draw(body,t);
             else {
                 double time=impact && !tree?ElementMotion.impactTime(t,elapsed):t;
                 mesh.aligned=tone==Tone.Light || tree;
-                new ElementMotion(tone==Tone.Light ? mesh : body,tone,time,visualSeed).draw(tone);
+                new ElementMotion(tone==Tone.Light ? mesh : body,tone,time,visualSeed,fusion!=null).draw(tone);
             }
         }
         if(modifiers!=null){
@@ -318,11 +334,13 @@ final class WandVolume extends SingleQuadParticle {
         final Quaternionf rotation=new Quaternionf(),face=new Quaternionf();
         final Vector3f normal=new Vector3f();
 
+        final Quaternionf basis=new Quaternionf(facing.rotation);
         boolean aligned;
         final Camera camera;
         final Vector3f point=new Vector3f(),cellOffset=new Vector3f();
         final float roll;
         final double progress;
+        final boolean shaderPass=darkOrVoid && PortalSurface.shaders();
         Mesh(Camera camera,QuadParticleRenderState out,float ox,float oy,float oz,double t){
             progress=t;
             roll=facing.roll(camera.rotation());
@@ -333,6 +351,16 @@ final class WandVolume extends SingleQuadParticle {
             fade=(float)Math.min(1,(1-t)/fadeLength);
             u=(getU0()+getU1())*.5f;
             v=(getV0()+getV1())*.5f;
+        }
+        // Leave headroom for shader bloom on the bright rings and rift edges.
+        private int particle(int rgb){
+            if(!shaderPass)return rgb;
+            return (((rgb&0xff00ff)*174>>8)&0xff00ff) | (((rgb&0xff00)*174>>8)&0xff00);
+        }
+        private void portal(com.mojang.blaze3d.vertex.PoseStack pose,PortalSurface.Mesh mesh){
+            var mc=Minecraft.getInstance();
+            float time=(level.getGameTime()%480+mc.getDeltaTracker().getGameTimeDeltaPartialTick(false))*(float)(Math.PI/240);
+            PortalSurface.submit((RiftState)out,pose,mesh,time,shaderPass?new Quaternionf(camera.rotation()):null);
         }
         @Override public void cylinder(Vec3 start,Vec3 end,double radius,boolean portal){
             tube(start,end,radius,portal,null,0);
@@ -352,15 +380,18 @@ final class WandVolume extends SingleQuadParticle {
                 var eye=new Vector3f((float)(-ox-start.x),(float)(-oy-start.y),(float)(-oz-start.z)).normalize();
                 new Quaternionf().rotationTo(0,0,1,(float)(span.x/length),(float)(span.y/length),(float)(span.z/length)).transformInverse(eye);
                 ((RiftState)out).addDarkCore(pose,(m,v)->RiftGeometry.conduit(m,v,surface,length,time,eye.x,eye.y));
-            }else if(portal)((RiftState)out).addRift(pose,RiftGeometry::portalTube);
+            }else if(portal)portal(pose,RiftGeometry::portalTube);
             else ((RiftState)out).addDarkCore(pose,RiftGeometry::darkTube);
         }
         private void volume(Shape type,QuenchVolume model,float cx,float cy,float cz,float h,float yaw,float pitch){
-            rotation.set(facing.rotation).rotateY(yaw).rotateX(pitch);
+            if(type.stratum() || type==Shape.VOID_PLANE){
+                // Rock layers use local Y as their normal, portal strips use local Z.
+                rotation.set(basis).rotateZ(yaw).rotateX(type==Shape.VOID_PLANE?pitch-(float)(Math.PI/2):pitch);
+            }else rotation.set(basis).rotateY(yaw).rotateX(pitch);
             float size=h*model.half;
             boolean tree=type==Shape.OAK || type==Shape.WILLOW;
             boolean frostTree=tree && fusion!=null && fusion.isPair(Tone.Ice,Tone.Nature);
-            boolean cherry=tree && fusion!=null && fusion.isPair(Tone.Air,Tone.Nature);
+
             boolean wither=tree && fusion!=null && fusion.isPair(Tone.Dark,Tone.Nature);
             boolean storm=tree && fusion!=null && fusion.isPair(Tone.Lightning,Tone.Nature);
             float split=storm?(float)FirePair.pop((progress-.57)*3):0;
@@ -379,7 +410,7 @@ final class WandVolume extends SingleQuadParticle {
                 pose.translate(cx,cy,cz);
                 pose.rotate(rotation);
                 pose.scale(h,h,h);
-                ((RiftState)out).addRift(pose,model::drawPortal);
+                portal(pose,model::drawPortal);
             }
             for(int side=0;side<FACES.length;side++){
                 rotation.mul(FACES[side],face);
@@ -399,14 +430,14 @@ final class WandVolume extends SingleQuadParticle {
                     if(tree){
                         boolean leaf=(tint>>8&255)>(tint>>16&255);
                         if(frostTree)tint=leaf?(cell.y()>.54?0xccffff:0x6addff):0x3398d6;
-                        if(cherry && leaf)tint=cell.y()>.54?0xffc7d9:cell.z()>.08?0xf885b0:0xd54f91;
+
                         if(wither)tint=leaf?(cell.y()>.54?0x3f1c45:0x1a0c24):0x240c1c;
                         if(storm && branch>0 && Math.abs(cell.x())<.05)tint=split<.85?0xffac2b:0x381626;
                     }
                     if(type==Shape.PUFF && path instanceof ChannelMotion)tint=cell.y()<-.38?0xdee7ee:0xffffff;
                     if(type==Shape.ICE_DROP && path instanceof ChannelMotion)tint=cell.x()<-.2?0xffffff:cell.y()>.2?0xd5ffff:0x89dfff;
                     if(green)tint=FirePair.venomTint(tint);
-                    if(frozen && fusion.isPair(Tone.Earth,Tone.Ice))alpha*=.34f;
+
                     if(poisonedDrop)tint=cell.y()>.38?0xd4ff73:cell.x()>.08?0x58cb05:0x25892d;
                     if(venom && FirePair.crack(cell,1)>0)tint=0x8dfe0d;
                     if(black)tint=cell.y()>.54?0x70bfff:cell.x()>.16?0x302353:0x11102a;
@@ -421,29 +452,35 @@ final class WandVolume extends SingleQuadParticle {
                     else if(toxic)tint=tint==0xffdeff?0xcfff53:tint==0xb034fc?0x5de31d:0x186c26;
                     int rgb=(int)((tint>>16&255)*shade)<<16|(int)((tint>>8&255)*shade)<<8|(int)((tint&255)*shade);
                     out.add(Layer.TRANSLUCENT,x+size*normal.x,y+size*normal.y,z+size*normal.z,
-                            face.x,face.y,face.z,face.w,size,u,u,v,v,((int)(alpha*255)<<24)|rgb,LightCoordsUtil.FULL_BRIGHT);
+                            face.x,face.y,face.z,face.w,size,u,u,v,v,((int)(alpha*255)<<24)|particle(rgb),LightCoordsUtil.FULL_BRIGHT);
                 }
             }
         }
         @Override public void shape(Shape type,double x,double y,double z,double size,double angle,double tilt,int tint){
             float h=(float)size*radius;
-            facing.rotation.transform(point.set((float)x,(float)y,(float)z));
+            basis.transform(point.set((float)x,(float)y,(float)z));
             float cx=ox+point.x*radius,cy=oy+point.y*radius,cz=oz+point.z*radius;
             if(h<.002f || cx*cx+cy*cy+cz*cz<.36f+h*h*.36f)return;
+            if(type==Shape.DISC && eclipse()){
+                var pose=new com.mojang.blaze3d.vertex.PoseStack();
+                pose.translate(cx,cy,cz);
+                pose.scale(h,h,h);
+                ((RiftState)out).addDarkCore(pose,(m,v)->RiftGeometry.solidSphere(m,v,tint));
+                return;
+            }
             if(type==Shape.VOID_WIND || type==Shape.VOID_CORE){
                 var pose=new com.mojang.blaze3d.vertex.PoseStack();
                 pose.translate(cx,cy,cz);
-                pose.rotate(facing.rotation);
+                pose.rotate(basis);
                 pose.scale(h,h,h);
-                var state=(RiftState)out;
-                if(type==Shape.VOID_CORE)state.addRift(pose,RiftGeometry::sphere);
-                else state.addRift(pose,(matrix,vertices)->AirPair.ribbon(matrix,vertices,angle,tilt));
+                if(type==Shape.VOID_CORE)portal(pose,RiftGeometry::sphere);
+                else portal(pose,vertices->AirPair.ribbon(vertices,angle,tilt));
                 return;
             }
             var model=QuenchVolume.get(type);
             if(model!=null){
                 boolean aimedDrop=Double.isFinite(tilt) && (type==Shape.ICE_DROP || (type==Shape.DROP && path instanceof ChannelMotion));
-                volume(type,model,cx,cy,cz,h,(float)angle,type.rift() || type==Shape.AMETHYST || aimedDrop || type==Shape.JAW_A || type==Shape.JAW_B?(float)tilt:0);
+                volume(type,model,cx,cy,cz,h,(float)angle,type.rift() || type.stratum() || type==Shape.VOID_PLANE || type==Shape.ICE_SPIRE || type==Shape.AMETHYST || aimedDrop || type==Shape.JAW_A || type==Shape.JAW_B?(float)tilt:0);
                 return;
             }
             if(sprites==null)sprites=new TextureAtlasSprite[MASKS.length];
@@ -453,7 +490,7 @@ final class WandVolume extends SingleQuadParticle {
             var sprite=sprites[id];
             if(type==Shape.BEAM){
                 double planar=Math.sqrt(1-tilt*tilt);
-                var axis=facing.rotation.transform(new Vector3f((float)(planar*Math.cos(angle)),(float)tilt,(float)(planar*Math.sin(angle))));
+                var axis=basis.transform(new Vector3f((float)(planar*Math.cos(angle)),(float)tilt,(float)(planar*Math.sin(angle))));
                 var across=new Vector3f(-cx,-cy,-cz).cross(axis);
                 if(across.lengthSquared()<1e-6f)return;
                 across.normalize();
@@ -461,21 +498,30 @@ final class WandVolume extends SingleQuadParticle {
                 rotation.setFromNormalized(new org.joml.Matrix3f(axis,across,front));
             }else if(Double.isNaN(tilt))rotation.set(camera.rotation()).rotateZ(roll+(float)angle);
             else {
-                rotation.set(facing.rotation).rotateY((float)angle).rotateX((float)(tilt-Math.PI/2));
+                rotation.set(basis).rotateY((float)angle).rotateX((float)(tilt-Math.PI/2));
                 rotation.transformPositiveZ(normal);
                 if(normal.dot(cx,cy,cz)>0)rotation.rotateX((float)Math.PI);
             }
+            // A depth-writing core hides the far half of the orbit under shader transparency sorting.
+            if(shaderPass && type==Shape.DISC && (tint & 0xe0e0e0)==0){
+                var pose=new com.mojang.blaze3d.vertex.PoseStack();
+                pose.translate(cx,cy,cz);
+                pose.rotate(rotation);
+                pose.scale(h,h,h);
+                ((RiftState)out).addDarkCore(pose,(m,v)->RiftGeometry.disc(m,v,tint));
+                return;
+            }
             out.add(Layer.TRANSLUCENT,cx,cy,cz,rotation.x,rotation.y,rotation.z,rotation.w,h,
                     sprite.getU0(),sprite.getU1(),sprite.getV0(),sprite.getV1(),
-                    ((int)(fade*245)<<24)|tint,LightCoordsUtil.FULL_BRIGHT);
+                    ((int)(fade*245)<<24)|particle(tint),LightCoordsUtil.FULL_BRIGHT);
         }
         @Override public void block(double x,double y,double z,double half,double spin,int tint){
             float h=(float)half*radius*weight;
             if(h<.002f)return;
-            facing.rotation.transform(point.set((float)x,(float)y,(float)z));
+            basis.transform(point.set((float)x,(float)y,(float)z));
             float cx=ox+point.x*radius,cy=oy+point.y*radius,cz=oz+point.z*radius;
             if(cx*cx+cy*cy+cz*cz<(path==null?1.1f:.16f)+4*h*h)return;
-            rotation.set(facing.rotation);
+            rotation.set(basis);
             if (!aligned) rotation.rotateYXZ((float)spin,(float)spin*.38f,.24f);
             for(Quaternionf side:FACES){
                 rotation.mul(side,face);
@@ -484,7 +530,7 @@ final class WandVolume extends SingleQuadParticle {
                 float shade=Math.min(1,.86f+.17f*normal.y-.08f*normal.x);
                 int rgb=(int)((tint>>16&255)*shade)<<16|(int)((tint>>8&255)*shade)<<8|(int)((tint&255)*shade);
                 out.add(Layer.TRANSLUCENT,cx+h*normal.x,cy+h*normal.y,cz+h*normal.z,
-                    face.x,face.y,face.z,face.w,h,u,u,v,v,((int)(fade*245)<<24)|rgb,LightCoordsUtil.FULL_BRIGHT);
+                    face.x,face.y,face.z,face.w,h,u,u,v,v,((int)(fade*245)<<24)|particle(rgb),LightCoordsUtil.FULL_BRIGHT);
             }
         }
     }

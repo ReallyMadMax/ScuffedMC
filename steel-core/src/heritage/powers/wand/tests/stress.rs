@@ -4,6 +4,7 @@ use steel_registry::data_components::{
     vanilla_components::{CUSTOM_DATA, MAX_STACK_SIZE},
 };
 
+const IMPACT: [f32; 8] = [4., 5., 7., 10., 15., 22., 24., 26.];
 const RANKS: [&str; 8] = [
     "Common",
     "Uncommon",
@@ -58,6 +59,30 @@ fn check(s: &Spell) {
 }
 
 #[test]
+fn neutral_impact_damage_tracks_tiers_and_pair_bonus() {
+    init_vanilla_registry();
+    let mut input = grid();
+    input[3] = ItemStack::new(&i::BIRCH_PLANKS);
+    for &element in Element::ALL {
+        for (&rank, hp) in RANKS.iter().zip(IMPACT) {
+            input[0] = ItemStack::empty();
+            input[1] = stone(element, rank);
+            let read = |items: &[ItemStack]| Spell::read(&craft(items).unwrap()).unwrap();
+            let single = read(&input);
+            if element == Element::Divine {
+                assert_eq!(single.damage(), 4.);
+                break;
+            }
+            assert_eq!(single.damage(), hp, "{element:?} {rank}");
+            input[0] = stone(element, rank);
+            assert!((read(&input).damage() - hp * 4. / 3.).abs() < 1e-5);
+            input[0] = stone(Element::Ice, "Common");
+            assert!((read(&input).damage() - (hp + 4.) * 2. / 3.).abs() < 1e-5);
+        }
+    }
+}
+
+#[test]
 fn element_power_is_local_and_survives_rebinding() {
     init_vanilla_registry();
     let mut input = grid();
@@ -69,9 +94,8 @@ fn element_power_is_local_and_survives_rebinding() {
         bench[4] = craft(&input).unwrap();
         let spell = Spell::read(&craft(&unpack(&bench).unwrap()).unwrap()).unwrap();
         let scale = 10_f64.powf(n as f64 / 7.);
-        assert!(
-            (spell.element_damage(0) as f64 / common.element_damage(0) as f64 - scale).abs() < 1e-5
-        );
+        let ratio = spell.element_damage(0) / common.element_damage(0);
+        assert!((ratio - IMPACT[n] / IMPACT[0]).abs() < 1e-5);
         assert_eq!(
             spell.element_ticks(0, 160),
             (common.element_ticks(0, 160) as f64 * scale) as i32

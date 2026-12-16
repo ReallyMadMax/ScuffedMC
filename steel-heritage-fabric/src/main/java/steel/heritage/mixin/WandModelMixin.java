@@ -48,20 +48,26 @@ abstract class WandModelMixin {
         var kind=GemFinish.familiar(look.finishes());
         if(layers.ancestryLayerCount()!=(kind==null?2:1))return;
         if(kind!=null){
-            for(int part=0;part<kind.parts();part++){
+            boolean pair=GemFinish.paired(look.finishes());
+            for(int n=0;n<(pair?2:1);n++){
+              var mount=FamiliarMotion.mount(n,pair,ms);
+              if(pair)kind=look.finishes().get(n).rig();
+              for(int part=0;part<kind.parts();part++){
                 int start=layers.ancestryLayerCount();
                 models.getItemModel(Identifier.parse("steel_heritage:familiar/"+kind.id+"_"+part))
                     .update(state,stack,(ItemModelResolver)(Object)this,context,
                         level instanceof ClientLevel client?client:null,owner,seed);
                 // Each model spans 64 voxels per block. Pose about the crystal, independently of its spin.
-                var pose=new Matrix4f().translation(.5f,FamiliarMotion.CENTER/16,.5f)
-                    .scale(FamiliarMotion.SPAN/(48*16)).mul(kind.pose(part,ms))
+                var pose=new Matrix4f().translation(.5f+mount.x()/16,mount.y()/16,.5f+mount.z()/16)
+                    .scale(mount.span()/(48*16)).mul(kind.pose(part,ms))
                     .scale(64).translate(-.5f,-.5f,-.5f);
                 for(int i=start;i<layers.ancestryLayerCount();i++){
                     var joint=layers.ancestryLayers()[i];
                     joint.setLocalTransform(pose);
                     GemLight.familiar(joint);
                 }
+                GemLight.accents(state,stack,context,kind,part,ms,pose);
+              }
             }
         }else{
             var gem=layers.ancestryLayers()[1];
@@ -69,13 +75,19 @@ abstract class WandModelMixin {
             gem.setLocalTransform(turn);
             var star=GemFinish.divine(look.finishes());
             if(star!=null)GemLight.illuminate(gem,star.fire(ms));
+            else if(look.finishes().stream().anyMatch(GemFinish::replacesBody))
+                GemLight.replaceBody(gem,!look.finishes().getFirst().splitStar());
+            int stars=GemFinish.starCount(look.finishes());
             for(var cut:look.finishes()){
                 int start=layers.ancestryLayerCount();
-                if(star==null)models.getItemModel(cut.model()).update(state,stack,(ItemModelResolver)(Object)this,context,
+                if(star==null)models.getItemModel(cut.model(stars)).update(state,stack,(ItemModelResolver)(Object)this,context,
                     level instanceof ClientLevel client?client:null,owner,seed);
                 for(int i=start;i<layers.ancestryLayerCount();i++){
                     var layer=layers.ancestryLayers()[i];
-                    layer.setLocalTransform(turn);
+                    // Seat the smaller cut under the complete Divine rays.
+                    layer.setLocalTransform(stars==1 && !cut.splitStar()
+                        ?new Matrix4f(turn).scaleAround(1.055f/1.312f,1-.58f/(cut.index()==0?2.58f:2.4f),1.055f/1.312f,.5f,(cut.index()==0?18.38f:13.4f)/16,.5f)
+                        :turn);
                     if(cut.luminous())GemLight.illuminate(layer,cut.fire(ms));
                 }
                 cut.lights(ms,light->{

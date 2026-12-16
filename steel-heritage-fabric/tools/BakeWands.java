@@ -17,7 +17,7 @@ class BakeWands {
     static final int W=144,H=320,FRAMES=WandMotion.FRAMES;
     static final BufferedImage staffs=image(W*5,496);
     static final BufferedImage bodies=image(W*WandMaterial.values().length,H),crystals=image(64*FRAMES,H*2);
-    static final BufferedImage stars=image(80*FRAMES,192);
+    static final BufferedImage stars=image(80*FRAMES,576);
     static BufferedImage image(int w,int h){return new BufferedImage(w,h,BufferedImage.TYPE_INT_ARGB);}
     record Box(double x,double bottom,double z,double width,double top,double depth,int paint){
         // The shaft inlay shares the gem tint but stays on the handle.
@@ -138,6 +138,8 @@ class BakeWands {
         parts.add(new Box(0,y,0,width,top,width,paint));
     }
 
+    int forkStart,forkEnd;
+    boolean open;
     void shape(){
         // Tapered ferrule, wrapped grip, two brass collars and an exposed shaft.
         if(staff)lowerStaff();
@@ -166,7 +168,9 @@ class BakeWands {
             }
         }
         for(int i=0;i<7;i++)band(-1+i*.60,-.88+i*.60,1.57,RIM);
+        forkStart=parts.size();
         crown();
+        forkEnd=parts.size();
         // Two smaller cuts per original step, keeping the socket belt at y=15.8.
         band(13.4,13.775,1.25,GEM);
         band(13.775,14.15,1.68,GEM);
@@ -174,10 +178,6 @@ class BakeWands {
         band(14.5,14.85,2.36,GEM);
         band(14.85,15.8,2.6,GEM);
         band(15.8,16.75,2.6,GEM);
-        for(int sign:new int[]{-1,1}){
-            parts.add(new Box(sign*1.355,14.85,0,.13,16.75,1.88,BRIGHT));
-            parts.add(new Box(sign*1.47,15.14,0,.11,16.46,1.24,BRIGHT));
-        }
         band(16.75,17.175,2.33,BRIGHT);
         band(17.175,17.6,1.98,BRIGHT);
         band(17.6,17.99,1.60,BRIGHT);
@@ -185,9 +185,6 @@ class BakeWands {
         band(18.38,18.69,.82,TIP);
         band(18.69,19,.40,TIP);
         for(int sign:new int[]{-1,1}){
-            // A tiny four-point reflection on the crystal and an inset on the shaft.
-            parts.add(new Box(-.52,15.28,sign*1.32,.23,16.34,.06,TIP));
-            parts.add(new Box(-.52,15.72,sign*1.33,.77,15.91,.06,TIP));
             parts.add(new Box(0,5.88,sign*.66,.54,7.56,.06,TRIM));
             parts.add(new Box(0,6.32,sign*.67,.89,7.12,.07,TRIM));
             parts.add(new Box(0,6.07,sign*.71,.34,7.37,.07,GEM));
@@ -367,6 +364,12 @@ class BakeWands {
             Map.of("type","minecraft:custom_model_data","index",1,"default",0xfffaff));
         write(root.resolve("items/"+path+"_unique.json"),Map.of("model",Map.of(
             "type","minecraft:model","model","steel_heritage:item/"+path,"tints",tints)));
+        var bare=new ArrayList<>(handle);
+        bare.subList(forkStart,forkEnd).clear();
+        write(root.resolve("models/item/"+path+"_open.json"),Map.of("textures",textures,
+            "gui_light","front","display",display,"elements",bare));
+        write(root.resolve("items/"+path+"_pair_unique.json"),Map.of("model",Map.of(
+            "type","minecraft:model","model","steel_heritage:item/"+path+"_open","tints",tints)));
         for(String crown:List.of("crystal","divine"))
             write(root.resolve("items/"+path+(crown.equals("crystal")?"":"_"+crown)+".json"),Map.of("model",Map.of("type","minecraft:composite","models",List.of(
             Map.of("type","minecraft:model","model","steel_heritage:item/"+path,"tints",tints),
@@ -374,6 +377,7 @@ class BakeWands {
     }
 
     // The handle and its inset share a turn. The crown spins independently.
+    int reliefRow=-1;
     void preview(int f,boolean rotating){
         double angle=.32+2*PI*f/FRAMES,cs=cos(angle),sn=sin(angle);
         var boxes=parts.stream().filter(b->b.rotating()==rotating).toList();
@@ -387,8 +391,8 @@ class BakeWands {
             double v=(H/2-py-.5)/13.2;
             double[] origin={cs*u+sn*st*v,8+ct*v,sn*u-cs*st*v};
             double best=-100;
-            int color=0,paint=-1;
-            double cutS=0,cutY=0,cutLight=0;
+            int color=0,paint=-1,side=0,owner=0;
+            double cutS=0,cutY=0,cutLight=0,slope=0;
             boolean bevel=false;
             for(Box b:boxes){
                 if(abs(origin[1]-(b.bottom+b.top)/2)>(b.top-b.bottom)/2+1.2)continue;
@@ -409,24 +413,37 @@ class BakeWands {
                 if(divine)t=(2+5*t)/16;
                 int i=clamp((int)(s*32),0,31),j=clamp((int)(t*32),0,31);
                 paint=b.paint;
+                if(reliefRow>=0){
+                    color=shade(paint,face==1?1.13:face==0?.91:1);
+                    continue;
+                }
+                if(divine)owner=BakeGemCuts.starOwner(b);
+                side=face==0?(dir[0]<0?2:3):(dir[2]<0?0:1);
                 int rgb=paint>=GEM?gems.getRGB(clamp((int)(s*128),0,127),clamp((int)(t*128),0,127)):bases.getRGB(paint*32+i,m.ordinal()*32+j);
                 double light=face==1?1.16:face==0?.83+.29*cs*signum(sn):.83-.29*sn*signum(cs);
                 color=shade(rgb,paint>=GEM?.7+.45*light:light);
                 bevel=b.x!=0 && face==0;
                 cutS=bevel?z/2.6+.5:s;
                 cutY=face!=1 && (b.x==0 || bevel)?origin[1]+best*dir[1]:0;
+                slope=face==0?-dir[2]/abs(dir[0]):-dir[0]/abs(dir[2]);
                 cutLight=.7+.45*light;
             }
             if(paint<0)continue;
-            if(divine){
-                stars.setRGB(f*80+px,py+(paint==BRIGHT?96:0),color);
+            if(reliefRow>=0){
+                if(paint>BRIGHT && py>=16)BakeGemCuts.detail.setRGB(f*64+px,reliefRow*80+py-16,color);
                 continue;
             }
-            if(rotating && paint!=TIP)BakeGemCuts.project(f,px,py,cutS,cutY,cutLight,bevel);
+            if(divine){
+                int row=py+(paint==BRIGHT?96:0);
+                stars.setRGB(f*80+px,row,color);
+                stars.setRGB(f*80+px,row+192*(owner+1),color);
+                continue;
+            }
+            if(rotating && paint!=TIP)BakeGemCuts.project(f,px,py,cutS,cutY,cutLight,bevel,slope,side);
             if(!rotating && paint!=GEM){
                 int row=staff?m.staffIndex():m.ordinal();
                 turns.setRGB(f%24*W+px,f/24*height+py,color);
-                if(f==0)(staff?staffs:bodies).setRGB(row*W+px,py,color);
+                if(!open && f==0)(staff?staffs:bodies).setRGB(row*W+px,py,color);
             }
             else if(!rotating){
                 if(m==WandMaterial.Oak && !staff)
@@ -439,6 +456,12 @@ class BakeWands {
         turns=image(W*24,(staff?staffs.getHeight():H)*2);
         for(int f=0;f<FRAMES;f++)preview(f,false);
         ImageIO.write(turns,"png",root.resolve("textures/gui/turn/"+m.id+(staff?"_staff":"")+".png").toFile());
+        // Two Unique runes fill all eight cells, so the handle has no rotating sockets.
+        open=true;
+        parts.subList(forkStart,forkEnd).clear();
+        turns=image(W,staff?496:H);
+        preview(0,false);
+        ImageIO.write(turns,"png",root.resolve("textures/gui/turn/"+m.id+(staff?"_staff":"")+"_open.png").toFile());
         turns=null;
     }
 

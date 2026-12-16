@@ -521,11 +521,9 @@ impl Wands {
             && !s.has(Mercy)
             && !p.is_passenger()
             && !p.is_awaiting_teleport()
-            && let Some(other) = nearby(&w, at, s.stat(Exchange)).into_iter().find(|e| {
-                barrage::hostile(e.as_ref())
-                    && !e.is_passenger()
-                    && visible(&w, at, e.bounding_box().center())
-            })
+            && let Some(other) = super::mobs_in_sphere(&w, at, s.stat(Exchange), None)
+                .into_iter()
+                .find(|e| !e.is_passenger() && visible(&w, at, e.bounding_box().center()))
         {
             let here = p.position();
             let there = other.position();
@@ -539,7 +537,7 @@ impl Wands {
             }
         }
         let fallen = if s.has(Resurrection) && !s.has(Mercy) {
-            nearby(&w, at, s.radius())
+            super::mobs_in_sphere(&w, at, s.radius(), None)
         } else {
             Vec::new()
         };
@@ -552,7 +550,7 @@ impl Wands {
         s.apply_impact(p, &w, at, strength, dir, direct, mode);
         if s.has(Ward) {
             let until = now + s.buff_ticks(Ward, super::impact::BUFF_TICKS) as u64;
-            for a in allies(&w, at, s.base_radius() + 1.) {
+            for a in super::players_in_sphere(&w, at, s.base_radius() + 1.) {
                 if s.supports(p, &a)
                     && Some(a.id()) != direct
                     && a.get_absorption_amount() > 0.
@@ -570,7 +568,7 @@ impl Wands {
             }
         }
         if !s.has(Familiar) && s.personal_guard() {
-            let mut recipients = allies(&w, at, s.base_radius() + 1.);
+            let mut recipients = super::players_in_sphere(&w, at, s.base_radius() + 1.);
             recipients.retain(|a| {
                 s.supports(p, a)
                     && Some(a.id()) != direct
@@ -835,7 +833,7 @@ impl Wands {
                     } else if *r == Totem {
                         s.fx(&w, "utility", at, DVec3::ZERO, 0.4);
                     }
-                    for a in allies(&w, at, radius) {
+                    for a in super::players_in_sphere(&w, at, radius) {
                         if !s.supports(&p, &a) || !visible(&w, at, a.bounding_box().center()) {
                             continue;
                         }

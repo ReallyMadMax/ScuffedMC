@@ -9,7 +9,7 @@
     "Venom": 15,
     "Cosmic": 0,
     "Divine": 0,
-    "Void": 0,
+    "Void": 30,
     "Light": 0,
     "Dark": 15,
     "Ice": -30
@@ -24,7 +24,7 @@
     "Venom": 0,
     "Cosmic": 0,
     "Divine": 0,
-    "Void": 0,
+    "Void": 30,
     "Light": 0,
     "Dark": 15,
     "Ice": 15
@@ -39,7 +39,7 @@
     "Venom": 0,
     "Cosmic": 15,
     "Divine": 0,
-    "Void": 0,
+    "Void": 30,
     "Light": 0,
     "Dark": -15,
     "Ice": 0
@@ -54,7 +54,7 @@
     "Venom": -15,
     "Cosmic": 0,
     "Divine": 0,
-    "Void": 15,
+    "Void": 30,
     "Light": 0,
     "Dark": 0,
     "Ice": -15
@@ -69,7 +69,7 @@
     "Venom": 0,
     "Cosmic": 15,
     "Divine": 0,
-    "Void": -15,
+    "Void": 30,
     "Light": 0,
     "Dark": 0,
     "Ice": 0
@@ -84,7 +84,7 @@
     "Venom": 30,
     "Cosmic": 0,
     "Divine": 0,
-    "Void": -15,
+    "Void": 30,
     "Light": 0,
     "Dark": 0,
     "Ice": -15
@@ -99,7 +99,7 @@
     "Venom": 0,
     "Cosmic": 30,
     "Divine": 0,
-    "Void": 0,
+    "Void": 30,
     "Light": -15,
     "Dark": 0,
     "Ice": 0
@@ -114,7 +114,7 @@
     "Venom": -30,
     "Cosmic": 0,
     "Divine": 0,
-    "Void": 15,
+    "Void": 30,
     "Light": 15,
     "Dark": 0,
     "Ice": 0
@@ -135,19 +135,19 @@
     "Ice": 0
   },
   "Void": {
-    "Water": 0,
-    "Fire": 0,
-    "Nature": 0,
-    "Earth": -15,
-    "Lightning": 15,
-    "Air": 15,
-    "Venom": 0,
-    "Cosmic": -15,
+    "Water": 30,
+    "Fire": 30,
+    "Nature": 30,
+    "Earth": 30,
+    "Lightning": 30,
+    "Air": 30,
+    "Venom": 30,
+    "Cosmic": 30,
     "Divine": 0,
     "Void": 0,
     "Light": 30,
-    "Dark": 0,
-    "Ice": 0
+    "Dark": 30,
+    "Ice": 30
   },
   "Light": {
     "Water": 0,
@@ -159,7 +159,7 @@
     "Venom": 15,
     "Cosmic": -15,
     "Divine": 0,
-    "Void": -30,
+    "Void": 30,
     "Light": 0,
     "Dark": 30,
     "Ice": 15
@@ -174,7 +174,7 @@
     "Venom": 0,
     "Cosmic": 0,
     "Divine": 0,
-    "Void": 0,
+    "Void": 30,
     "Light": -30,
     "Dark": 0,
     "Ice": 30
@@ -189,7 +189,7 @@
     "Venom": 0,
     "Cosmic": 0,
     "Divine": 0,
-    "Void": 0,
+    "Void": 30,
     "Light": -15,
     "Dark": -30,
     "Ice": 0

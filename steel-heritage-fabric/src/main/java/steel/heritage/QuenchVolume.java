@@ -25,16 +25,19 @@ final class QuenchVolume {
             int n=switch(type){
                 case PUFF,WISP,FLECK -> 6;
                 case DROP, ICE_DROP -> 9;
-                case AMETHYST -> 13;
+                case AMETHYST, ICE_SPIRE -> 13;
                 case VENOM_FOAM -> 8;
                 case ICEBERG,FROZEN_FIRE -> 21;
                 case SUN, TOXIC_PLANET, ICE_WORLD, CORE_ROCK -> 15;
                 case GEODE, LEFT_ROCK, RIGHT_ROCK -> 19;
+                case PINNACLE -> 25;
+                case STRATUM0, STRATUM1, STRATUM2, STRATUM3 -> 20;
+                case VOID_PLANE -> 41;
                 case BOULDER -> 15;
                 case STONE, CANOPY, FROST_LEAVES, CHERRY, DECAY, CLOUD, GAS -> 7;
                 case SPROUT, OCEAN_PLANET, LAVA_PLANET -> 9;
                 case RINGED_PLANET -> 15;
-                case DIVINE_SWORD -> SWORD_GRID;
+                case DIVINE_SWORD, SABRE, GREATSWORD -> SWORD_GRID;
                 default -> type.plant()?PlantCells.N:type.rift()?RIFT_GRID:type.floorFlame()?11:0;
             };
             if(n!=0)CACHE[type.ordinal()]=new QuenchVolume(type,n);
@@ -51,7 +54,7 @@ final class QuenchVolume {
             cells[(y*stride+z)*stride+x]=plant!=null?plant[((x-1)*n+y-1)*n+z-1]:color(type,(2.*x-1)/n-1,(y-.5)/n,(2.*z-1)/n-1);
         // Merge each scanline of the aperture into a single two-sided strip.
         var strips=new ArrayList<Strip>();
-        if(type.rift())for(int y=1;y<=n;y++){
+        if(type.rift() || type==Shape.VOID_PLANE)for(int y=1;y<=n;y++){
             int start=(y*stride+(n+1)/2)*stride;
             int x=1;
             while(x<=n){
@@ -76,13 +79,13 @@ final class QuenchVolume {
         }
     }
 
-    void drawPortal(com.mojang.blaze3d.vertex.PoseStack.Pose pose,com.mojang.blaze3d.vertex.VertexConsumer out){
+    void drawPortal(PortalSurface out){
         for(Strip row:portal)for(int side=-1;side<=1;side+=2){
             float x0=side==1?row.left:row.right, x1=side==1?row.right:row.left;
-            out.addVertex(pose,x0,row.bottom,0);
-            out.addVertex(pose,x1,row.bottom,0);
-            out.addVertex(pose,x1,row.top,0);
-            out.addVertex(pose,x0,row.top,0);
+            out.vertex(x0,row.bottom,0);
+            out.vertex(x1,row.bottom,0);
+            out.vertex(x1,row.top,0);
+            out.vertex(x0,row.top,0);
         }
     }
 
@@ -105,21 +108,26 @@ final class QuenchVolume {
                 ice<.60?0x78e8ff:ice<.79?0xa0efff:0xddfcff;
     }
 
-    // Mirrored pixel relief for the stationary Divine emblem, tip at row zero.
-    private static int sword(int x,int y,int z){
+    // Mirrored pixel relief for the Divine swords, tip at row zero.
+    private static int sword(Shape type,int x,int y,int z){
+        boolean broad=type==Shape.GREATSWORD,thin=type==Shape.SABRE;
         int gold=0xffbd26, shine=0xffef85, amber=0xc27313;
         if(z>2)return 0;
         int gem=x+abs(y-22);
         if(gem<=2 && z<=2)return gem==2?shine:gem==1?0x23cee6:0xe3ffff;
         if(z>1)return 0;
         if(x>=3 && x<=9){
-            int row=22+max(0,x-6);
+            int row=22+(broad?-1:1)*max(0,x-(thin?4:6));
+            if(thin && x>7)return 0;
+            if(broad && x>=7 && abs(y-row)<=2)return y==row?0xb16afa:gold;
             if(y==row || y==row-1)return y==row?shine:gold;
             if(y==row-2 && x<8 && z==0)return amber;
         }
         if(y>=30 && x+abs(y-31)<=1)return y==31&&x==0?0x49edff:gold;
         if(y>=25 && y<30 && x<=1)return y==25||y==29?gold:x==0?0x634298:0x331e64;
-        if(y>23 || x>min(2,(y+1)/2))return 0;
+        if(y>23 || x>min(broad?4:thin?1:2,(y+1)/2))return 0;
+        if(broad)return x==4?gold:x==0?0xc792ff:x==3?0x94cbff:0xfff7d6;
+        if(thin)return x==1?0x80edff:shine;
         if(x==2)return z==0?gold:0;
         if(x==0)return y>=16?shine:0xfffffc;
         return z==0?0xfff7b5:0xc2edff;
@@ -172,12 +180,21 @@ final class QuenchVolume {
         int side=offset<0?2:3;
         return (lo[side]+u*(hi[side]-lo[side]))*frame/7.-abs(offset);
     }
-    private static int fissure(int frame,int x,int y,int z){
+    // A union of two torn diagonals keeps the shared center free of internal rims.
+    private static double crossReach(int frame,int x,int row){
+        int y=row-RIFT_GRID/2;
+        double cut=1.4*sin(.82*y)+.7*sin(1.93*y);
+        double distance=min(abs(x-.91*y-cut),abs(x+.91*y+.8*cut));
+        return (9.8-.32*abs(y)+1.3*sin(1.4*y+.3*x))*frame/7.-distance;
+    }
+    private static int fissure(int frame,int x,int y,int z,boolean crossed){
         if(z>1)return 0;
-        double edge=reach(frame,x,y);
+        double edge=crossed?crossReach(frame,x,y):reach(frame,x,y);
         if(edge<-.55)return 0;
         // The long horizontal cuts also need a continuous lip above and below.
-        if(edge>=1.35 && (reach(frame,x,y-1)<-.55 || reach(frame,x,y+1)<-.55))edge=1;
+        if(edge>=1.35 && (crossed?
+                crossReach(frame,x,y-1)<-.55 || crossReach(frame,x,y+1)<-.55 :
+                reach(frame,x,y-1)<-.55 || reach(frame,x,y+1)<-.55))edge=1;
 
         if(edge<.45)return z==1?0xb034fc:0x6420af;
         if(edge<1.35)return z==1?0xffdeff:0xdf63ff;
@@ -186,6 +203,27 @@ final class QuenchVolume {
     }
     private static int color(Shape type,double x,double y,double z){
         switch(type){
+            case VOID_PLANE -> {
+                if(abs(z)>.01)return 0;
+                double r=hypot(x,2*y-1);
+                return r>1?0:r>.958?0xaa28ed:r>.895?0xf497ff:PORTAL;
+            }
+            case STRATUM0, STRATUM1, STRATUM2, STRATUM3 -> {
+                // Same grid, palette and silhouette on all four pieces. Never rescale a slice.
+                int layer=min(3,(int)(5*y));
+                return layer==type.ordinal()-Shape.STRATUM0.ordinal()?rock(x,y,z):0;
+            }
+            case PINNACLE -> {
+                // A leaning, faceted crag with slanted mineral seams.
+                double u=x-.26*(y-.32),v=z+.17*y;
+                double width=.72*pow(1-y,.78)+.022;
+                double ridge=max(abs(u),max(abs(v)*1.13,abs(u-.68*v)*.93));
+                if(ridge>width || abs(u+v)>width*1.32)return 0;
+                double layer=y+.21*x-.08*z+.024*sin(z*12);
+                if(abs(layer-.34)<.026 || abs(layer-.70)<.025)return 0xe4ba8b;
+                double light=y-.27*u+.12*v+.05*sin(22*layer);
+                return light>.78?0xeacfa9:light>.57?0xc39c79:light>.39?0xa47a60:light>.19?0x825c4c:0x59434a;
+            }
             case BOULDER, STONE -> {return rock(x,y,z);}
             case CANOPY, FROST_LEAVES, CHERRY, DECAY, CLOUD, GAS -> {
                 double grain=sin(13*x+7*z+5*y)*cos(19*z-8*y);
@@ -208,10 +246,15 @@ final class QuenchVolume {
             default -> {}
         }
         if(type.rift())return fissure(type.riftFrame(),(int)round(x*RIFT_GRID/2),(int)(y*RIFT_GRID),
-                (int)round(abs(z)*RIFT_GRID/2));
-        if(type==Shape.DIVINE_SWORD)return sword((int)round(abs(x)*SWORD_GRID/2),
+                (int)round(abs(z)*RIFT_GRID/2),type.crossed());
+        if(type==Shape.DIVINE_SWORD || type==Shape.SABRE || type==Shape.GREATSWORD)return sword(type,(int)round(abs(x)*SWORD_GRID/2),
                 (int)(y*SWORD_GRID),(int)round(abs(z)*SWORD_GRID/2));
         if(type==Shape.ICEBERG || type==Shape.FROZEN_FIRE)return ice(x,y,z);
+        if(type==Shape.ICE_SPIRE){
+            double radius=.34*min(1,1.68*(1-y));
+            if(abs(x)+.78*abs(z)>radius)return 0;
+            return y>.77?0xf6ffff:x<-.08?0x3491ec:z>0?0x8ff4ff:0x54cfff;
+        }
         if(type==Shape.AMETHYST){
             double width=.43*min(1,3.2*(1-y));
             if(max(abs(x),.5*abs(x)+.866*abs(z))>width)return 0;

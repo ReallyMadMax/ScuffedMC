@@ -6,20 +6,23 @@ import steel.heritage.ElementMotion.Plot;
 
 /** Void impacts in the local frame of the struck surface. */
 final class VoidStudies {
+    private static final ElementMotion.Shape[] SLICES={STRATUM0,STRATUM1,STRATUM2,STRATUM3};
     static void earth(PairStage s){
-        Plot out=s.out();
-        double t=s.t(),a=s.angle(),g=s.grow(),y=.96;
-        out.shape(VOID_CORE,0,y,0,.45*g,a,0,0xffffff);
-        out.sprite(RING,0,y,0,.47*g,a,0x9a63ea);
-        int count=4+SpellVariant.index(s.seed(),3);
-        double tilt=.74+.24*s.v(1),axis=PI*s.v(23);
-        double orbit=a+(s.v(2)<0?-1:1)*t*(5.4+.56*s.v(3));
-        for(int i=0;i<count;i++){
-            double b=orbit+2*PI*i/count,r=(.94+.036*s.v(4+i))*g;
-            double x=r*cos(b)*cos(tilt),z=r*sin(b);
-            double size=(.246+.039*s.v(10+i))*g;
-            out.shape(BOULDER,x*cos(axis)-z*sin(axis),y+r*cos(b)*sin(tilt),
-                    x*sin(axis)+z*cos(axis),size,b+3*t*s.v(16+i),0,0xffffff);
+        // Cut the same boulder three times, then separate the pieces along the cut normal.
+        double t=s.t(),size=.82*s.grow();
+        double open=FirePair.pop((t-.12)*4.5)*FirePair.pop((.93-t)*5);
+        double roll=(s.v(0)<0?-1:1)*(.34+.09*s.v(1)),pitch=.29+.06*s.v(2);
+        double nx=-sin(roll)*cos(pitch),ny=cos(roll)*cos(pitch),nz=sin(pitch);
+        double gap=.31*open*size;
+        double center=size*1.03+gap*1.5;
+        for(int i=0;i<SLICES.length;i++){
+            double d=(i-1.5)*gap;
+            s.out().shape(SLICES[i],nx*d,center+ny*d,nz*d,size,roll,pitch,0xffffff);
+            if(i==3 || open==0)continue;
+            // Local cuts at -0.6, -0.2, +0.2. Discs sit halfway across the new gaps.
+            double mid=d+.5*gap+(.4*i-.6)*size;
+            double radius=size*(i==1?1.42:1.29)*FirePair.pop(open*1.4);
+            s.out().shape(VOID_PLANE,nx*mid,center+ny*mid,nz*mid,radius,roll,pitch,0xffffff);
         }
     }
 

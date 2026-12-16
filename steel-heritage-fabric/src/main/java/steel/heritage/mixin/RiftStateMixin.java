@@ -25,6 +25,14 @@ abstract class RiftStateMixin implements RiftState {
     @Unique private static final Identifier DARK_CORE_TEXTURE=Identifier.fromNamespaceAndPath("steel_heritage","textures/particle/glint.png");
     @Unique private final java.util.BitSet ancestryDark=new java.util.BitSet();
 
+    @Unique private static final Identifier SKY_TEXTURE=Identifier.fromNamespaceAndPath("steel_heritage","textures/particle/rift_sky.png");
+    @Unique private final java.util.BitSet ancestrySky=new java.util.BitSet();
+
+    public void addSky(PoseStack pose,CustomGeometryRenderer geometry){
+        ancestrySky.set(ancestryPortals.size());
+        addRift(pose,geometry);
+    }
+
     public void addDarkCore(PoseStack pose,CustomGeometryRenderer geometry){
         ancestryDark.set(ancestryPortals.size());
         addRift(pose,geometry);
@@ -37,6 +45,7 @@ abstract class RiftStateMixin implements RiftState {
 
     @Inject(method="clear",at=@At("HEAD"))
     private void ancestryReset(CallbackInfo ci){
+        ancestrySky.clear();
         ancestryDark.clear();
         ancestryPoses.clear();
         ancestryPortals.clear();
@@ -45,6 +54,7 @@ abstract class RiftStateMixin implements RiftState {
     @Inject(method="submit",at=@At("HEAD"))
     private void ancestrySubmit(SubmitNodeCollector collector,CameraRenderState camera,CallbackInfo ci){
         for(int i=0;i<ancestryPortals.size();i++)
-            collector.submitCustomGeometry(ancestryPoses.get(i),ancestryDark.get(i)?RenderTypes.entitySolid(DARK_CORE_TEXTURE):RenderTypes.endPortal(),ancestryPortals.get(i));
+            collector.submitCustomGeometry(ancestryPoses.get(i),ancestrySky.get(i)?RenderTypes.entitySolid(SKY_TEXTURE):
+                    ancestryDark.get(i)?RenderTypes.entitySolid(DARK_CORE_TEXTURE):RenderTypes.endPortal(),ancestryPortals.get(i));
     }
 }

@@ -38,6 +38,19 @@ impl Tier {
     pub const fn steps(self) -> u32 {
         self as u32
     }
+    /// Unmodified single-element impact in health points, separate from effect scaling.
+    pub(super) const fn impact_damage(self) -> f32 {
+        match self {
+            Self::Common => 4.,
+            Self::Uncommon => 5.,
+            Self::Rare => 7.,
+            Self::Epic => 10.,
+            Self::Legendary => 15.,
+            Self::Mythic => 22.,
+            Self::Divine => 24.,
+            Self::Unique => 26.,
+        }
+    }
     pub fn scale(self) -> f64 {
         const UNIQUE_MULTIPLIER: f64 = 10.;
         UNIQUE_MULTIPLIER.powf(f64::from(self.steps()) / f64::from(Self::Unique.steps()))

@@ -120,15 +120,16 @@ record FirePair(Tone other,long seed) implements PairMotion {
     }
 
     private void wildfire(Plot out,double t){
-        double size=PlantMotion.tree(out,t*1.55,seed,0,.83);
-        for(int i=0;i<15;i++){
-            double b=angle()+2.4*i,r=size*(.43+.16*v(i+1));
-            ElementMotion.flame(out,t,i,b,r*cos(b),size*(1.12+.43*v(i+21)),r*sin(b),
-                    .63*pop((t-.24-.12*v(i+44))*5)*fade(t));
-        }
-        for(int i=0;i<6;i++){
-            double a=angle()+i*2.4;
-            ElementMotion.flame(out,t,i,a,.15*cos(a),i*.095,.15*sin(a),.64*pop((t-.035*i)*6)*fade(t));
+        double h=.69*pop(5*t)*fade(t);
+        out.shape(ROSE,0,h,0,h,angle(),0,0xffffff);
+        for(int i=0;i<5;i++){
+            double a=angle()+i*2*PI/5+.15*v(i+1);
+            for(int j=0;j<4;j++){
+                double u=(2.7*t+.2*i-.085*j+1)%1,r=1.05*u;
+                double y=1.69*h*(1-u*u)+.48*sin(PI*u);
+                ElementMotion.flame(out,t,i+j,a,r*cos(a),y,r*sin(a),
+                    (.51-.09*j)*pop((t-.16)*7)*fade(t)*sin(PI*u));
+            }
         }
     }
 
@@ -147,7 +148,7 @@ record FirePair(Tone other,long seed) implements PairMotion {
     }
 
     private void furnace(Plot out,double t){
-        double size=(1.07+.07*v(1))*pop(t*5),yaw=-1.12+.28*v(2),tilt=-.36+.10*v(3);
+        double size=(1.07+.07*v(1))*pop(t*5),yaw=.28*v(2),tilt=-.36+.10*v(3);
         int frame=ElementMotion.riftFrame(t);
         var type=ElementMotion.Shape.riftAt(frame);
         out.shape(type,0,.94*size,0,size,yaw,tilt,0xffffff);

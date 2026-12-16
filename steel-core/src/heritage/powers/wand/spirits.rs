@@ -123,11 +123,9 @@ impl Spirit {
             if s.has(Mercy) {
                 return None;
             }
-            nearby(w, at, s.base_radius()).into_iter().find(|e| {
-                barrage::hostile(e.as_ref())
-                    && e.as_mob().is_some()
-                    && visible(w, at, e.bounding_box().center())
-            })?
+            super::mobs_in_sphere(w, at, s.base_radius(), None)
+                .into_iter()
+                .find(|e| e.as_mob().is_some() && visible(w, at, e.bounding_box().center()))?
         } else {
             let kind = match r {
                 Resurrection => fallen?,

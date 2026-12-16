@@ -23,7 +23,7 @@ public final class WandTooltip implements ClientTooltipComponent {
 
     public static boolean show(GuiGraphicsExtractor g,ItemStack item,List<Component> lines,int x,int y){
         var look=WandAppearance.read(item);
-        if(look==null || look.finishes().isEmpty() || lines.isEmpty())return false;
+        if(look==null || !item.has(DataComponents.CONTAINER) || lines.isEmpty())return false;
         var font=Minecraft.getInstance().font;
         var count=lines.stream().filter(line->line.getString().matches("[0-8]/8 wand slots")).findFirst();
         if(count.isEmpty())return false;
@@ -40,13 +40,15 @@ public final class WandTooltip implements ClientTooltipComponent {
         title=lines.get(first).copy().withStyle(style->style.withBold(true).withItalic(false));
         capacity=Component.literal(slots.getString()).withColor(0x92eaff);
         used=slots.getString().charAt(0)-'0';
-        notes.add(Component.literal("Right-click or V to cast · Crouch to self-cast").withColor(0x92e8e2));
-        for(var finish:look.finishes())cells.add(finish.label());
+        if(!look.finishes().isEmpty())notes.add(Component.literal("Right-click or V to cast · Crouch to self-cast").withColor(0x92e8e2));
         int i=0;
         for(var input:item.get(DataComponents.CONTAINER).nonEmptyItems()){
             var stack=input.create();
             icons.add(stack);
-            if(i++<look.finishes().size())continue;
+            if(BindingGate.tone(stack)!=null && i<look.finishes().size()){
+                cells.add(look.finishes().get(i++).label());
+                continue;
+            }
             cells.add(stack.getHoverName().copy().withStyle(s->s.withItalic(false).withColor(0xdbd4eb)));
         }
         for(int j=first+1;j<lines.size();j++){

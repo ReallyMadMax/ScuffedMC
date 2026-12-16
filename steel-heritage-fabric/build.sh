@@ -10,6 +10,8 @@ mkdir -p build/classes build/libs
 unzip -oqj "$api" 'META-INF/jars/fabric-creative-tab-api-v1-*.jar' 'META-INF/jars/fabric-networking-api-v1-*.jar' 'META-INF/jars/fabric-api-base-*.jar' 'META-INF/jars/fabric-key-mapping-api-v1-*.jar' 'META-INF/jars/fabric-lifecycle-events-v1-*.jar' 'META-INF/jars/fabric-rendering-v1-*.jar' -d build/libs
 # Fabric makes CreativeModeTab.Output public at runtime. Apply its class tweaker for javac too.
 game_jar=$(tr ':' '\n' <<<"$cp_game" | grep '/versions/fabric-loader-[^/]*-26\.3/[^/]*\.jar$' | head -1)
+loader=$(tr ':' '\n' <<<"$cp_game" | grep '/net/fabricmc/fabric-loader/' | head -1)
+unzip -oqj "$loader" 'META-INF/jars/mixinextras-fabric-*.jar' -d build/libs
 tab=$(echo build/libs/fabric-creative-tab-api-v1-*.jar)
 tweaker=$(unzip -p "$tab" fabric.mod.json | jq -r .accessWidener)
 unzip -p "$tab" "$tweaker" | grep '^transitive-accessible' >build/creative.tweaks
@@ -23,4 +25,4 @@ java -cp "build/tools:build/classes:src/main/resources:$cp_game" AnimateRunes "s
 java -cp build/tools BakeRarity "build/classes/$gui/rarity_layers.png"
 java -cp "build/tools:build/classes:src/main/resources:$cp_game" BakeWands build/classes/assets/steel_heritage
 java tools/BakeBench.java concepts/wand-bench.jpeg build/classes/assets/steel_heritage
-jar --create --file build/ancestry-0.1.9+26.3.jar -C build/classes . -C src/main/resources .
+jar --create --file build/ancestry-0.1.10+26.3.jar -C build/classes . -C src/main/resources .

@@ -30,7 +30,7 @@ final class WandLinks {
         if(raw.isEmpty() || raw.length()>2048)return;
         try {
             var parsed=JSON.fromJson(raw,Link[].class);
-            if(parsed!=null && parsed.length<=4)rows=parsed;
+            if(parsed!=null && parsed.length<=8)rows=parsed;
         } catch(JsonParseException ignored) {}
     }
 
@@ -40,11 +40,14 @@ final class WandLinks {
         tooltip=null;
         refresh(menu.getSlot(0).getItem());
         if(rows.length==0 && menu.getSlot(0).hasItem())return;
-        int[] ids=new int[7];
+        int[] ids=new int[8];
         int count=0;
-        for(int id=6;id<=9;id++)if(menu.getSlot(id).hasItem())ids[count++]=id;
+        for(int id=1;id<=9;id++)if(id!=5 && menu.getSlot(id).hasItem()){
+            var item=menu.getSlot(id).getItem();
+            if(BindingGate.tone(item)==null && WandAppearance.ingredient(item)==null)ids[count++]=id;
+        }
         int modifiers=count,lastElement=-1;
-        for(int id=1;id<=3;id++)if(menu.getSlot(id).hasItem()){
+        for(int id=1;id<=9;id++)if(id!=5 && BindingGate.tone(menu.getSlot(id).getItem())!=null){
             var n=sockets.node(id);
             if(n!=null)lastElement=count;
             ids[count++]=id;
@@ -60,7 +63,7 @@ final class WandLinks {
             } else row=rows[k];
             if(row==null || row.from==null || row.to==null || row.stat==null || row.before==null || row.after==null)continue;
             int i=row.source,j=row.target;
-            if(i<0 || i>=count || j<0 || j==i || j>=count || ids[i]<6)continue;
+            if(i<0 || i>=count || j<0 || j==i || j>=count || i>=modifiers)continue;
             var a=sockets.node(ids[i]);
             var b=sockets.node(ids[j]);
             if(a==null || b==null || sockets.moving(ids[i]) || sockets.moving(ids[j]))continue;

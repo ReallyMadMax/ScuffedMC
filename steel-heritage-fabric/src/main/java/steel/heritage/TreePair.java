@@ -12,15 +12,16 @@ record TreePair(Tone other,long seed) implements PairMotion {
         var s=new PairStage(out,t,seed);
         double a=s.angle(),g=s.grow();
         if(other==Tone.Void){
-            for(int i=0;i<5;i++){
-                double b=a+i*1.257,r=.69+.13*s.v(i+1);
-                s.tear(r*cos(b),.065,r*sin(b),.31*g,b,PI/2);
-                for(int j=0;j<=42;j++){
-                    double f=j/42.*pop((t-.035*i)*2.7),h=sin(PI*f);
-                    double c=b+3.77*f+.23*sin(12*f+4*t),d=r*(1-.64*h);
-                    double x=d*cos(c),y=.08+h*(.83+.35*s.v(i+9)),z=d*sin(c);
-                    out.block(x,y,z,(.078-.029*f)*g,c,j%8==0?0xe98eff:i%2==0?0x6230a3:0x2c897e);
-                    if(j%8==0)out.block(x+.082*cos(c),y+.05,z+.082*sin(c),.035*g,c,0x9affd0);
+            double yaw=.21*s.v(2);
+            s.tear(0,.94*g,0,.94*g,yaw,0);
+            for(int side=-1;side<=1;side+=2)for(int j=0;j<=50;j++){
+                double f=j/50.,angle=PI*f,twist=6*angle+side*a;
+                double d=side*(.13+.47*sin(angle))+.065*cos(twist),z=.10*sin(twist);
+                double y=(.05+1.80*f)*g;
+                for(int k=0;k<=(j%6==3?4:0);k++){
+                    double r=(d+side*k*.049)*g;
+                    out.block(r*cos(yaw)+z*sin(yaw),y+.038*k*g,z*cos(yaw)-r*sin(yaw),
+                        (.077-.012*k)*g,yaw,k>0?0xb5ffcd:j%3==0?0x7139ac:0x256650);
                 }
             }
             return;

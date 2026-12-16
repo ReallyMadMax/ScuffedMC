@@ -1,5 +1,7 @@
 # Ancestry wandcraft
 
+[Project to-do list and Omega Unique plan](TODO.md)
+
 Any class can weave a spell at a **crafting table**. Wands and staves can only be equipped and cast from the main hand. Right-click or press **V** to fire. Crouching while casting centers one burst on you. You can rebind “Cast held wand” in Controls. Your equipped talent still uses Y.
 
 ## Wand Crafting Bench
@@ -36,13 +38,13 @@ The normal crafting view still accepts the same recipes. Use that view for makin
 | Empty | Stick, planks or wood sigil | Modifier |
 | Modifier | Modifier | Modifier |
 
-Use **one or two elements** and zero to four modifiers. Divine must be the only element, including on older wands. It still accepts modifiers. Repeats of other elements count toward the two-element limit. To use a legacy three-element wand or staff, reopen it in the bench and remove one element. Empty slots can be anywhere in their group. Hover over the result to preview the spell. Taking it spends one item from each occupied slot. The wand holds those exact items, including their ranks and custom names. The wand stores one spell and can be traded. Recovery is shared across your wands.
+Use up to **two elements** and fill any remaining sockets with modifiers. A handle with only modifiers can hold all eight, but fires no projectile and spends no mana. Divine must be the only element, including on older wands. It still accepts modifiers. Repeats of other elements count toward the two-element limit. To use a legacy three-element wand or staff, reopen it in the bench and remove one element. Empty sockets can be on either side. Hover over the result to preview the spell. Taking it spends one item from each occupied slot. The wand holds those exact items, including their ranks and custom names. The wand stores one spell and can be traded. Recovery is shared across your wands.
 
 ## Unique rune companions
 
 [Watch the twelve close-ups beside their in-game wands](clips/voxel-familiars.mp4) · [Download individual videos](clips/individual-voxel-familiars.zip)
 
-A four-slot Unique element replaces the crystal with a creature hovering freely above the wand or staff. The phoenix sweeps its wings and flicks its fiery tail. Cthulhu blinks and curls its tentacles. Each hydra neck sways independently, with the head following the bend. Mixed spells use the first Unique element in recipe order and keep the blended color in the handle inlays.
+A four-slot Unique element replaces the crystal with a creature hovering freely above the wand or staff. The phoenix sweeps its wings and flicks its fiery tail. Cthulhu blinks and curls its tentacles. Each hydra neck sways independently, with the head following the bend. Each creature has its own moving highlights on details such as eyes, crystals and wing tips. With two Unique runes, the fork opens up and both familiars circle above the handle. The inlay keeps the blended color. Two Unique runes occupy all eight slots, leaving no room for the Familiar modifier. The orbit is cosmetic.
 
 The client reads the original rune from the bound item's contents. The crafting preview and staff icon use frames rendered from the same joints as the held model. The 12 companions are sculpted in 3D independently of the inventory icons. Edit geometry in `tools/BakeFamiliars.java` and poses in `FamiliarMotion.java`, then run `./build.sh`. The build checks each model against its joint list.
 
@@ -136,20 +138,22 @@ A cast costs 6 mana plus 5 per element and 6 per modifier. Fork adds another 4 p
 
 In the regular 3×3 crafting table, place an [element ingredient](#elements) in the center with an amethyst shard on either side. Put the catalyst directly above it. Leave all other cells empty. You can still use raw ingredients in wand recipes. Obsidian gives Void. Gold ingots still give Divine magic directly, separate from the Divine rune tier.
 
-| Element tier | Catalyst | Player inventory | Element multiplier | Extra mana |
-|---|---|---|---:|---:|
-| Common | Leave empty | 1×1 | 1.000× | 0 |
-| Uncommon | Emerald | 1×1 | 1.389× | 1 |
-| Rare | Diamond | 1×1 | 1.931× | 2 |
-| Epic | Echo shard | 1×1 | 2.683× | 3 |
-| Legendary | Gold block | 2×1 | 3.728× | 4 |
-| Mythic | Netherite ingot | 2×1 | 5.179× | 5 |
-| Divine | Nether star | 2×1 | 7.197× | 6 |
-| Unique | Netherite block | 2×2 | 10.000× | 7 |
+| Element tier | Catalyst | Player inventory | Base impact (HP) | Duration and impulse | Extra mana |
+|---|---|---|---:|---:|---:|
+| Common | Leave empty | 1×1 | 4 | 1.000× | 0 |
+| Uncommon | Emerald | 1×1 | 5 | 1.389× | 1 |
+| Rare | Diamond | 1×1 | 7 | 1.931× | 2 |
+| Epic | Echo shard | 1×1 | 10 | 2.683× | 3 |
+| Legendary | Gold block | 2×1 | 15 | 3.728× | 4 |
+| Mythic | Netherite ingot | 2×1 | 22 | 5.179× | 5 |
+| Divine | Nether star | 2×1 | 24 | 7.197× | 6 |
+| Unique | Netherite block | 2×2 | 26 | 10.000× | 7 |
 
-Each rune scales its own damage, timed effects and impulse by `10^(tier index / 7)`. With Unique Fire and Common Ice, the fire share gets 10× damage and burn duration while the ice share stays at 1×. A linked booster applies after that multiplier. Tick durations round down and knockback still respects the movement limit. Raw gold ingots grant the separate Divine element at 1×.
+Base impact is the damage from a single rune before wood, modifiers, matchups, defenses and secondary effects. Two runes deal their average base impact plus one third, including matching elements. Common Ice and Mythic Fire average 13 HP and deal 17.33 HP together. A linked Power booster affects only its target rune’s share.
 
-Place a rune by its upper-left cell. The player inventory reserves the adjacent cells to the right and below. Click any covered cell to pick up the rune. Two-wide runes fit in the hotbar. Unique runes require two rows of main storage. Each rune uses one recipe input, replaces the corresponding number of sockets on the platform and is consumed once. Chests use compact icons.
+Timed effects and impulse use each rune’s own multiplier of `10^(tier index / 7)`. Tick durations round down and knockback still respects the movement limit. Raw gold ingots grant the separate Divine element at Common strength. Rebind older wands at the bench to refresh their printed damage.
+
+Grab a large rune or staff by any square. The same square stays under the cursor when you place it. The whole item must fit without overlapping anything else. Two-wide runes fit in the hotbar. Unique runes require two rows of main storage. Each rune uses one recipe input, replaces the corresponding number of sockets on the platform and is consumed once. Chests use compact icons.
 
 [Survival inventory](clips/runes-survival.png) · [Binding Fire, Air and Void](clips/rune-wand.png) · [Sprite sheet](src/main/resources/assets/steel_heritage/textures/gui/element_runes.png) · [Sprite rectangles and inventory dimensions](src/main/resources/assets/steel_heritage/textures/gui/element_runes.json)
 
@@ -214,7 +218,7 @@ Each client picks a visual seed per impact. Repeated casts vary in shape, layout
 
 **Fire, Lightning, Light and Divine** brighten nearby blocks from the impact outward. The glow retreats toward the impact as the animation ends.
 
-**Dark** opens a black hole and temporarily dims nearby terrain, including light from glowstone and the sky. The darkness spreads from the impact, contracts as the core closes and takes priority when paired with a luminous element. This is a client visual effect, so light sources stay intact and server light levels are unchanged. **Void** opens a single jagged violet tear with Minecraft’s End portal shader inside. The wider the tear, the farther and more strongly it dims nearby terrain. Normal light returns as the seam closes.
+**Dark** opens a black hole and temporarily dims nearby terrain, including light from glowstone and the sky. The darkness spreads from the impact, contracts as the core closes and takes priority when paired with a luminous element. This is a client visual effect, so light sources stay intact and server light levels are unchanged. **Void** opens a single jagged violet tear with Minecraft’s End portal shader inside. With Iris shaders active, a view-dependent starfield fills the opening instead. The wider the tear, the farther and more strongly it dims nearby terrain. Normal light returns as the seam closes.
 
 **Water + Lightning** arcs to visible hostiles within 1.75 times the listed radius. **Water + Fire** trades ignition for blinding steam.
 
@@ -224,7 +228,7 @@ Click **?** between **Combine** and **Preview** in Wandcraft. With two elements 
 
 [Interactive affinity wheel](clips/affinity-wheel.html) · [Star chart](clips/affinity-wheel.png) · [Matchup chart](clips/elemental-affinities.png) · [Mixed wand calculator](clips/elemental-affinities.html) · [Full matrix](clips/elemental-affinities.csv)
 
-Divine deals and receives neutral elemental damage against every element. Its Sanctuary modifier bonus is unchanged. The other matchups retain their original major (±30%) and minor (±15%) bonuses and penalties. Unlisted matchups are neutral.
+Divine deals and receives neutral elemental damage against every element. Its Sanctuary modifier bonus is unchanged. Void deals and takes 30% more damage against every other element except Divine. Void against Void is neutral. Double Void makes that bonus 60% in both directions. The other matchups retain their original major (±30%) and minor (±15%) bonuses and penalties. Unlisted matchups are neutral.
 
 Each attack socket faces each defense socket. Average all pairs, including neutral results. If either wand has two identical elements, double the result once per matchup. Fire + Fire gains 60% against Nature and loses 60% against Water, even against Water + Water. Neutral matchups stay neutral. A Water + Nature bolt into Fire averages +30% and −30% for a neutral hit. Rarity still changes the underlying stats.
 
@@ -239,11 +243,23 @@ To refresh the chart, matrix and calculator after editing the server's wand/affi
 
 Block impacts follow the struck face. Spells grow out of walls and down from ceilings. The orientation applies to the visual effect, including its perimeter, modifier marks and aftershocks. Damage, terrain edits and the bolt path still use the original spell rules.
 
-All 66 distinct pairs of the 12 mixable elements have custom impact animations. Divine is a neutral solo element. Swapping the ingredients preserves the effect. Each cast varies the shapes or paths, with a stable seed throughout its animation. A repeated ingredient can create extra branches or layers. These effects do not change collision, damage, range or timing.
+All 66 distinct pairs of the 12 mixable elements have custom impact animations. Divine is a neutral solo element. Swapping the ingredients preserves the effect. Each cast varies the shapes or paths, with a stable seed throughout its animation. Two copies of the same element enhance its base effect and widen its visible Channel beam. The extra visuals do not expand the hitbox.
 
 | Example | Motion |
 |---|---|
-| Ice | A single stepped iceberg rises from the hit face and breaks into chips as it recedes |
+| Ice | A fan of tilted ice shards erupts from the surface |
+| Nature | Thorny vines sprout and curl outward |
+| Divine | One of three swords falls into the impact point under a rotating halo |
+| Earth + Light | A cluster of amethyst crystals grows outwards |
+| Earth + Void | Three tilted portal discs split a single boulder into four sections |
+| Air + Nature | Pink petals drift in the breeze |
+| Nature + Void | Thorny vines enclose a single rift |
+| Ice + Dark | Black ice bursts into fragments |
+| Ice + Void | A still crown of ice encircles the portal |
+| Air + Dark | Opposing funnels feed the black hole from above and below |
+| Water + Dark | A whirlpool spirals into the core |
+| Light + Dark | Two black moons cross opposite sides of the sun along paths fixed at impact |
+| Earth + Ice | A single stepped iceberg rises from the hit face and breaks into chips as it recedes |
 | Ice + Lightning | A bolt shatters a rising iceberg into flying chips |
 | Fire | Nine patches of 3D ground fire shed embers and burn out together |
 | Water | A shower of voxel drops splashes outward and leaves expanding ripples |
@@ -251,7 +267,7 @@ All 66 distinct pairs of the 12 mixable elements have custom impact animations. 
 | Fire + Air | The wind draws ground fires inward, lifts them and ignites the funnel from base to rim |
 | Fire + Water | Voxel droplets extinguish animated 3D ground fires, releasing splashes and rising clusters of steam |
 | Fire + Cosmic | Three planets orbit a miniature sun |
-| Fire + Nature | Flames climb the trunk and spread into the canopy |
+| Fire + Nature | A rose fires arcs of flame from the blossom |
 | Earth + Air | Wind lifts tumbling stones into a dust devil |
 | Water + Void | Water flows between two starry openings |
 
@@ -324,7 +340,7 @@ Relay triggers before Pierce. Neither can revisit a directly hit target. Only th
 
 ## Wood
 
-Leave the wood socket empty for a plain handle with no wood bonus. A Unique element and four modifiers fit with or without wood.
+Use a stick in the center for a plain handle with no wood bonus. A Unique element and four modifiers fit with or without wood.
 
 | Planks | Benefit |
 |---|---|

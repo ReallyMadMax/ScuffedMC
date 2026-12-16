@@ -160,3 +160,63 @@ fn divine_is_solo_and_old_pairs_can_be_recovered() {
     recovered[2] = ItemStack::empty();
     assert!(craft(&recovered).is_some());
 }
+
+#[test]
+fn shared_tray_round_trips_eight_modifiers_and_mixed_positions() {
+    steel_registry::init_vanilla_registry();
+    let mut grid: [ItemStack; 9] = std::array::from_fn(|_| ItemStack::empty());
+    grid[4] = ItemStack::new(&i::STICK);
+    assert!(craft(&grid).is_none());
+    for slot in [0, 1, 2, 3, 5, 6, 7, 8] {
+        grid[slot] = rarity::sigil(
+            Material::Rune(if slot == 0 {
+                Rune::Channel
+            } else {
+                Rune::Power
+            }),
+            Tier::Legendary,
+        )
+        .unwrap();
+        let wand = craft(&grid).unwrap();
+        let spell = Spell::read(&wand).unwrap();
+        assert!(spell.elements.is_empty() && !spell.channels());
+        assert_eq!(spell.damage(), 0.);
+        let mut bench = std::array::from_fn::<_, 9, _>(|_| ItemStack::empty());
+        bench[4] = wand;
+        let restored = unpack(&bench).unwrap();
+        assert!(
+            grid.iter()
+                .zip(&restored)
+                .all(|(a, b)| ItemStack::matches(a, b))
+        );
+    }
+    for slot in [8, 7, 6, 5, 3, 2, 1, 0] {
+        let old = std::mem::replace(&mut grid[slot], element(Element::Fire, Tier::Common));
+        let spell = Spell::read(&craft(&grid).unwrap()).unwrap();
+        assert_eq!(spell.elements, [Element::Fire]);
+        assert_eq!(spell.runes.len(), 7);
+        grid[slot] = element(Element::Fire, Tier::Unique);
+        assert!(craft(&grid).is_none());
+        grid[slot] = old;
+    }
+}
+
+#[test]
+fn existing_four_rank_wands_and_paired_unique_models() {
+    steel_registry::init_vanilla_registry();
+    let wand = bound(Element::Water, Wood::Oak, &[Rune::Bounce]);
+    let spell = Spell::read(&wand).unwrap();
+    let mut saved = serde_json::to_value(&spell).unwrap();
+    saved["tiers"].as_array_mut().unwrap().truncate(4);
+    assert_eq!(serde_json::from_value::<Spell>(saved).unwrap(), spell);
+    let mut grid = std::array::from_fn::<_, 9, _>(|_| ItemStack::empty());
+    grid[4] = ItemStack::new(&i::STICK);
+    grid[3] = element(Element::Water, Tier::Unique);
+    grid[8] = element(Element::Fire, Tier::Unique);
+    for expected in ["Water", "Fire"] {
+        let pair = Spell::read(&craft(&grid).unwrap()).unwrap();
+        assert_eq!(pair.familiar_model(), Some(expected));
+        assert_eq!(pair.elements.len(), 2);
+        grid.swap(3, 8);
+    }
+}

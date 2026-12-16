@@ -5,5 +5,6 @@ import net.minecraft.client.renderer.SubmitNodeCollector.CustomGeometryRenderer;
 
 public interface RiftState {
     void addDarkCore(PoseStack pose, CustomGeometryRenderer geometry);
+    void addSky(PoseStack pose, CustomGeometryRenderer geometry);
     void addRift(PoseStack pose, CustomGeometryRenderer geometry);
 }

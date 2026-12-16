@@ -1,6 +1,7 @@
 package steel.heritage;
 
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.AABB;
 import steel.heritage.ElementMotion.Plot;
 import steel.heritage.WandEffects.Tone;
 import static java.lang.Math.*;
@@ -18,13 +19,21 @@ final class ChannelMotion implements WandVolume.Motion {
     }
     ChannelMotion(Tone[] tones,Vec3 delta,float radius,long tick,boolean continuation){
         this.continuation=continuation;
-        this.tones=tones;
+        boolean doubled=tones.length==2 && tones[0]==tones[1];
+        this.tones=doubled?new Tone[]{tones[0]}:tones;
         length=delta.length();
         axis=delta.normalize();
         right=axis.cross(abs(axis.y)>.98?new Vec3(0,0,1):new Vec3(0,1,0)).normalize();
         up=right.cross(axis);
-        width=clamp(radius/2.5,.5,8.);
+        width=clamp(radius/2.5,.5,8.)*(doubled?1.24:1);
         clock=tick;
+    }
+    AABB bounds(Vec3 origin){
+        return new AABB(origin,origin.add(axis.scale(length))).inflate(.4+width);
+    }
+    boolean darkOrVoid(){
+        for(Tone tone:tones)if(tone==Tone.Dark || tone==Tone.Void)return true;
+        return false;
     }
     boolean pair(Tone a,Tone b){
         return tones.length==2 && ((tones[0]==a && tones[1]==b)||(tones[0]==b && tones[1]==a));

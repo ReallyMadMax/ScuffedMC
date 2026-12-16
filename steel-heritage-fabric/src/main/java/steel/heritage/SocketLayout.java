@@ -112,7 +112,7 @@ final class SocketLayout {
         return changed;
     }
 
-    // The recipe slots are typed, but the visible sockets are not.
+    // The tray uses all eight input slots for both ingredient types.
     // Exchange empty slot identities before the item enters the menu so its
     // animation starts exactly where the player dropped it.
     void place(int id,int target){
@@ -242,11 +242,11 @@ final class SocketLayout {
         boolean changed=false;
         for(int i=0;i<order.length;i++){
             int a=order[i];
-            if(a==4 || costs[a]==0)continue;
+            if(costs[a]<=0)continue;
             int lowest=i;
             for(int j=i+1;j<order.length;j++){
                 int b=order[j];
-                if(b!=4 && costs[b]>0 && (a<4)==(b<4) && b<order[lowest])lowest=j;
+                if(costs[b]>0 && b<order[lowest])lowest=j;
             }
             if(lowest==i)continue;
             int b=order[lowest];

@@ -133,7 +133,16 @@ fn counter_circle_and_signatures_are_balanced() {
         let mut counts = [0; 5];
         for &other in Element::ALL {
             let score = e.matchup(other);
-            assert_eq!(score, -other.matchup(e));
+            if [other, e].contains(&Void) {
+                let bonus = if e == other || [other, e].contains(&Divine) {
+                    0
+                } else {
+                    30
+                };
+                assert_eq!(score, bonus);
+            } else {
+                assert_eq!(score, -other.matchup(e));
+            }
             counts[match score {
                 -30 => 0,
                 -15 => 1,
@@ -146,11 +155,14 @@ fn counter_circle_and_signatures_are_balanced() {
         assert_eq!(e.matchup(Divine), 0);
         let expected = match e {
             Divine => [0, 0, 13, 0, 0],
-            Cosmic => [1, 2, 8, 2, 0],
-            Void => [0, 2, 8, 2, 1],
-            Venom | Dark => [1, 2, 8, 1, 1],
-            Light | Lightning => [1, 1, 8, 2, 1],
-            _ => [1, 2, 7, 2, 1],
+            Cosmic => [1, 2, 8, 1, 1],
+            Void => [0, 0, 2, 0, 11],
+            Earth => [1, 2, 7, 1, 2],
+            Light => [0, 1, 8, 2, 2],
+            Lightning => [1, 0, 8, 2, 2],
+            Air => [1, 1, 7, 2, 2],
+            Venom | Dark => [1, 2, 7, 1, 2],
+            _ => [1, 2, 6, 2, 2],
         };
         assert_eq!(counts, expected, "{e:?}");
         let (next, _, modifier) = e.affinities();
@@ -228,7 +240,14 @@ fn mixed_matchups_cancel_and_reverse() {
             for &c in Element::ALL {
                 let defense = wand(&[c, Water, Ice], &[]);
                 let score = attack.edge(&defense.elements);
-                assert_eq!(score, -defense.edge(&attack.elements));
+                let amplified = attack
+                    .elements
+                    .iter()
+                    .flat_map(|x| defense.elements.iter().map(move |y| (*x, *y)))
+                    .filter(|&(x, y)| x != y && [x, y].contains(&Void) && ![x, y].contains(&Divine))
+                    .count();
+                let sum = score + defense.edge(&attack.elements);
+                assert!((sum - 0.60 * amplified as f64 / 9.).abs() < 1e-10);
                 assert!(score.abs() <= 0.30);
                 assert_eq!(score, attack.edge(&[Ice, c, Water]));
             }
@@ -810,13 +829,14 @@ fn off_center_hits_accumulate_across_connected_glass() {
         assert!(w.set_block(pos, b::GLASS.default_state(), UpdateFlags::UPDATE_ALL));
     }
     let bolt = wand(&[Element::Ice], &[]);
+    // Keep these impacts at half the 9 HP break threshold across balance changes.
     let shoot = |pos: BlockPos, tick| {
         book.effects.terrain.strike(
             &caster,
             w,
             (pos, pos.get_center() - DVec3::Z * 0.5),
             &bolt,
-            1.,
+            4.5 / bolt.damage(),
             tick,
         );
     };
@@ -834,7 +854,7 @@ fn off_center_hits_accumulate_across_connected_glass() {
         w,
         (separate, separate.get_center()),
         &bolt,
-        1.99,
+        8.95 / bolt.damage(),
         4,
     );
     assert!(!w.get_block_state(separate).is_air());
@@ -917,4 +937,104 @@ fn mirror_returns_modified_bolts_and_only_one_continuous_channel() {
     book.tick(86);
     assert_eq!(caster.get_health(), before);
     assert!(defender.get_health() < health);
+}
+
+#[test]
+fn impact_spheres_include_touching_bodies_and_exclude_box_corners() {
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("wand_spheres");
+    let w = &fixture.world;
+    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
+    let caster = TestPlayerBuilder::new(Arc::clone(w), "Weaver", next_entity_id()).build();
+    assert!(w.add_player(Arc::clone(&caster), ResetReason::InitialJoin));
+    let _ = caster.mark_joined_world();
+    caster.teleport_to(DVec3::new(8., 64., 8.)).unwrap();
+    let spell = ice(&[]);
+    let radius = spell.radius();
+    let at = caster.position() + DVec3::Y * (radius + 2.);
+    // Only the top of the caster overlaps the larger support sphere.
+    spell.impact(&caster, w, at, 1., DVec3::Y.into(), None);
+    assert!(caster.has_mob_effect(effects::SPEED));
+
+    let spawn = |pos| {
+        let mob = Arc::new(ZombieEntity::new(
+            &steel_registry::vanilla_entities::ZOMBIE,
+            next_entity_id(),
+            pos,
+            Arc::downgrade(w),
+        ));
+        w.try_add_entity(Arc::<ZombieEntity>::clone(&mob)).unwrap();
+        mob
+    };
+    let touching = spawn(at + DVec3::Y * radius);
+    let corner = spawn(at + (DVec3::X + DVec3::Z) * radius);
+    let below = spawn(at - DVec3::Y * (radius + 1.));
+    let health = corner.get_health();
+    assert!(spell.damage_area(&caster, w, at, 1., None, impact::ImpactMode::DamageOnly));
+    assert!(touching.get_health() < health);
+    assert!(below.get_health() < health);
+    assert_eq!(corner.get_health(), health);
+}
+
+#[test]
+fn bolt_contact_is_the_entry_point_even_when_the_segment_ends_inside() {
+    let bounds = steel_utils::WorldAabb::of_size(DVec3::ZERO, 2., 2., 2.);
+    let start = DVec3::X * -3.;
+    assert_eq!(
+        barrage::first_contact(bounds, start, DVec3::ZERO),
+        Some(-DVec3::X)
+    );
+    assert_eq!(
+        barrage::first_contact(bounds, start, -start),
+        Some(-DVec3::X)
+    );
+}
+
+#[test]
+fn wall_splash_reaches_exposed_player_but_stops_at_cover() {
+    use steel_utils::types::UpdateFlags;
+    init_vanilla_registry();
+    init_behaviors();
+    init_entities();
+    let fixture = fresh_test_world("wand_wall_splash");
+    let w = &fixture.world;
+    insert_ready_full_chunk(w, ChunkPos::new(0, 0));
+    let join = |name, pos| {
+        let player = TestPlayerBuilder::new(Arc::clone(w), name, next_entity_id()).build();
+        assert!(w.add_player(Arc::clone(&player), ResetReason::InitialJoin));
+        let _ = player.mark_joined_world();
+        player.teleport_to(pos).unwrap();
+        player.set_client_loaded(true);
+        player
+    };
+    let caster = join("Caster", DVec3::new(2.5, 64., 1.5));
+    let exposed = join("Exposed", DVec3::new(5.2, 64., 13.5));
+    let covered = join("Covered", DVec3::new(2.5, 64., 15.5));
+    for x in 2..=5 {
+        for y in 64..=65 {
+            assert!(w.set_block(
+                BlockPos::new(x, y, 14),
+                steel_registry::vanilla_blocks::STONE.default_state(),
+                UpdateFlags::UPDATE_NONE
+            ));
+        }
+    }
+    let at = DVec3::new(2.5, 65.62, 14.);
+    assert!(visible(w, at, exposed.bounding_box().center()));
+    assert!(!visible(w, at, covered.bounding_box().center()));
+    assert!(
+        spell_targets(w, &caster, at, ice(&[]).radius())
+            .iter()
+            .any(|e| e.id() == exposed.id())
+    );
+    let health = exposed.get_health();
+    let book = Wands::default();
+    book.launch(&caster, ice(&[]), 0, false);
+    for tick in 1..=20 {
+        book.tick(tick);
+    }
+    assert_eq!(covered.get_health(), health);
+    assert!(exposed.get_health() < health);
 }

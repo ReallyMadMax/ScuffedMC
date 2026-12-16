@@ -35,8 +35,10 @@ final class SurfacePlot implements Plot {
     @Override public void shape(ElementMotion.Shape shape,double x,double y,double z,double size,double angle,double tilt,int rgb){
         double floor=height.applyAsDouble(x,z);
         boolean rooted=shape.floorFlame() || shape==ElementMotion.Shape.ICEBERG
-                || shape==ElementMotion.Shape.BOULDER || shape==ElementMotion.Shape.STONE
-                || shape==ElementMotion.Shape.VENOM_FOAM || shape==ElementMotion.Shape.DIVINE_SWORD;
+                || shape==ElementMotion.Shape.PINNACLE || shape==ElementMotion.Shape.BOULDER || shape==ElementMotion.Shape.STONE
+                || shape==ElementMotion.Shape.VENOM_FOAM || shape==ElementMotion.Shape.DIVINE_SWORD
+                || shape==ElementMotion.Shape.SABRE || shape==ElementMotion.Shape.GREATSWORD
+                || shape==ElementMotion.Shape.ICE_SPIRE;
         if(!Double.isFinite(floor)){
             if(anchored || rooted || y<.22)return;
             floor=0;

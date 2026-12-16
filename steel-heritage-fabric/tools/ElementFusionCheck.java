@@ -129,6 +129,28 @@ public final class ElementFusionCheck {
         if(!before.shapes.contains(ElementMotion.Shape.ICEBERG)
                 || after.shapes.contains(ElementMotion.Shape.ICEBERG)
                 || !after.shapes.contains(ElementMotion.Shape.ICE_DROP))throw new AssertionError("Thundersnow");
+        // The incoming direction, never the viewer, fixes the local moon axis.
+        for(var face:ImpactFace.values()){
+            var incoming=face.orient(new net.minecraft.world.phys.Vec3(.6,-.3,.8));
+            float yaw=LightPair.eclipseYaw(face,incoming);
+            if(Math.abs(Math.cos(yaw)+.6)>1e-5 || Math.abs(Math.sin(yaw)-.8)>1e-5
+                    || !Float.isFinite(LightPair.eclipseYaw(face,face.normal)))
+                throw new AssertionError("Eclipse axis "+face);
+        }
+        for(double time:new double[]{.25,.5,.75}){
+            var moons=new ArrayList<net.minecraft.world.phys.Vec3>();
+            PairMotion.choose(Tone.Dark,Tone.Light,24).draw(new ElementMotion.Plot(){
+                public void block(double x,double y,double z,double h,double a,int c){}
+                public void shape(ElementMotion.Shape type,double x,double y,double z,double r,double a,double tilt,int c){
+                    if(type==ElementMotion.Shape.DISC && c==0x070314)
+                        moons.add(new net.minecraft.world.phys.Vec3(x,y-LightPair.ECLIPSE_Y,z));
+                }
+            },time);
+            if(moons.size()!=2 || moons.getFirst().add(moons.getLast()).lengthSqr()>1e-8
+                    || moons.getFirst().distanceTo(moons.getLast())<2
+                    || Math.abs(moons.getLast().z-1.19*Math.cos(Math.PI*time))>1e-6)
+                throw new AssertionError("Eclipse moon separation "+moons);
+        }
         var total=new Sample();
         PairMotion.choose(Tone.Light,Tone.Dark,24).draw(total,.5);
         if(total.shapes.contains(ElementMotion.Shape.BEAM))throw new AssertionError("Unblocked eclipse ray");
@@ -142,10 +164,19 @@ public final class ElementFusionCheck {
             if(hits[0]<100)throw new AssertionError("Missing strike");
         }
         class VoidFrame implements ElementMotion.Plot {
-            int cores,rocks,arcs,forks;
+            int cores,rocks,arcs,forks,tears,planes;
+            double roll;
             public void shape(ElementMotion.Shape type,double x,double y,double z,double h,double yaw,double tilt,int rgb){
+                if(type.rift())tears++;
                 if(type==ElementMotion.Shape.VOID_CORE)cores++;
-                if(type==ElementMotion.Shape.BOULDER)rocks++;
+                if(type.stratum()){
+                    if(type.ordinal()!=ElementMotion.Shape.STRATUM0.ordinal()+rocks++)throw new AssertionError("slice order");
+                    roll=yaw;
+                }
+                if(type==ElementMotion.Shape.VOID_PLANE){
+                    if(h<=0 || roll!=yaw || QuenchVolume.get(type).portal.length==0)throw new AssertionError("plane");
+                    planes++;
+                }
             }
             public void block(double x,double y,double z,double h,double yaw,int rgb){
                 if((rgb>>16)!=255 || (rgb>>8&255)<160 || (rgb&255)>64)
@@ -154,17 +185,42 @@ public final class ElementFusionCheck {
                 else arcs++;
             }
         }
-        var counts=new HashSet<Integer>();
+        var slopes=new HashSet<Boolean>();
         for(int seed=0;seed<16;seed++){
             var orbit=new VoidFrame();
             PairMotion.choose(Tone.Earth,Tone.Void,seed).draw(orbit,.5);
-            if(orbit.cores!=1)throw new AssertionError("Missing orbital center");
-            counts.add(orbit.rocks);
+            if(orbit.tears!=0 || orbit.rocks!=4 || orbit.planes!=3)throw new AssertionError("sliced boulder");
+            slopes.add(orbit.roll>0);
             var gates=new VoidFrame();
             PairMotion.choose(Tone.Lightning,Tone.Void,seed).draw(gates,.5);
             if(gates.cores!=3 || gates.arcs==0 || gates.forks==0)throw new AssertionError("Jump Gates");
         }
-        if(!counts.equals(Set.of(4,5,6)))throw new AssertionError("Boulder counts "+counts);
+        if(slopes.size()!=2)throw new AssertionError("Missing cut direction");
+        for(Tone tone:Tone.values()){
+            if(tone==Tone.Divine)continue;
+            var base=new Sample();
+            var enhanced=new Sample();
+            var doubled=new ElementFusion(new Tone[]{tone,tone},NORMAL,1);
+            for(int step=1;step<20;step++){
+                double t=step/20.;
+                base.count=enhanced.count=0;
+                new ElementMotion(base,tone,t,1).draw(tone);
+                doubled.draw(enhanced,t);
+            }
+            // A doubled spire and crossed portal replace their single silhouettes.
+            var expected=base.shapes.clone();
+            if(tone==Tone.Earth){
+                expected.remove(ElementMotion.Shape.BOULDER);
+                expected.add(ElementMotion.Shape.PINNACLE);
+            }
+            if(tone==Tone.Void){
+                expected.clear();
+                for(var shape:base.shapes)
+                    expected.add(ElementMotion.Shape.values()[ElementMotion.Shape.CROSS0.ordinal()+shape.riftFrame()]);
+            }
+            if(!enhanced.shapes.containsAll(expected) || base.hash==enhanced.hash)
+                throw new AssertionError("double element lost base or upgrade "+tone);
+        }
         int dedicated=0;
         for(Tone a:Tone.values())for(Tone b:Tone.values()){
             if(a.ordinal()>=b.ordinal())continue;

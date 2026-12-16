@@ -31,9 +31,8 @@ public final class SocketLayoutCheck {
         System.out.println("2048 ingredient combinations and drag reorders passed");
     }
     static void checkFreePlacement(){
-        for(int item:new int[]{1,2,3,6,7,8,9})for(int target:new int[]{1,2,3,4,6,7,8,9}){
+        for(int item:new int[]{1,2,3,4,6,7,8,9})for(int target:new int[]{1,2,3,4,6,7,8,9}){
             for(int size:new int[]{1,2,4}){
-                if(item>=6 && size>1)continue;
                 var grid=new SocketLayout();
                 int[] costs=new int[10];
                 grid.animate(costs,0);
@@ -116,12 +115,12 @@ public final class SocketLayoutCheck {
                     if(n!=grid.hit(x,y))throw new AssertionError("Overlap "+n+" with "+grid.hit(x,y));
         }
         int used=0, occupied=0;
-        for(int i:new int[]{1,2,3,6,7,8,9})if(costs[i]>0){used+=costs[i];occupied++;}
+        for(int i:new int[]{1,2,3,4,6,7,8,9})if(costs[i]>0){used+=costs[i];occupied++;}
         boolean legacy=costs[4]==SocketLayout.LEGACY_WOOD;
         if(grid.used()!=used || legacy && (grid.node(4)==null || grid.node(4).x()!=123))throw new AssertionError("Wood must be independent");
         if(empty!=Math.min((legacy?7:8)-occupied,Math.max(0,8-grid.used())))throw new AssertionError("Incorrect open socket count");
         if(unique>0 && used<=8){
-            for(int i=1;i<=3;i++)if(costs[i]==4){
+            for(int i=1;i<=9;i++)if(costs[i]==4){
                 var n=grid.node(i);
                 if(n.y()!=67 || n.width()!=40 || n.height()!=40)throw new AssertionError("Unique footprint "+n);
             }

@@ -2,6 +2,6 @@
   "required": true,
   "package": "steel.heritage.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["NameTagMixin", "FamiliarExtract", "FamiliarSubmit", "FamiliarBarState", "FootworkMixin", "WandUseMixin", "FireflyMixin", "DarkFieldMixin", "RiftStateMixin", "GlossaryMixin", "FloodMixin", "BenchMixin", "WandBenchMenuMixin", "SlotPosition", "RuneInventoryMixin", "RuneSlotMixin", "BoundSwapMixin", "CreativeSlotTarget", "RuneHudMixin", "ManaHudMixin", "StaffSelectionMixin", "StaffScrollMixin", "DeferredTooltip", "RuneTooltipMixin", "RarityItemMixin", "WandModelMixin", "WandLayers", "GemLayer"],
+  "client": ["NameTagMixin", "FamiliarExtract", "FamiliarSubmit", "FamiliarBarState", "FootworkMixin", "WandUseMixin", "FireflyMixin", "DarkFieldMixin", "RiftStateMixin", "VolumeVisibilityMixin", "GlossaryMixin", "FloodMixin", "BenchMixin", "WandBenchMenuMixin", "SlotPosition", "RuneInventoryMixin", "RuneSlotMixin", "BoundSwapMixin", "CreativeSlotTarget", "RuneHudMixin", "ManaHudMixin", "StaffSelectionMixin", "StaffScrollMixin", "DeferredTooltip", "RuneTooltipMixin", "RarityItemMixin", "WandModelMixin", "WandLayers", "GemLayer"],
   "injectors": {"defaultRequire": 1}
 }

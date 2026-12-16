@@ -1,7 +1,7 @@
 use super::super::{LivingEntity, cleanse, effect, hit, push};
 use super::{
-    Arc, DVec3, Element, Entity, ImpactDirection, Player, Rune, Spell, Wood, World, allies,
-    opponents, shared, spell_targets, visible,
+    Arc, DVec3, Element, Entity, ImpactDirection, Player, Rune, Spell, Wood, World, opponents,
+    players_in_sphere, shared, spell_targets, visible,
 };
 use Element::{
     Air, Cosmic, Dark, Divine, Earth, Fire, Ice, Light, Lightning, Nature, Venom, Void, Water,
@@ -149,7 +149,7 @@ impl Spell {
             }
             cue.push_str(&format!(" {id} {ticks}"));
         }
-        for viewer in allies(w, at, super::FX_RADIUS) {
+        for viewer in super::allies(w, at, super::FX_RADIUS) {
             viewer.send_packet(super::message(&cue));
         }
     }
@@ -243,12 +243,16 @@ impl Spell {
         if self.has(Rune::Magnet) {
             shared::magnet(p, w, at, self.magnet_radius());
         }
-        for ally in allies(w, at, r + 1.) {
+        for ally in players_in_sphere(w, at, r + 1.) {
             if self.supports(p, &ally)
                 && Some(ally.id()) != direct
                 && visible(w, at, ally.bounding_box().center())
             {
-                self.bless(&ally, strength, ally.position().distance(at));
+                self.bless(
+                    &ally,
+                    strength,
+                    ally.bounding_box().distance_to_sqr(at).sqrt(),
+                );
             }
         }
         // Self-casts still apply ordinary elemental splash. Use the actual
@@ -284,14 +288,14 @@ impl Spell {
         let mut damaged = false;
         let storm = self.contains(Water) && self.contains(Lightning);
         let reach = if storm { r * 1.75 } else { r };
-        for enemy in spell_targets(w, p, at, reach + 2.) {
+        for enemy in spell_targets(w, p, at, reach) {
             // Direct player hits already resolved mitigation, damage and effects.
             if Some(enemy.id()) == direct {
                 continue;
             }
             let bounds = enemy.bounding_box();
             let center = bounds.center();
-            let distance = at.distance(at.clamp(bounds.min_corner(), bounds.max_corner()));
+            let distance = bounds.distance_to_sqr(at).sqrt();
             let local = if storm { distance / 1.75 } else { distance };
             if distance > reach || !visible(w, at, center) {
                 continue;

@@ -174,30 +174,39 @@ record WaterPair(Tone other,long seed) implements PairMotion {
 
     private void drain(Plot out,double t){
         double g=pop(t*6)*fade(t);
-        out.shape(DISC,0,.05,0,.2*g,0,0,0x07021a);
-        for(int i=0;i<6;i++)for(int j=0;j<87;j++){
-            double f=j/86.,a=phase()+i*TAU/6+9*sqrt(f)-12*t,r=(.14+.84*f)*g;
-            double h=.05+.41*sqrt(f)*g+.053*sin(3*a+13*t)*f;
-            out.block(r*cos(a),h,r*sin(a),(.035+.045*f)*g,a,
-                    (j+(int)(60*t))%24<4?0xccffff:i%3==0?0x09549f:i%3==1?0x2097ea:0x39dae9);
+        double center=.82;
+        new PairStage(out,t,seed).core(center,.31*g);
+        // Mirror the flow across the core. Both sets of foam crests travel inward.
+        for(int side=-1;side<=1;side+=2)for(int i=0;i<4;i++)for(int j=0;j<66;j++){
+            double f=(j/66.+1.13*t)%1,a=phase()+i*TAU/4+side*(6*f-2*t);
+            // The final turn meets the rim instead of running across the visible disc.
+            double r=(.18+.88*(1-f))*g;
+            double y=center+side*(.24+.45*(1-f*f)+.052*sin(3*a+13*t)*(1-f))*g;
+            out.block(r*cos(a),y,r*sin(a),(.068-.037*f)*g,a,
+                    j%17<3?0xccffff:i%3==0?0x09549f:i==1?0x2097ea:0x39dae9);
         }
     }
 
+    // A continuous cascade between two horizontal apertures. Keep each stream
+    // on the long local axis of both tears, including on walls and ceilings.
     private void waterfall(Plot out,double t){
-        double g=pop(t*6)*fade(t),a=1.24+.18*v(1);
+        double a=PI/2+.2*v(2),g=pop(t*6)*fade(t);
         var type=riftAt(ElementMotion.riftFrame(t));
-        out.shape(type,-.34,1.68,0,.75*g,a,PI/2,0xffffff);
-        out.shape(type,.21,.06,0,.89*g,a,PI/2,0xffffff);
-        double flow=pop((t-.09)*5)*pop((.91-t)*5);
-        for(int i=-6;i<=6;i++)for(int j=0;j<32;j++){
-            double u=(j/32.+2.2*t+.08*v(i+7))%1;
-            double w=i*.089*flow,d=.54*pop(u)+.038*sin(i+u*8);
-            out.block(-.34+w*cos(a)+d*sin(a),1.68-1.55*u*u,w*sin(a)-d*cos(a),.059*flow,a,
-                    u>.92 || j%14==0?0xb9ffff:i%3==0?0x50dcff:i%2==0?0x196ee8:0x20abff);
+        double flow=ElementMotion.riftFrame(t)/7.;
+        for(int sign=-1;sign<=1;sign+=2)
+            out.shape(type,0,sign<0?.08:1.84,0,.82*g,a,PI/2,0xffffff);
+        if(flow==0)return;
+        for(int i=-5;i<=5;i++)for(int j=0;j<39;j++){
+            double u=(j/39.+1.63*t+.1*v(i+8))%1;
+            double w=i*.081*g,d=(.12+.06*v(i+17))*sin(PI*u);
+            double x=w*sin(a)+d*cos(a),z=w*cos(a)-d*sin(a);
+            out.block(x,1.84-1.76*u,z,.052*pop(3*flow),a,
+                    u>.94 || j%16==0?0xc3ffff:i%3==0?0x50dcff:i%2==0?0x196ee8:0x20abff);
         }
-        for(int i=0;i<30;i++){
-            double u=(3*t+i*.618)%1;
-            out.shape(PUFF,.23+.26*u,.11+.26*sin(PI*u),.63*v(i+18),.114*flow*sin(PI*u),a,0,0xffffff);
+        for(int i=0;i<22;i++){
+            double u=(3*t+i*.618)%1,b=a+i*2.4;
+            out.shape(DROP,.37*u*cos(b),.11+.34*sin(PI*u),.37*u*sin(b),
+                    .059*flow*sin(PI*u),b,0,0xffffff);
         }
     }
 }

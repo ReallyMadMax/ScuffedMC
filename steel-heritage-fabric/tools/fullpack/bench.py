@@ -33,7 +33,7 @@ def check(player, mode):
         act('shiftclick ' + point, .07)
     act('hover 0 20', .45)
     inputs = report()
-    assert set(inputs) == {0, 1, 2, 5, 6}
+    assert set(inputs) == {0, 1, 2, 3, 5}
     act('tap 0 8')  # Open the matchup wheel without leaving the container.
     act('hover 80 20', .65)
     assert '"elements":["Fire","' + second + '"]' in inputs[0], inputs
@@ -47,11 +47,11 @@ def check(player, mode):
     act('tap -54 102', .4)
     bag = report()
     assert set(bag) == {38} and 'ancestry_wand_v1' in bag[38], bag
-    act('shiftclick -54 102', .5)
+    act('shiftclick -54 102', 1.1)
     act('shot edit-' + mode)
-    assert set(report()) == {0, 1, 2, 5, 6}
+    assert set(report()) == {0, 1, 2, 3, 5}
     act('tap -18 79', .35)
-    assert set(report()) == {0, 1, 2, 5, 6}
+    assert set(report()) == {0, 1, 2, 3, 5}
     act('close', .55)
     bag = report()
     assert len(bag) == 1 and 'ancestry_wand_v1' in next(iter(bag.values())), bag

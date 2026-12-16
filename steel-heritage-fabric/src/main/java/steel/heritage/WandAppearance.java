@@ -24,7 +24,7 @@ public record WandAppearance(WandMaterial material,int crystal,List<WandSocket.S
     // Item rendering runs every frame. Bound the cache even for large creative inventories.
     // Spell JSON only contains the sum of the ranks. Two different rune
     // arrangements can share that sum and the same footprint.
-    private record Key(String raw,ItemContainerContents contents){}
+    private record Key(String raw,ItemContainerContents contents,int seed){}
     private static final Map<Key,WandAppearance> CACHE=Collections.synchronizedMap(
         new LinkedHashMap<>(64,.75f,true){
             @Override protected boolean removeEldestEntry(Map.Entry<Key,WandAppearance> e){
@@ -36,9 +36,10 @@ public record WandAppearance(WandMaterial material,int crystal,List<WandSocket.S
         if(!stack.is(Items.STICK))return null;
         var data=stack.get(DataComponents.CUSTOM_DATA);
         if(data==null)return null;
-        String raw=data.copyTag().getStringOr("ancestry_wand_v1","");
-        if(raw.isEmpty() || raw.length()>512)return null;
-        return CACHE.computeIfAbsent(new Key(raw,stack.get(DataComponents.CONTAINER)),WandAppearance::decode);
+        var tag=data.copyTag();
+        String raw=tag.getStringOr("ancestry_wand_v1","");
+        if(raw.isEmpty() || raw.length()>1024)return null;
+        return CACHE.computeIfAbsent(new Key(raw,stack.get(DataComponents.CONTAINER),tag.getIntOr("ancestry_gem_seed_v1",raw.hashCode())),WandAppearance::decode);
     }
 
     private static WandAppearance decode(Key key){
@@ -53,14 +54,18 @@ public record WandAppearance(WandMaterial material,int crystal,List<WandSocket.S
                 int weight=bound.element_slots!=null && i<bound.element_slots.length?bound.element_slots[i]:1;
                 var tone=WandEffects.Tone.valueOf(bound.elements[i]);
                 colors.add(tone.color,weight);
-                if(inputs!=null && inputs.hasNext())
-                    finishes.add(GemFinish.of(tone,inputs.next().create(),i,bound.elements.length));
+                while(inputs!=null && inputs.hasNext()){
+                    var item=inputs.next().create();
+                    if(BindingGate.tone(item)==null)continue;
+                    finishes.add(GemFinish.of(tone,item,i,bound.elements.length,key.seed));
+                    break;
+                }
             }
             var sockets=new ArrayList<WandSocket>();
             var upgraded=new java.util.BitSet();
             if(bound.runes!=null)for(int i=0;i<bound.runes.length;i++){
                 String name=bound.runes[i];
-                if(sockets.size()==4)break;
+                if(sockets.size()==8)break;
                 if(name==null)continue;
                 try {
                     var socket=WandSocket.valueOf(name);
@@ -99,7 +104,7 @@ public record WandAppearance(WandMaterial material,int crystal,List<WandSocket.S
         int bright=net.minecraft.util.ARGB.average(look.crystal,0xffffff)&0xffffff;
         var model=stack.copy();
         var star=GemFinish.divine(look.finishes);
-        model.set(DataComponents.ITEM_MODEL,Identifier.parse("steel_heritage:wand/"+look.material.id+(Staff.is(stack) && look.material.staffIndex()>=0?"_staff":"")+(GemFinish.familiar(look.finishes)!=null?"_unique":star==null?"":"_divine")));
+        model.set(DataComponents.ITEM_MODEL,Identifier.parse("steel_heritage:wand/"+look.material.id+(Staff.is(stack) && look.material.staffIndex()>=0?"_staff":"")+(GemFinish.paired(look.finishes)?"_pair_unique":GemFinish.familiar(look.finishes)!=null?"_unique":star==null?"":"_divine")));
         var colors=new ArrayList<Integer>(5);
         colors.add(look.crystal);
         long ms=net.minecraft.util.Util.getMillis();

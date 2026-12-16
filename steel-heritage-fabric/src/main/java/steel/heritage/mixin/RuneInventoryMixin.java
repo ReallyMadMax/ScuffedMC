@@ -18,6 +18,14 @@ abstract class RuneInventoryMixin {
     @Shadow @Final protected AbstractContainerMenu menu;
 
     @Shadow protected Slot hoveredSlot;
+    @Unique private int ancestryGrip;
+
+    @Unique private int ancestryOffset(ItemStack stack){
+        var rune=ElementRune.read(stack);
+        int cols=Staff.is(stack)?2:rune==null?1:rune.columns();
+        int rows=rune==null?1:rune.rows();
+        return ancestryGrip%9<cols && ancestryGrip/9<rows?ancestryGrip:0;
+    }
     @Shadow protected abstract java.util.List<net.minecraft.network.chat.Component> getTooltipFromContainerItem(ItemStack item);
 
     @Inject(method="extractTooltip",at=@At("HEAD"),cancellable=true)
@@ -54,6 +62,9 @@ abstract class RuneInventoryMixin {
 
     @Inject(method="extractFloatingItem",at=@At("HEAD"),cancellable=true)
     private void ancestryCarried(GuiGraphicsExtractor g,ItemStack stack,int x,int y,String count,CallbackInfo ci){
+        int offset=ancestryOffset(stack);
+        x-=18*(offset%9);
+        y-=18*(offset/9);
         if(Staff.is(stack)){
             Staff.draw(g,stack,x,y,18,false);
             ci.cancel();
@@ -61,12 +72,13 @@ abstract class RuneInventoryMixin {
         }
         var rune=ElementRune.read(stack);
         if(rune==null)return;
-        rune.draw(g,x,y,0);
+        rune.draw(g,x,y,18);
         ci.cancel();
     }
 
     @Inject(method="getHoveredSlot",at=@At("RETURN"),cancellable=true)
     private void ancestryAnchor(double x,double y,CallbackInfoReturnable<Slot> result){
+        if(menu.getCarried().isEmpty())ancestryGrip=0;
         if((Object)this instanceof steel.heritage.WandScreen wand){
             Slot wide=wand.staffAt(x,y);
             if(wide!=null){result.setReturnValue(wide);return;}
@@ -75,11 +87,23 @@ abstract class RuneInventoryMixin {
         }
         Slot hovered=result.getReturnValue();
         if(hovered==null || !(hovered.container instanceof Inventory bag) || hovered.hasItem())return;
-        // Only an empty hand may pick up a wide item through a secondary cell.
-        // Redirecting a carried stack would replace the anchor instead.
-        if(!menu.getCarried().isEmpty())return;
-        int origin=ElementRune.anchor(bag,ancestryBagIndex(hovered));
-        if(origin==ancestryBagIndex(hovered))return;
+        int cell=ancestryBagIndex(hovered);
+        int origin=ElementRune.anchor(bag,cell);
+        if(menu.getCarried().isEmpty()){
+            if(origin==cell)return;
+            ancestryGrip=cell-origin;
+        }else{
+            int grip=ancestryOffset(menu.getCarried());
+            if(grip==0 || origin!=cell)return;
+            origin=cell-grip;
+            // Do not wrap across a row, swap a hidden stack, or move the cursor
+            // into a reserved cell when the grabbed quadrant is out of bounds.
+            if(cell%9<grip%9 || origin<0 || !bag.getItem(origin).isEmpty()
+                    || !ElementRune.fits(bag,origin,menu.getCarried())){
+                result.setReturnValue(null);
+                return;
+            }
+        }
         for(Slot slot:menu.slots)if(slot.container==bag && ancestryBagIndex(slot)==origin && slot.isActive()){
             result.setReturnValue(slot);
             return;

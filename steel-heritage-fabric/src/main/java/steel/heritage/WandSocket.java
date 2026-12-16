@@ -140,18 +140,19 @@ public enum WandSocket {
         public Pose pose(long ms){
             double phase=TAU*index/count;
             double lane=index-(count-1)*.5;
+            double shaftY=count<=4?10.265:index<4?11.4:9.28;
             return switch(socket.mount){
                 case CHARM, FACE -> {
                     double a=direction();
                     double r=pinned()?1.04:socket==Echo?.775:.88;
                     // Stay within the tangent width of each face at the corners.
                     double size=pinned()?(count==1?2.65:1.93):1.40;
-                    yield new Pose(r*sin(a),10.265,r*cos(a),a,size);
+                    yield new Pose(r*sin(a),shaftY,r*cos(a),a,size);
                 }
                 case SIDE -> {
                     double a=direction(), size=3.6;
                     double reach=size*.5*cos(ARROW_TILT);
-                    yield new Pose((.53+reach)*sin(a),10.25+size*.5*sin(ARROW_TILT),
+                    yield new Pose((.53+reach)*sin(a),shaftY-.015+size*.5*sin(ARROW_TILT),
                         (.53+reach)*cos(a),a+PI/2,size);
                 }
                 case DUST -> {
@@ -161,10 +162,11 @@ public enum WandSocket {
                     yield new Pose(r*sin(a),16.7+.95*sin(2*a)+lane*.45,r*cos(a),0,1.1+.25*cos(3*a));
                 }
                 case CRYSTAL -> {
-                    double a=WandMotion.angle(ms)+(count==3?index*PI/2:phase);
+                    // A second row keeps five to eight inlays on actual facets.
+                    double a=WandMotion.angle(ms)+(count==3 || count>4?(index%4)*PI/2:phase);
                     // The east/west bevels stand slightly proud of the front facet.
                     double radius=1.50+.21*abs(sin(a-WandMotion.angle(ms)));
-                    yield new Pose(radius*sin(a),15.8,radius*cos(a),a,1.54);
+                    yield new Pose(radius*sin(a),count<=4?15.8:index<4?16.59:15.01,radius*cos(a),a,count<=4?1.54:1.26);
                 }
                 case ORBIT -> {
                     double a=TAU*(ms%3100)/3100+phase;
@@ -203,6 +205,7 @@ public enum WandSocket {
                 }
             }
             if(socket.shaft()){
+                if(index==4)used=0;
                 for(int candidate:socket.mount==SIDE?ARROWS:FACES){
                     if((used&(1<<candidate))!=0)continue;
                     used|=1<<candidate;

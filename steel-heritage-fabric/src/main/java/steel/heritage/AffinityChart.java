@@ -26,7 +26,8 @@ final class AffinityChart {
     private Tone selected, second;
 
     AffinityChart(CraftingMenu menu){
-        for(int slot=1;slot<=3;slot++){
+        for(int slot=1;slot<=9;slot++){
+            if(slot==5)continue;
             var item=menu.getSlot(slot).getItem();
             var tone=BindingGate.element(item,BuiltInRegistries.ITEM.getKey(item.getItem()).getPath());
             if(tone==null)continue;
@@ -159,6 +160,13 @@ final class AffinityChart {
             for(int i=0;i<3;i++)center(g,f,new String[]{"No strengths","or weaknesses","in either direction."}[i],246,96+i*12,PALE);
             center(g,f,"Use Divine",246,154,MUTED);
             center(g,f,"on its own.",246,166,MUTED);
+        }else if(focus==Tone.Void && (!pair || second==Tone.Void)){
+            center(g,f,"Damage dealt",246,72,GREEN);
+            center(g,f,percent(score(focus,second,Tone.Fire)),246,86,GREEN);
+            center(g,f,"Damage taken",246,104,RED);
+            center(g,f,percent(score(focus,second,Tone.Fire)),246,118,RED);
+            center(g,f,"Against all but",246,145,PALE);
+            center(g,f,"Divine and Void",246,157,PALE);
         }else{
             int y=61;
             int step=Math.min(13,112/Math.max(1,rows));
@@ -175,12 +183,12 @@ final class AffinityChart {
                 }
                 y+=4;
             }
-            if(!pair)center(g,f,"Others neutral",246,190,MUTED);
+            if(!pair)center(g,f,"Void hits +30%",246,190,RED);
         }
         if(pair){
             String detail=hover==null?"Hover a rune for damage":"vs "+hover.name()+"  "+percent(score(focus,second,hover));
             center(g,f,detail,X,217,PALE);
-            center(g,f,"Others neutral",246,217,MUTED);
+            center(g,f,focus==Tone.Void || second==Tone.Void?"Mutual bonus":"Void hits +30%",246,217,MUTED);
         }else{
             center(g,f,"Hover or click a rune",X,217,PALE);
             center(g,f,"Attack damage",246,217,GOLD);

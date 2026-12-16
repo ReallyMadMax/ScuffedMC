@@ -12,7 +12,7 @@ use super::{
     Weak, World, allies, barrage, message, nearby, shared,
 };
 use recipe::{Element, Rune, Spell, Wood};
-pub(crate) use recipe::{craft, inventory_slots, is_staff, is_wand, unpack};
+pub(crate) use recipe::{craft, gem_seed, inventory_slots, is_staff, is_wand, seed_gem, unpack};
 use steel_utils::{BlockPos, Direction};
 
 const SPARK_RANGE: f64 = 5.;
@@ -154,6 +154,13 @@ impl Wands {
                 shared::report(p, "Hold a crafted wand or staff in your main hand");
                 return;
             };
+            if spell.elements.is_empty() {
+                drop(inventory);
+                if !held {
+                    shared::report(p, "Add an element at the wand bench to cast");
+                }
+                return;
+            }
             if held && (!spell.channels() || p.is_crouching()) {
                 return;
             }
@@ -334,23 +341,61 @@ impl Wands {
     }
 }
 
-fn spell_targets(w: &World, caster: &Player, at: DVec3, radius: f64) -> Vec<Arc<dyn Entity>> {
-    let mut targets = super::nearby_matching(w, at, radius, |e| {
-        e.as_player().is_none() && (barrage::hostile(e) || e.base().opposing_familiar(caster))
+fn players_in_sphere(w: &World, at: DVec3, radius: f64) -> Vec<Arc<Player>> {
+    let mut players = Vec::new();
+    w.players.iter_players(|_, p| {
+        if Entity::is_alive(p.as_ref())
+            && !p.is_spectator()
+            && p.bounding_box().distance_to_sqr(at) <= radius * radius
+        {
+            players.push(Arc::clone(p));
+        }
+        true
     });
+    players
+}
+
+fn mobs_in_sphere(
+    w: &World,
+    at: DVec3,
+    radius: f64,
+    caster: Option<&Player>,
+) -> Vec<Arc<dyn Entity>> {
+    // The broad phase uses strict box overlap. Include tangencies before the exact sphere test.
+    let size = radius * 2.;
+    let area = steel_utils::WorldAabb::of_size(at, size, size, size)
+        .inflate(f64::EPSILON * at.abs().max_element().max(size));
+    let mut targets = w.get_entities_in_aabb_matching(&area, |e| {
+        e.as_player().is_none()
+            && e.is_alive()
+            && (barrage::hostile(e) || caster.is_some_and(|p| e.base().opposing_familiar(p)))
+            && e.bounding_box().distance_to_sqr(at) <= radius * radius
+    });
+    if caster.is_none() {
+        nearest_targets(&mut targets, at);
+    }
+    targets
+}
+
+fn spell_targets(w: &World, caster: &Player, at: DVec3, radius: f64) -> Vec<Arc<dyn Entity>> {
+    let mut targets = mobs_in_sphere(w, at, radius, Some(caster));
     targets.extend(
-        allies(w, at, radius)
+        players_in_sphere(w, at, radius)
             .into_iter()
             .filter(|other| opponents(caster, other))
             .map(|other| other as Arc<dyn Entity>),
     );
+    nearest_targets(&mut targets, at);
+    targets
+}
+
+fn nearest_targets(targets: &mut Vec<Arc<dyn Entity>>, at: DVec3) {
     targets.sort_unstable_by(|a, b| {
-        a.position()
-            .distance_squared(at)
-            .total_cmp(&b.position().distance_squared(at))
+        a.bounding_box()
+            .distance_to_sqr(at)
+            .total_cmp(&b.bounding_box().distance_to_sqr(at))
     });
     targets.truncate(super::MAX_TARGETS);
-    targets
 }
 
 // Collision and targeting are independent of health loss. Player::hurt
@@ -499,7 +544,7 @@ impl Bolt {
             scan = scan.max(speed.min(self.left) + s.relay_range());
         }
         let mut targets = if s.has(Rune::Mercy) {
-            let mut friends = allies(&w, start, scan);
+            let mut friends = players_in_sphere(&w, start, scan);
             friends.retain(|other| other.uuid() != p.uuid());
             friends.sort_by(|a, b| {
                 a.position()
@@ -560,7 +605,9 @@ impl Bolt {
             ClipFluid::None
         };
         let wall = w.clip(start, end, ClipBlockShape::Collider, fluid);
-        let mut stop = wall.location;
+        // A step ending exactly on a face makes the next clip report its inside probe.
+        // The bolt already touched the surface at the start of that step.
+        let mut stop = if wall.inside { start } else { wall.location };
         let mut contact = None;
         // Keep the phase of trail markings continuous across turns and reflections.
         let traveled = match self.stage {
@@ -574,11 +621,10 @@ impl Bolt {
         };
         let mut consider = |target: &dyn Entity| {
             let bounds = target.bounding_box().inflate(hit_radius);
-            if barrage::crosses(bounds, start, stop) && visible(&w, start, bounds.center()) {
-                let along = (bounds.center() - start)
-                    .dot(self.dir)
-                    .clamp(0., start.distance(stop));
-                stop = start + self.dir * along;
+            if let Some(point) = barrage::first_contact(bounds, start, stop)
+                && visible(&w, start, bounds.center())
+            {
+                stop = point;
                 contact = Some(target.id());
             }
         };
@@ -676,19 +722,19 @@ impl Bolt {
                 book.effects.terrain.strike(
                     &p,
                     &w,
-                    (wall.block_pos, wall.location),
+                    (wall.block_pos, stop),
                     s,
                     scale * fraction,
                     now,
                 );
             }
             let normal = wall.direction.offset_vec().as_dvec3();
-            self.pos += normal * WALL_GAP;
             if self.bounces > 0 && !wall.world_border_hit && self.left > WALL_GAP {
                 if beam {
                     book.resolve_scaled(&p, s, self.pos, None, impact, now, scale);
                     self.left -= WALL_GAP;
                 }
+                self.pos += normal * WALL_GAP;
                 self.bounces -= 1;
                 self.dir -= 2. * self.dir.dot(normal) * normal;
                 s.fx(&w, "bounce", self.pos, normal, 1.);

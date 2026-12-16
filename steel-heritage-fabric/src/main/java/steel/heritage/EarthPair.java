@@ -26,19 +26,13 @@ record EarthPair(Tone other,long seed) implements PairMotion {
                 }
             }
             case Light -> {
-                double yaw=-1.26+.18*s.v(1),size=.94*g;
-                out.shape(GEODE,0,size,0,size,yaw,0,0xffffff);
                 for(int i=0;i<9;i++){
-                    double f=a+i*2*PI/9,u=cos(f),v=sin(f);
-                    double r=.43*size,h=(.27+.12*s.v(i+3))*pop((t-.04)*5)*g;
-                    double x=r*u*cos(yaw),y=size+r*v,z=-r*u*sin(yaw);
-                    out.shape(AMETHYST,x,y,z,h,yaw+.29*u,-1.07+.3*v,0xffffff);
-                    double dx=x-.15*sin(yaw),dz=z-.15*cos(yaw);
-                    out.sprite(MIST,dx,y,dz,.19*g,f,0xd788ff);
-                    s.ray(dx,y,dz,atan2(-u*sin(yaw)-.66*cos(yaw),u*cos(yaw)-.66*sin(yaw)),
-                        .74*v,(.89+.19*s.v(i+19))*g,0xffefff);
+                    double b=a+i*PI/4,tilt=i==0?0:.48+.21*s.v(i);
+                    double h=(i==0?.84:.43+.17*s.v(10+i))*pop((t-.014*i)*6)*fade(t);
+                    double r=i==0?0:.31*g+h*sin(tilt),y=h*cos(tilt);
+                    out.shape(AMETHYST,r*cos(b),y,r*sin(b),h,PI/2-b,tilt,0xffffff);
+                    out.sprite(STAR,r*cos(b),1.9*y,r*sin(b),.092*g,b+t,0xffddff);
                 }
-                out.shape(AMETHYST,0,size,0,.39*g,yaw,-.99,0xffffff);
             }
             case Nature -> {
                 g=pop(t*32)*fade(t);

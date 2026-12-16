@@ -66,7 +66,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     private void fitRunes(){fitRunes(false);}
     private void fitRunes(boolean placement){
         for(int id=1;id<=9;id++)if(side(id))costs[id]=cost(id,menu.getSlot(id).getItem());
-        if(menu.getSlot(4).hasItem())costs[4]=SocketLayout.LEGACY_WOOD;
+        if(WandAppearance.ingredient(menu.getSlot(4).getItem())!=null)costs[4]=SocketLayout.LEGACY_WOOD;
         if(sockets.animate(costs,Util.getMillis())){
             // Changes from the ordinary grid must use the server's order.
             if(!placement && !dragging)sockets.commit(null,costs);
@@ -81,10 +81,13 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         return ModifierHelp.read(stack)==null?0:6;
     }
 
-    // Keep all three backing slots available for arbitrary placement and legacy edits.
+    private boolean hasElement(int id){
+        return side(id) && BindingGate.tone(menu.getSlot(id).getItem())!=null;
+    }
+
     private int elementCount(){
         int count=0;
-        for(int id=1;id<=3;id++)if(menu.getSlot(id).hasItem())count++;
+        for(int id=1;id<=9;id++)if(hasElement(id))count++;
         return count;
     }
 
@@ -94,9 +97,10 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     }
     private boolean divineConflict(ItemStack incoming,int replacing){
         boolean solo=divine(incoming);
-        for(int i=1;i<=3;i++){
+        if(solo && side(replacing) && divine(menu.getSlot(replacing).getItem()))return true;
+        for(int i=1;i<=9;i++){
             var slot=menu.getSlot(i);
-            if(i!=replacing && slot.hasItem() && (solo || divine(slot.getItem())))return true;
+            if(i!=replacing && hasElement(i) && (solo || divine(slot.getItem())))return true;
         }
         return false;
     }
@@ -112,15 +116,10 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         int first=ingredientSlot(stack);
         if(first==0)return null;
         if(first==5)return target.index==5 || !menu.getSlot(5).hasItem()?menu.getSlot(5):null;
-        if(target.index==5)return null;
-        if(first==1 && divineConflict(stack,target.index))return null;
-        if(first==1 && elementCount()>=MAX_ELEMENTS &&
-                !(target.index>=1 && target.index<=3 && target.hasItem()))return null;
-        int last=first==1?3:first==6?9:first;
-        if(target.index>=first && target.index<=last)return target;
-        if(target.hasItem())return null;
-        for(int id=first;id<=last;id++)if(!menu.getSlot(id).hasItem())return menu.getSlot(id);
-        return null;
+        if(!side(target.index) || costs[target.index]==SocketLayout.LEGACY_WOOD)return null;
+        if(first==1 && (divineConflict(stack,target.index)
+                || elementCount()>=MAX_ELEMENTS && !hasElement(target.index)))return null;
+        return target;
     }
 
     private Slot dropTarget(double x,double y){
@@ -254,8 +253,8 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
     @Override protected void extractLabels(GuiGraphicsExtractor g,int mx,int my) {}
 
     private static int cost(int id,ItemStack item){
-        if(id==4 || id==5 || item.isEmpty())return 0;
-        var rune=id<=3?ElementRune.read(item):null;
+        if(id==5 || item.isEmpty() || id==4 && WandAppearance.ingredient(item)!=null)return 0;
+        var rune=ElementRune.read(item);
         return rune==null?1:rune.columns()*rune.rows();
     }
 
@@ -285,8 +284,8 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         if(elementCount()>MAX_ELEMENTS)return "Remove one element";
         if (menu.getSlot(0).hasItem())return null;
         if (!BindingGate.handle(menu.getSlot(5).getItem()))return "Add a stick or wood";
-        if (menu.getSlot(4).hasItem() && WandAppearance.ingredient(menu.getSlot(5).getItem())!=null)return "Remove extra wood";
-        if (!menu.getSlot(1).hasItem() && !menu.getSlot(2).hasItem() && !menu.getSlot(3).hasItem())return "Add an element";
+        if (costs[4]==SocketLayout.LEGACY_WOOD && WandAppearance.ingredient(menu.getSlot(5).getItem())!=null)return "Remove extra wood";
+        if (usedSlots()==0)return "Add an element or modifier";
         if (usedSlots()>CAPACITY)return "Over capacity";
         return "Check ingredients";
     }
@@ -300,10 +299,10 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
             net.minecraft.sounds.SoundEvents.AMETHYST_BLOCK_CHIME,1.12f,.7f));
     }
     @Override protected void slotClicked(Slot slot,int id,int button,ContainerInput input) {
-        if(id>=1 && id<=3 && slot!=null && input==ContainerInput.SWAP && button>=0 && button<9){
+        if(side(id) && slot!=null && input==ContainerInput.SWAP && button>=0 && button<9){
             ItemStack incoming=minecraft.player.getInventory().getItem(button);
-            if(!incoming.isEmpty() && (divineConflict(incoming,id) ||
-                    !slot.hasItem() && elementCount()>=MAX_ELEMENTS))return;
+            if(!incoming.isEmpty() && (destination(slot,incoming)!=slot ||
+                    usedSlots()-cost(id,slot.getItem())+cost(id,incoming)>CAPACITY))return;
         }
         if(slot!=null && id>=10 && input==ContainerInput.QUICK_MOVE && menu.getCarried().isEmpty()){
             var data=slot.getItem().get(DataComponents.CUSTOM_DATA);
@@ -319,9 +318,10 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
             var stack=slot.getItem();
             int first=ingredientSlot(stack);
             if(first==0 || first==1 && (elementCount()>=MAX_ELEMENTS || divineConflict(stack,0)))return;
-            int last=first==1?3:first==6?9:first;
+            int last=first==5?5:9;
+            if(first!=5)first=1;
             for(int i=first;i<=last;i++){
-                if(menu.getSlot(i).hasItem())continue;
+                if(i==5 && first!=5 || menu.getSlot(i).hasItem())continue;
                 if(i!=5 && usedSlots()+cost(i,stack)>CAPACITY)return;
                 int open=sockets.nextOpen();
                 if(open!=0)sockets.place(i,open);
@@ -341,6 +341,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         if(slot!=null && (side(id)||id==5) && input==ContainerInput.PICKUP && !menu.getCarried().isEmpty()){
             Slot dest=destination(slot,menu.getCarried());
             if(dest==null || usedSlots()-cost(dest.index,dest.getItem())+cost(dest.index,menu.getCarried())>CAPACITY)return;
+            if(divine(menu.getCarried()))button=1; // place exactly one even from a stack
             sockets.place(dest.index,id);
             slot=dest;
             id=dest.index;
@@ -504,7 +505,7 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
             return;
         }
         if(side(slot.index) && sockets.node(slot.index)==null)return;
-        if(slot.index>=1 && slot.index<=3){
+        if(side(slot.index)){
             var rune=ElementRune.read(slot.getItem());
             if(rune!=null){
                 var n=sockets.node(slot.index);
@@ -551,8 +552,8 @@ public final class WandScreen extends AbstractContainerScreen<CraftingMenu> {
         if(hint!=null && menu.getCarried().isEmpty() &&
                 (hoveredSlot==menu.getSlot(0) || (dx>=94 && dx<147 && dy>=120 && dy<134))){
             g.setTooltipForNextFrame(font,java.util.List.of(Component.literal(hint).withColor(0xffffba),
-                Component.literal("Add one or two elements. Divine goes alone."),
-                Component.literal("The center handle uses no capacity.")),
+                Component.literal("Use up to two elements. Divine goes alone."),
+                Component.literal("Modifiers alone bind without firing.")),
                 java.util.Optional.empty(),mx,my);
             return;
         }

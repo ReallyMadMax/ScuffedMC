@@ -8,30 +8,38 @@ import static java.lang.Math.*;
 
 /** End portal surfaces and alternate aperture palettes scoped to spell particles. */
 final class RiftGeometry {
-    static void portalTube(PoseStack.Pose pose,VertexConsumer out){tube(pose,out,true);}
-    static void darkTube(PoseStack.Pose pose,VertexConsumer out){tube(pose,out,false);}
+    @FunctionalInterface private interface Point { void put(float x,float y,float z); }
 
-    // Closed unit cylinder along +Z. Only the End Portal shader moves on the Void surface.
-    private static void tube(PoseStack.Pose pose,VertexConsumer out,boolean portal){
+    static void portalTube(PortalSurface sky){tube(sky::vertex,sky.segments());}
+    static void darkTube(PoseStack.Pose pose,VertexConsumer out){
+        tube((x,y,z)->vertexColor(pose,out,x,y,z,0x05020c),1);
+    }
+    static void disc(PoseStack.Pose pose,VertexConsumer out,int color){
+        for(int i=0;i<40;i++){
+            double a=i*PI/20,b=(i+1)*PI/20;
+            vertexColor(pose,out,0,0,0,color);
+            vertexColor(pose,out,(float)cos(a),(float)sin(a),0,color);
+            vertexColor(pose,out,(float)cos(b),(float)sin(b),0,color);
+            vertexColor(pose,out,0,0,0,color);
+        }
+    }
+
+    private static void tube(Point point,int segments){
         final int sides=32;
         for(int i=0;i<sides;i++){
             double a=i*2*PI/sides,b=(i+1)*2*PI/sides;
             float x=(float)cos(a),y=(float)sin(a),u=(float)cos(b),v=(float)sin(b);
-            point(pose,out,x,y,0,portal); point(pose,out,u,v,0,portal);
-            point(pose,out,u,v,1,portal); point(pose,out,x,y,1,portal);
-            point(pose,out,0,0,0,portal); point(pose,out,u,v,0,portal);
-            point(pose,out,x,y,0,portal); point(pose,out,0,0,0,portal);
-            point(pose,out,0,0,1,portal); point(pose,out,x,y,1,portal);
-            point(pose,out,u,v,1,portal); point(pose,out,0,0,1,portal);
+            for(int j=0;j<segments;j++){
+                float z0=(float)j/segments,z1=(float)(j+1)/segments;
+                point.put(x,y,z0*z0); point.put(u,v,z0*z0);
+                point.put(u,v,z1*z1); point.put(x,y,z1*z1);
+            }
+            point.put(0,0,0); point.put(u,v,0);
+            point.put(x,y,0); point.put(0,0,0);
+            point.put(0,0,1); point.put(x,y,1);
+            point.put(u,v,1); point.put(0,0,1);
         }
     }
-    private static void point(PoseStack.Pose pose,VertexConsumer out,float x,float y,float z,boolean portal){
-        var vertex=out.addVertex(pose,x,y,z);
-        if(!portal)vertex.setColor(0xff05020c).setUv(.5f,.5f)
-            .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightCoordsUtil.FULL_BRIGHT)
-            .setNormal(pose,0,1,0);
-    }
-
     enum Surface {
         STEAM(0xffffff), LAVA(0xff620b), RED(0xff1826), FURNACE(0x94000c), MUD(0x71412a), ARC(0xffe42a),
         WHITE_ARC(0xffffff), PURPLE_ARC(0xce7bff), STAR_LINK(0x88dfff), GOLD(0xffc846),
@@ -88,15 +96,19 @@ final class RiftGeometry {
             .setOverlay(OverlayTexture.NO_OVERLAY).setLight(LightCoordsUtil.FULL_BRIGHT).setNormal(pose,0,1,0);
     }
 
-    static void sphere(PoseStack.Pose pose,VertexConsumer out){
+    static void solidSphere(PoseStack.Pose pose,VertexConsumer out,int color){
+        sphereMesh((x,y,z)->vertexColor(pose,out,x,y,z,color));
+    }
+    static void sphere(PortalSurface out){sphereMesh(out::vertex);}
+    private static void sphereMesh(Point out){
         for(int i=0;i<24;i++)for(int j=-6;j<6;j++){
-            vertex(pose,out,i,j); vertex(pose,out,i,j+1);
-            vertex(pose,out,i+1,j+1); vertex(pose,out,i+1,j);
+            vertex(out,i,j); vertex(out,i,j+1);
+            vertex(out,i+1,j+1); vertex(out,i+1,j);
         }
     }
-    private static void vertex(PoseStack.Pose p,VertexConsumer out,int i,int j){
+    private static void vertex(Point out,int i,int j){
         double a=i*PI/12,b=j*PI/12;
-        out.addVertex(p,(float)(cos(a)*cos(b)),(float)sin(b),(float)(sin(a)*cos(b)));
+        out.put((float)(cos(a)*cos(b)),(float)sin(b),(float)(sin(a)*cos(b)));
     }
 
     // Sample two depths in local camera space. These pixels replace the portal surface.

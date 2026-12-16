@@ -6,15 +6,15 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 root = Path(__file__).resolve().parents[1]
-source = (root.parent / 'SteelMC/steel-core/src/heritage/powers/wand/affinity.rs').read_text()
+source = (root.parent / 'steel-parallel/towns-towers/steel-core/src/heritage/powers/wand/affinity.rs').read_text()
 major, minor, bonus = [int(re.search(rf'const {key}: \w+ = (\d+);',source)[1]) for key in ('MAJOR','MINOR','SIGNATURE')]
 rows = re.findall(r'(\w+) => \((\w+), \[(\w+), (\w+)\], Rune::(\w+)\)',source)
 names = [row[0] for row in rows]
 assert len(set(names)) == 13 and names[1:]+names[:1] == [row[1] for row in rows]
 wins = {e:{a:major,b:minor,c:minor} for e,a,b,c,_ in rows}
-matrix = {e:{f:0 if "Divine" in (e,f) else wins[e].get(f,0)-wins[f].get(e,0) for f in names} for e in names}
+matrix = {e:{f:0 if "Divine" in (e,f) or e==f else major if "Void" in (e,f) else wins[e].get(f,0)-wins[f].get(e,0) for f in names} for e in names}
 assert not any(matrix['Divine'].values())
-assert all(matrix[a][b]==-matrix[b][a] for a in names for b in names)
+assert all(matrix[a][b]==-matrix[b][a] for a in names for b in names if "Void" not in (a,b))
 
 gui=root/'src/main/resources/assets/steel_heritage/textures/gui'
 (gui/'affinities.json').write_text(json.dumps(matrix,indent=2)+'\n')
@@ -47,7 +47,7 @@ rose='#ff9b9b'
 muted='#adbed5'
 text(55,47,'ANCESTRY    /    WANDCRAFT                                         COMBAT REFERENCE     •     13 ELEMENTS',gold,19,'Heavy')
 text(53,111,'Elemental affinities',size=61,weight='Heavy')
-text(54,176,'Read across from the attacking wand. Each column names the defending elements. Unlisted matchups are neutral.',muted,28)
+text(54,176,'Void deals and takes 30% extra against every other element except Divine. Void mirrors are neutral.',muted,28)
 x=[48,303,536,844,1152,1385,1784]
 cols=[('ATTACKER','Element'),('MAJOR WIN',f'+{major}%'),('MINOR WINS',f'+{minor}%'),('MINOR LOSSES',f'−{minor}%'),('MAJOR LOSS',f'−{major}%'),('SIGNATURE MODIFIER',f'+{bonus}% to its effect')]
 for i,(a,b) in enumerate(cols):
@@ -59,7 +59,7 @@ for j,(e,a,b,c,r) in enumerate(rows):
     y=315+73*j
     lose=[o for o in names if matrix[e][o]==-minor]
     worst=next((o for o in names if matrix[e][o]==-major),'—')
-    best=next((o for o in names if matrix[e][o]==major),'—')
+    best='See above' if e=='Void' else next((o for o in names if o!='Void' and matrix[e][o]==major),'—')
     beats=[o for o in names if matrix[e][o]==minor]
     for i,txt in enumerate([e,best,'  ·  '.join(beats) or '—','  ·  '.join(lose) or '—',worst,labels.get(r,r)]):
         fill=['#19253b','#10332f','#132b2e','#2b202e','#36212d','#242432'][i]

@@ -27,6 +27,28 @@ use text_components::TextComponent;
 use text_components::format::Color;
 
 const KEY: &str = "ancestry_wand_v1";
+const GEM_SEED: &str = "ancestry_gem_seed_v1";
+
+pub(crate) fn gem_seed(stack: &ItemStack) -> Option<i32> {
+    stack.get(CUSTOM_DATA)?.as_compound().int(GEM_SEED)
+}
+
+/// A cosmetic roll belongs to the result, never to the spell or its ingredients.
+pub(crate) fn seed_gem(stack: &mut ItemStack, seed: impl FnOnce() -> i32) {
+    let Some(spell) = Spell::read(stack) else {
+        return;
+    };
+    if !spell.element_tiers[..spell.elements.len()].contains(&Tier::Common) {
+        return;
+    }
+    if let Some(data) = stack.get(CUSTOM_DATA) {
+        let mut tag = data.copy_tag();
+        tag.insert(GEM_SEED, seed());
+        if let Some(updated) = CustomData::try_from_compound(tag) {
+            stack.set(CUSTOM_DATA, updated);
+        }
+    }
+}
 // Older bindings keep their original footprint until rebound at the table.
 const STAFF_KEY: &str = "ancestry_staff_v1";
 
@@ -56,7 +78,7 @@ pub(crate) fn inventory_slots(stack: &ItemStack) -> usize {
 // Keep the serialized arrays and all top-row positions readable for old bindings.
 const ELEMENTS: usize = 3;
 const MAX_BOUND_ELEMENTS: usize = 2;
-const MODIFIERS: usize = 4;
+const MODIFIERS: usize = WAND_CAPACITY;
 // Element footprints and modifiers share two four-cell banks. The handle is separate.
 const WAND_CAPACITY: usize = 8;
 
@@ -174,8 +196,21 @@ pub(super) struct Spell {
     wood_tier: Tier,
     #[serde(default)]
     element_tiers: [Tier; ELEMENTS],
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_tiers")]
     tiers: [Tier; MODIFIERS],
+}
+
+// Wands saved before the shared tray have four ranks, even with fewer runes.
+fn read_tiers<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<[Tier; MODIFIERS], D::Error> {
+    let saved = Vec::<Tier>::deserialize(deserializer)?;
+    if saved.len() != 4 && saved.len() != MODIFIERS {
+        return Err(serde::de::Error::custom("invalid modifier ranks"));
+    }
+    let mut tiers = [Tier::Common; MODIFIERS];
+    tiers[..saved.len()].copy_from_slice(&saved);
+    Ok(tiers)
 }
 
 impl Spell {
@@ -194,6 +229,7 @@ impl Spell {
 
     // Match the first Unique crystal used by GemFinish on the client.
     pub(super) fn familiar_model(&self) -> Option<&'static str> {
+        self.elements.first()?;
         let unique = self
             .elements
             .iter()
@@ -348,7 +384,8 @@ impl Spell {
     }
     // Timed triggers and summoning retain their normal activation and recovery.
     pub(super) fn channels(&self) -> bool {
-        self.has(Rune::Channel)
+        !self.elements.is_empty()
+            && self.has(Rune::Channel)
             && !self.has(Rune::Familiar)
             && !self
                 .runes
@@ -400,12 +437,20 @@ impl Spell {
             .map(|i| self.element_damage(i))
             .sum()
     }
-    fn base_damage(&self) -> f32 {
+    fn base_damage(&self, index: usize) -> f32 {
         if self.has(Rune::Mercy) {
             return 0.;
         }
-        let base =
-            3. + self.elements.len() as f32 * 1.5 + 2. * self.wood_bonus(Wood::DarkOak) as f32;
+        // Each element supplies its own tier damage. Two runes share a 4/3
+        // multiplier before directional links, including duplicate elements.
+        let pairing = if self.elements.len() == 2 {
+            4. / 3.
+        } else {
+            1.
+        };
+        let damage = self.element_tiers[index].impact_damage();
+        let base = damage * pairing
+            + 2. * self.wood_bonus(Wood::DarkOak) as f32 * self.element_scale(index) as f32;
         let bloom = if self.has(Rune::Bloom) { 0.75 } else { 1. };
         base * self.power() * (1. + 0.5 * self.bonus(Rune::Surge) as f32) * bloom
             / (1. + 0.3 * self.extra_bolts() as f32)
@@ -508,7 +553,7 @@ impl Spell {
             .as_compound()
             .string(KEY)?
             .to_string();
-        if raw.len() > 512 {
+        if raw.len() > 1024 {
             return None;
         }
         let spell: Self = serde_json::from_str(&raw).ok()?;
@@ -527,7 +572,10 @@ impl Spell {
     }
 
     fn valid(&self) -> bool {
-        (1..=ELEMENTS).contains(&self.elements.len()) && self.runes.len() <= MODIFIERS
+        (!self.elements.is_empty() || !self.runes.is_empty())
+            && self.elements.len() <= ELEMENTS
+            && self.runes.len() <= MODIFIERS
+            && self.elements.len() + self.runes.len() <= WAND_CAPACITY
     }
     fn item(&self, used_slots: usize) -> Option<ItemStack> {
         let mut tag = NbtCompound::new();
@@ -553,6 +601,7 @@ impl Spell {
             .map(|e| e.label())
             .collect::<Vec<_>>()
             .join(" + ");
+        let name = if name.is_empty() { "Unbound" } else { &name };
         let form = if staff { "Staff" } else { "Wand" };
         wand.set(
             CUSTOM_NAME,
@@ -581,6 +630,7 @@ impl Spell {
         for (index, (r, tier)) in self.runes.iter().zip(self.tiers).enumerate() {
             let scale = self.modifier_scale(index);
             let detail = match r {
+                Rune::Channel if self.elements.is_empty() => " · Requires an element".into(),
                 Rune::Channel if self.channels() => {
                     format!(
                         " · Hold use or wand key · {} mana/pulse · {:.1} blocks",
@@ -636,36 +686,40 @@ impl Spell {
             ))
             .color(Color::Aqua),
         );
-        lines.push(TextComponent::plain(format!(
-            "{:.1} damage · {:.1} radius · {:.1} range",
-            self.damage(),
-            self.radius(),
-            self.range()
-        )));
-        lines.push(TextComponent::plain(format!(
-            "{:.2}s recovery · Crouch to self-cast",
-            self.recovery() as f64 / super::SECOND as f64
-        )));
-        for kind in [
-            Rune::Familiar,
-            Rune::Swarm,
-            Rune::Sentinel,
-            Rune::Resurrection,
-        ] {
-            if self.has(kind) {
-                let pair = if kind == Rune::Familiar && self.familiar_count() == 2 {
-                    " ×2"
-                } else {
-                    ""
-                };
-                lines.push(
-                    TextComponent::plain(format!(
-                        "{}{pair} · {:.2}s lifetime",
-                        kind.label(),
-                        self.summon_ticks(kind) as f64 / super::SECOND as f64
-                    ))
-                    .color(Color::Aqua),
-                );
+        if self.elements.is_empty() {
+            lines.push(TextComponent::plain("No element · Add an element to cast"));
+        } else {
+            lines.push(TextComponent::plain(format!(
+                "{:.1} damage · {:.1} radius · {:.1} range",
+                self.damage(),
+                self.radius(),
+                self.range()
+            )));
+            lines.push(TextComponent::plain(format!(
+                "{:.2}s recovery · Crouch to self-cast",
+                self.recovery() as f64 / super::SECOND as f64
+            )));
+            for kind in [
+                Rune::Familiar,
+                Rune::Swarm,
+                Rune::Sentinel,
+                Rune::Resurrection,
+            ] {
+                if self.has(kind) {
+                    let pair = if kind == Rune::Familiar && self.familiar_count() == 2 {
+                        " ×2"
+                    } else {
+                        ""
+                    };
+                    lines.push(
+                        TextComponent::plain(format!(
+                            "{}{pair} · {:.2}s lifetime",
+                            kind.label(),
+                            self.summon_ticks(kind) as f64 / super::SECOND as f64
+                        ))
+                        .color(Color::Aqua),
+                    );
+                }
             }
         }
         wand.set(LORE, ItemLore::new(lines).ok()?);
@@ -688,61 +742,60 @@ pub(crate) fn craft(grid: &[ItemStack]) -> Option<ItemStack> {
 }
 
 fn resolve(grid: &[ItemStack]) -> Option<(Spell, usize)> {
-    let [a, b, c, legacy_wood, handle, d, e, f, g] = grid else {
-        return None;
-    };
-    if handle
-        .get(CUSTOM_DATA)
-        .is_some_and(|data| data.as_compound().string(KEY).is_some())
-    {
+    if grid.len() != 9 {
         return None;
     }
-    // Existing bindings own both a stick and a separate wood item. Keep
-    // those slots intact on unpack so edits never discard an ingredient.
-    let material = if handle.is(&i::STICK) {
-        legacy_wood
-    } else if !handle.is_empty() && legacy_wood.is_empty() {
-        handle
-    } else {
+    let handle = &grid[4];
+    if is_wand(handle) {
         return None;
-    };
-    let (wood, wood_tier) = if material.is_empty() {
+    }
+    // Legacy bindings stored a plank beside the center stick. Only an actual
+    // wood ingredient reserves that cell. All other outer cells are shared.
+    let legacy =
+        handle.is(&i::STICK) && matches!(Material::read(&grid[3]), Some((Material::Wood(_), _)));
+    let plain = handle.is(&i::STICK) && !legacy;
+    let (wood, wood_tier) = if plain {
         (Wood::Oak, Tier::Common)
     } else {
-        let (Material::Wood(wood), tier) = Material::read(material)? else {
+        let (Material::Wood(wood), tier) = Material::read(if legacy { &grid[3] } else { handle })?
+        else {
             return None;
         };
         (wood, tier)
     };
     let mut tiers = [Tier::Common; MODIFIERS];
     let mut runes = Vec::new();
-    for stack in [d, e, f, g].into_iter().filter(|s| !s.is_empty()) {
-        let (Material::Rune(rune), tier) = Material::read(stack)? else {
-            return None;
-        };
-        tiers[runes.len()] = tier;
-        runes.push(rune);
-    }
     let mut elements = Vec::new();
     let mut element_tiers = [Tier::Common; ELEMENTS];
     let mut element_slots = [0; ELEMENTS];
-    let mut used_slots = runes.len();
-    for stack in [a, b, c].into_iter().filter(|s| !s.is_empty()) {
-        let (element, rank) = element_rune::ingredient(stack)?;
-        let footprint = rune_slots(stack);
-        element_slots[elements.len()] = footprint;
-        used_slots += footprint;
+    let mut used_slots = 0;
+    for (index, stack) in grid.iter().enumerate() {
+        if index == 4 || legacy && index == 3 || stack.is_empty() {
+            continue;
+        }
+        if let Some((element, rank)) = element_rune::ingredient(stack) {
+            let footprint = rune_slots(stack);
+            *element_slots.get_mut(elements.len())? = footprint;
+            element_tiers[elements.len()] = rank;
+            used_slots += footprint;
+            elements.push(element);
+        } else {
+            let (Material::Rune(rune), tier) = Material::read(stack)? else {
+                return None;
+            };
+            tiers[runes.len()] = tier;
+            runes.push(rune);
+            used_slots += 1;
+        }
         if used_slots > WAND_CAPACITY {
             return None;
         }
-        element_tiers[elements.len()] = rank;
-        elements.push(element);
     }
     let spell = Spell {
         directed: true,
         exponential: true,
         wood,
-        plain: material.is_empty(),
+        plain,
         wood_tier,
         tiers,
         runes,

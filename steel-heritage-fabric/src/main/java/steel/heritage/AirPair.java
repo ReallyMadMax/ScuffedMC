@@ -1,7 +1,5 @@
 package steel.heritage;
 
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import static java.lang.Math.*;
 import static steel.heritage.ElementMotion.Shape.*;
 import static steel.heritage.FirePair.fade;
@@ -20,7 +18,8 @@ record AirPair(Tone other,long seed) implements PairMotion {
             case Light -> aurora(out,t);
             case Nature -> cherry(out,t);
             case Cosmic -> galaxy(out,t);
-            case Dark,Void -> vortex(out,t);
+            case Dark -> sink(out,t);
+            case Void -> vortex(out,t);
             default -> throw new IllegalStateException();
         }
     }
@@ -71,13 +70,26 @@ record AirPair(Tone other,long seed) implements PairMotion {
         }
     }
     private void cherry(Plot out,double t){
-        PlantMotion.tree(out,t*1.62,seed,0,.84);
-        for(int i=0;i<76;i++){
-            double u=clamp((t-.31-.17*v(i+1))/.53,0,1),a=phase()+i*2.4;
-            double wind=1.26+.44*v(0),d=1.34*u+.09*sin(10*u+a);
-            double x=.31*cos(a)+d*cos(wind),z=.31*sin(a)+d*sin(wind);
-            double y=1.02+.19*v(80+i)+.068*sin(11*u+a)-.86*u;
-            out.sprite(LEAF,x,y,z,.061*sin(PI*u),a+9*u,i%2==0?0xffbbd3:0xff6ca5);
+        double wind=phase(),g=pop(6*t)*fade(t);
+        for(int i=0;i<86;i++){
+            double u=(1.5*t+.5+.5*v(i+1))%1,a=i*2.4+8*u;
+            double d=1.98*u-.99,w=.84*v(i+91)+.15*sin(a);
+            double y=.12+(1-u)*(1.3+.47*v(i+185))+.095*sin(a*1.4);
+            out.sprite(LEAF,d*cos(wind)-w*sin(wind),y,w*cos(wind)+d*sin(wind),
+                (.07+.026*v(i+280))*sin(PI*u)*g,a,i%3==0?0xffe6f4:i%2==0?0xffaccf:0xff629d);
+        }
+    }
+    private void sink(Plot out,double t){
+        var stage=new PairStage(out,t,seed);
+        double g=stage.grow();
+        stage.core(1,.32*g);
+        for(int side=-1;side<=1;side+=2)for(int i=0;i<4;i++)for(int j=0;j<48;j++){
+            double f=(j/48.+1.4*t)%1,r=(.16+.71*(1-f)*(1-f))*g;
+            double a=phase()+i*PI/2+side*(6*f-3*t);
+            double h=1+side*(1-f)*g;
+            if(f>.76)continue;
+            out.block(r*cos(a),h,r*sin(a),(.024+.022*sin(PI*f))*g*pop(f*10),a,
+                j%12<3?0xb4fff5:i%2==0?0x7c5fc3:0x64b9c6);
         }
     }
     private void galaxy(Plot out,double t){
@@ -93,42 +105,35 @@ record AirPair(Tone other,long seed) implements PairMotion {
 
     // Both the star field and the stepped lips sample the same helical strip.
     private record Point(float x,float y,float z,float half){
-        void vertex(PoseStack.Pose pose,VertexConsumer out,int side){out.addVertex(pose,x,y+side*half,z);}
+        void vertex(PortalSurface out,int side){out.vertex(x,y+side*half,z);}
     }
     private static Point point(double angle,double layer,double f){
         double a=angle+4.45*f,r=.23+.64*layer*layer+.076*sin(a*2);
         return new Point((float)(r*cos(a)),(float)(1.28*layer+.38*f),(float)(r*sin(a)),
                 (float)(.14*pow(max(0,sin(PI*f)),.65)));
     }
-    static void ribbon(PoseStack.Pose pose,VertexConsumer vertices,double angle,double layer){
+    static void ribbon(PortalSurface vertices,double angle,double layer){
         Point a=point(angle,layer,0);
         for(int j=1;j<=48;j++){
             Point b=point(angle,layer,j/48.);
             for(int side=-1;side<=1;side+=2){
-                a.vertex(pose,vertices,side);b.vertex(pose,vertices,side);
-                b.vertex(pose,vertices,-side);a.vertex(pose,vertices,-side);
+                a.vertex(vertices,side);b.vertex(vertices,side);
+                b.vertex(vertices,-side);a.vertex(vertices,-side);
             }
             a=b;
         }
     }
     private void vortex(Plot out,double t){
         double g=pop(t*5)*fade(t);
-        boolean portal=other==Tone.Void;
         for(int i=0;i<5;i++){
             double layer=i/4.,a=phase()+i*2.4-t*(11-3*layer);
-            if(portal)out.shape(VOID_WIND,0,.08,0,g,a,layer,0xffffff);
+            out.shape(VOID_WIND,0,.08,0,g,a,layer,0xffffff);
             for(int j=1;j<48;j++){
                 Point p=point(a,layer,j/48.);
                 double x=p.x*g,y=.08+p.y*g,z=p.z*g,w=g*p.half;
-                if(portal){
-                    out.block(x,y-w,z,.024*g,0,0xa354e5);
-                    out.block(x,y+w,z,.026*g,0,0xe7a3ff);
-                }else{
-                    out.block(x,y,z,w*.78,0,0x100924);
-                    out.block(x,y+w*.8,z,.025*g,0,0x562882);
-                }
+                out.block(x,y-w,z,.024*g,0,0xa354e5);
+                out.block(x,y+w,z,.026*g,0,0xe7a3ff);
             }
         }
-        if(!portal)out.sprite(DISC,0,.72,0,.31*g,0,0x020009);
     }
 }

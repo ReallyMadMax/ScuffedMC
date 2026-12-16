@@ -1,4 +1,5 @@
 """Craft a staff and shift-pull stacks via Tom's on both isolated clients."""
+import time
 from verify import clients, ready, send, cmd
 
 
@@ -19,8 +20,13 @@ def exercise(index):
     def open_menu(screen):
         act('use true')
         act('use false', .45)
-        state = (clients[index] / 'state').read_text()
-        assert state.startswith(screen + ' '), state
+        # The driver rewrites this file every frame. A read can catch the truncate.
+        for _ in range(40):
+            state = (clients[index] / 'state').read_text()
+            if state.startswith(screen + ' '):
+                return
+            time.sleep(.05)
+        raise AssertionError((player, screen, state))
 
     def pull(chest_source, label):
         cmd('setblock -96 200 303 air')

@@ -26,7 +26,7 @@ final class BindingGate {
     private static final double TAU=2*PI;
     private final ItemStack[] cache=new ItemStack[10];
     private final int[] colors=new int[10];
-    private final WandEffects.Tone[] elements=new WandEffects.Tone[4];
+    private final WandEffects.Tone[] elements=new WandEffects.Tone[10];
     private List<GemFinish> finishes=List.of();
     private int crystal=GemPalette.UNBOUND;
     private long started=-1;
@@ -71,18 +71,21 @@ final class BindingGate {
             default -> null;
         };
     }
+    static WandEffects.Tone tone(ItemStack stack){
+        return stack.isEmpty()?null:element(stack,BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath());
+    }
     void update(CraftingMenu menu){
-        boolean changed=false;
+        var result=menu.getSlot(0).getItem();
+        boolean changed=!ItemStack.isSameItemSameComponents(cache[0],result);
+        if(changed)cache[0]=result.copy();
         for(int i=1;i<=9;i++){
             var stack=menu.getSlot(i).getItem();
             if(!ItemStack.isSameItemSameComponents(cache[i],stack)){
                 changed=true;
                 cache[i]=stack.copy();
                 var name=BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
-                if(i<4){
-                    elements[i]=element(stack,name);
-                }
-                colors[i]=i<4 && elements[i]!=null?elements[i].color:ingredient(stack,name);
+                elements[i]=i==5?null:element(stack,name);
+                colors[i]=elements[i]!=null?elements[i].color:ingredient(stack,name);
             }
         }
         if(changed){
@@ -92,19 +95,21 @@ final class BindingGate {
             staff=material!=null?material.staffIndex()>=0:bound!=null && Staff.is(cache[5]) && bound.material().staffIndex()>=0;
             if(material==null)material=bound==null?WandMaterial.Oak:bound.material();
             crystal=gemColor(bound);
+            var preview=WandAppearance.read(cache[0]);
             var cuts=new ArrayList<GemFinish>();
             int count=0;
-            for(int i=1;i<=3;i++)if(elements[i]!=null)count++;
-            for(int i=1;i<=3;i++)if(elements[i]!=null)
-                cuts.add(GemFinish.of(elements[i],cache[i],cuts.size(),count));
-            finishes=count==0 && bound!=null?bound.finishes():cuts;
+            for(int i=1;i<=9;i++)if(elements[i]!=null)count++;
+            for(int i=1;i<=9;i++)if(elements[i]!=null)
+                cuts.add(GemFinish.of(elements[i],cache[i],cuts.size(),count,0));
+            finishes=count==0 && bound!=null?bound.finishes():
+                preview!=null && preview.finishes().size()==count?preview.finishes():cuts;
             var mods=new ArrayList<WandSocket>();
             var upgraded=new java.util.BitSet();
             boolean editing=false;
             for(int i=1;i<=9;i++){
                 if(i==5 || cache[i].isEmpty())continue;
                 editing=true;
-                if(i<6)continue;
+                if(elements[i]!=null)continue;
                 var stack=cache[i];
                 var data=stack.get(DataComponents.CUSTOM_DATA);
                 String sigil=data==null?"":data.copyTag().getStringOr("ancestry_sigil_v1","");
@@ -122,7 +127,7 @@ final class BindingGate {
     private int gemColor(WandAppearance bound){
         var palette=new GemPalette();
         boolean live=false;
-        for(int i=1;i<=3;i++){
+        for(int i=1;i<=9;i++){
             if(elements[i]==null)continue;
             var rune=ElementRune.read(cache[i]);
             palette.add(elements[i].color,rune==null?1:rune.columns()*rune.rows());
@@ -159,7 +164,7 @@ final class BindingGate {
     }
 
     void current(GuiGraphicsExtractor g,int i,int sx,int sy,long ms){
-        ElementStream.draw(g,sx,sy,i,!cache[i].isEmpty(),colors[i],i<4?elements[i]:null,ms,progress(ms));
+        ElementStream.draw(g,sx,sy,i,!cache[i].isEmpty(),colors[i],elements[i],ms,progress(ms));
     }
 
     double progress(long ms){return active(ms)?(ms-started)/(double)BIND_MS:0;}
@@ -252,15 +257,17 @@ final class BindingGate {
                 drawSockets(g,ms,true,turn);
                 int h=staff?496:320;
                 var body=Identifier.parse("steel_heritage:textures/gui/turn/"+material.id+(staff?"_staff":"")+".png");
-                g.blit(RenderPipelines.GUI_TEXTURED,body,X-10,Y-24,handle%24*144,handle/24*h,
+                if(GemFinish.paired(finishes))
+                    g.blit(RenderPipelines.GUI_TEXTURED,GemFinish.openHandle(material,staff),X-10,Y-24,0,0,20,staff?68:44,144,h,144,h);
+                else g.blit(RenderPipelines.GUI_TEXTURED,body,X-10,Y-24,handle%24*144,handle/24*h,
                     20,staff?68:44,144,h,24*144,2*h);
                 g.pose().pushMatrix();
                 g.pose().translate(X,Y-24);
                 g.pose().scale(20f/144,44f/320);
                 var star=GemFinish.divine(finishes);
-                GemFinish.crown(g,kind,star,frame,handle,tint,ms);
+                GemFinish.crown(g,kind,finishes,frame,handle,tint,ms);
                 g.pose().popMatrix();
-                if(kind==null)for(var cut:finishes)cut.draw(g,X,Y,frame,tint,ms,star!=null);
+                if(kind==null)for(var cut:finishes)cut.draw(g,X,Y,frame,tint,ms,star!=null,GemFinish.starCount(finishes));
                 drawSockets(g,ms,false,turn);
                 g.pose().popMatrix();
                 g.nextStratum();
@@ -288,19 +295,19 @@ final class BindingGate {
             }
             for(int i=1;i<=9;i++){
                 if(i==5 || cache[i].isEmpty())continue;
-                double a=phase+(i<4?i*TAU/3:i*2.399963);
+                double a=phase+(elements[i]!=null?i*TAU/9:i*2.399963);
                 if((sin(a)>0)!=(pass==1))continue;
-                double x=X+cos(a)*(i<4?32:21)*scale;
-                double y=Y+sin(a)*(i<4?20:13)*scale;
+                double x=X+cos(a)*(elements[i]!=null?32:21)*scale;
+                double y=Y+sin(a)*(elements[i]!=null?20:13)*scale;
                 if(focus>.3) {
                     for(int j=1;j<=8;j++){
                         double b=a-j*.045;
-                        int x0=(int)(X+cos(b)*(i<4?32:21)*scale);
-                        int y0=(int)(Y+sin(b)*(i<4?20:13)*scale);
+                        int x0=(int)(X+cos(b)*(elements[i]!=null?32:21)*scale);
+                        int y0=(int)(Y+sin(b)*(elements[i]!=null?20:13)*scale);
                         g.fill(x0-1,y0-1,x0+1,y0+1,((9-j)*16<<24)|colors[i]);
                     }
                 }
-                if(i<4)pixel(g,x,y,2,colors[i]);
+                if(elements[i]!=null)pixel(g,x,y,2,colors[i]);
                 else {
                     for(int j=0;j<4;j++){
                         double b=a+j*PI/2;

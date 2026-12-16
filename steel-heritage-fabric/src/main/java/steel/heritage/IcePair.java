@@ -16,14 +16,7 @@ record IcePair(Tone other,long seed) implements PairMotion {
     public void draw(Plot out,double t){
         double g=pop(4*t)*fade(t);
         switch(other){
-            case Earth -> {
-                for(int i=0;i<5;i++){
-                    double a=phase()+i*2*PI/5,r=.29+.075*v(i+1),s=(.27+.07*v(i+10))*g;
-                    out.shape(i%2==0?BOULDER:STONE,r*cos(a),s+g*.17,r*sin(a),s,a,0,0xffffff);
-                }
-                double h=.86*pop((t-.075)*3.8)*fade(t);
-                out.shape(ICEBERG,0,h,0,h,phase(),0,0xffffff);
-            }
+            case Earth -> new ElementMotion(out,Tone.Ice,t,seed).iceberg();
             case Lightning -> thunder(out,t);
             case Light -> sundog(out,t,g);
             case Venom -> poison(out,t,g);
@@ -36,12 +29,12 @@ record IcePair(Tone other,long seed) implements PairMotion {
                 for(int i=0;i<9;i++){
                     double b=phase()+2*PI*i/9;
                     double r=.59*g,h=(.39+.18*v(i+1))*g;
-                    double tilt=.12+.69*pop((t-.21)*3);
+                    double tilt=.37+.1*v(i+12);
                     out.shape(ICE_DROP,r*cos(b),h,r*sin(b),h,PI/2-b,tilt,0xffffff);
                     out.sprite(STAR,r*cos(b),h*1.75,r*sin(b),.104*g,b,0xbdffff);
                     for(int j=0;j<12;j++){
                         double f=j/12.,c=b+f*.7;
-                        out.block(.51*g*cos(c),.81+.4*g*sin(c+3*t),.51*g*sin(c),.033*g,b,0x99f9ff);
+                        out.block(.51*g*cos(c),.81+.4*g*sin(c),.51*g*sin(c),.033*g,b,0x99f9ff);
                     }
                 }
             }
@@ -118,6 +111,16 @@ record IcePair(Tone other,long seed) implements PairMotion {
     }
 
     private void blackIce(Plot out,double t,double g){
+        if(t>=.73){
+            double f=(t-.73)/.27;
+            for(int i=0;i<44;i++){
+                double a=phase()+i*2.4,d=(.8+.45*v(45+i))*pop(f);
+                double h=.39*(1-f)+(.69+.47*v(i+1))*sin(PI*f);
+                out.block(d*cos(a),h,d*sin(a),(.099+.044*v(92+i))*(1-f*f),a+7*f,
+                    i%4==0?0xc6faff:i%3==0?0x527adc:0x17102e);
+            }
+            return;
+        }
         // Six black crystal blades grow along the surface, each with opposing side branches.
         for(int i=0;i<6;i++){
             double a=phase()+i*PI/3,reach=g*(.97+.09*v(i+1));

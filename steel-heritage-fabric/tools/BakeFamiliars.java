@@ -173,8 +173,37 @@ final class BakeFamiliars {
                     quad(p.x,p.y,p.z,axis==0?w:u,axis==1?w:v,1,BakeWands.shade(c.rgb,light));
                 }
             }
+            highlights(model,ms,camera,icon);
             return image;
         }
+        void highlights(BakeFamiliars model,long ms,float camera,boolean icon){
+            for(var a:model.kind.accents()){
+                var mat=new Matrix4f().translation(size*.5f,size*.5f,0).scale(scale,-scale,scale)
+                    .rotateX(icon?0:.14f).rotateY(camera)
+                    .mul(icon?model.kind.iconPose(a.part(),ms):model.kind.pose(a.part(),ms));
+                var p=mat.transformPosition(new Vector3f(a.x(),a.y(),a.z()+.65f));
+                float unit=scale*model.kind.scale,r=unit*a.halo(ms)/2,star=unit*a.star(ms)/2;
+                for(int y=max(0,(int)(p.y-r));y<min(size,p.y+r);y++)
+                for(int x=max(0,(int)(p.x-r));x<min(size,p.x+r);x++){
+                    if(depth[y*size+x]>p.z+.05f*unit)continue;
+                    int src=image.getRGB(x,y);
+                    if(icon && src==0)continue; // Keep the icon crop and scale unchanged.
+                    double u=abs(x+.5-p.x),v=abs(y+.5-p.y),d=(u*u+v*v)/(r*r);
+                    if(d>1)continue;
+                    boolean glint=(u*16/star+1)*(v*16/star+1)<27 && max(u,v)<star;
+                    int alpha=glint?255:(int)(a.alpha(ms)*exp(-5.3*d)*(1-d)*(1-d));
+                    if(alpha<3)continue;
+                    int pixel=max(src>>>24,alpha)<<24;
+                    for(int shift=0;shift<24;shift+=8){
+                        int base=(src>>shift)&255,tone=(a.rgb()>>shift)&255;
+                        int channel=glint?158+tone*97/255:src==0?tone:min(255,base+tone*alpha/255);
+                        pixel|=channel<<shift;
+                    }
+                    image.setRGB(x,y,pixel);
+                }
+            }
+        }
+
     }
 
     static void bake(Path root,Object display)throws Exception{

@@ -25,6 +25,42 @@ public final class GemLight {
                 net.minecraft.core.Direction.UP,q.materialInfo())).toList())));
     }
 
+    private static final net.minecraft.resources.Identifier HALO=net.minecraft.resources.Identifier.parse("steel_heritage:gem_cut/halo");
+    private static final net.minecraft.resources.Identifier STAR=net.minecraft.resources.Identifier.parse("steel_heritage:gem_cut/star");
+
+    public static void accents(net.minecraft.client.renderer.item.ItemStackRenderState state,
+            net.minecraft.world.item.ItemStack stack,net.minecraft.world.item.ItemDisplayContext context,
+            FamiliarMotion form,int part,long ms,org.joml.Matrix4f pose){
+        for(var a:form.accents()){
+            if(a.part()!=part)continue;
+            var mc=net.minecraft.client.Minecraft.getInstance();
+            var layers=(steel.heritage.mixin.WandLayers)state;
+            for(int pass=0;pass<2;pass++){
+                int first=layers.ancestryLayerCount();
+                mc.getModelManager().getItemModel(pass==0?HALO:STAR)
+                    .update(state,stack,mc.getItemModelResolver(),context,mc.level,null,0);
+                float size=16*(pass==0?a.halo(ms):a.star(ms));
+                int tint=pass==0?(a.alpha(ms)<<24)|a.rgb():0xff000000|ElementFusion.mix(a.rgb(),0xffffff,.62);
+                // Convert the shared 64-voxel joint transform back to voxel units.
+                var light=new org.joml.Matrix4f(pose).translate(.5f,.5f,.5f).scale(1/64f)
+                    .translate(a.x(),a.y(),a.z()+.63f+pass*.04f).scale(size,size,1).translate(-.5f,-.5f,-.5f);
+                for(int i=first;i<layers.ancestryLayerCount();i++){
+                    var layer=layers.ancestryLayers()[i];
+                    layer.setLocalTransform(light);
+                    illuminate(layer,tint);
+                }
+            }
+        }
+    }
+
+    private static final Map<ItemQuads,ItemQuads> TIPS=new WeakHashMap<>();
+    public static void replaceBody(LayerRenderState layer,boolean keepTip){
+        var source=((GemLayer)(Object)layer).ancestryGemQuads();
+        layer.setQuads(keepTip?TIPS.computeIfAbsent(source,mesh->ItemQuads.split(
+            mesh.all().stream().filter(q->q.materialInfo().tintIndex()<0).toList())):
+            ItemQuads.split(java.util.List.of()));
+    }
+
     public static void illuminate(LayerRenderState layer,int tint){
         var source=((GemLayer)(Object)layer).ancestryGemQuads();
         layer.setQuads(LIT.computeIfAbsent(source,q->ItemQuads.split(

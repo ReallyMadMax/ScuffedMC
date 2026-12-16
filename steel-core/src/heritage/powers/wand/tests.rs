@@ -24,6 +24,20 @@ fn grid() -> [ItemStack; 9] {
 }
 
 #[test]
+fn cosmetic_cut_survives_casting_without_changing_the_binding() {
+    init_vanilla_registry();
+    let mut wand = craft(&grid()).unwrap();
+    let damage = Spell::read(&wand).unwrap().damage();
+    seed_gem(&mut wand, || -81);
+    mana::Clock::default().charge(&mut wand, 1, 1, 0).unwrap();
+    assert_eq!(gem_seed(&wand), Some(-81));
+    assert_eq!(Spell::read(&wand).unwrap().damage(), damage);
+    let mut bench = std::array::from_fn::<_, 9, _>(|_| ItemStack::empty());
+    bench[4] = wand;
+    assert!(unpack(&bench).unwrap().iter().all(|s| gem_seed(s).is_none()));
+}
+
+#[test]
 fn rebind_replaces_the_spell_and_rejects_invalid_slots() {
     init_vanilla_registry();
     let original = craft(&grid()).unwrap();
@@ -40,10 +54,15 @@ fn rebind_replaces_the_spell_and_rejects_invalid_slots() {
     assert!(fire.damage() > ice.damage());
     assert!(!fire.contains(Element::Ice));
     input[8] = ItemStack::new(&i::SNOWBALL);
+    let pair = Spell::read(&craft(&input).unwrap()).unwrap();
+    assert_eq!(pair.elements, [Element::Fire, Element::Ice]);
+    input[8] = ItemStack::new(&i::DIRT);
     assert!(craft(&input).is_none());
     input[8] = ItemStack::empty();
     input[1] = ItemStack::empty();
-    assert!(craft(&input).is_none());
+    let unbound = Spell::read(&craft(&input).unwrap()).unwrap();
+    assert!(unbound.elements.is_empty());
+    assert_eq!(unbound.rank(Rune::Bounce), 2);
 }
 
 #[test]
@@ -1145,8 +1164,9 @@ fn offensive_splash_and_storm_recheck_pvp_and_mercy_each_pulse() {
     assert_eq!(q.get_health(), before);
     for n in 1..=2 {
         q.set_damage_cooldown_time(15);
+        let previous = q.get_health();
         book.tick(n * SECOND);
-        assert_eq!(q.get_health(), before - n as f32 * s.damage() * 0.25);
+        assert_eq!(q.get_health(), previous - s.damage() * 0.25);
         assert!(q.damage_cooldown_time() >= 15);
     }
     let remaining = q.get_health();

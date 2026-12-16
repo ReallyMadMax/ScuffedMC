@@ -136,7 +136,7 @@ final class WandEffects {
                         if(hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK)at=hit.getLocation();
                     }
                     if(spell.has("Power"))WandVolume.path(at,new PathMotion("power",fields.length>=16&&fields[15].startsWith("face=")?facing.normal:delta,0,""));
-                    flare(at,tones,spell,delta.lengthSqr()>.001?Phase.HIT:Phase.BURST,facing,field,duration);
+                    flare(at,tones,spell,delta.lengthSqr()>.001?Phase.HIT:Phase.BURST,facing,field,duration,delta);
                 }
             }
         } catch (IllegalArgumentException invalid) {
@@ -223,7 +223,7 @@ final class WandEffects {
         }
     }
 
-    private static void flare(Vec3 at,Tone[] tones,SpellMotion spell,Phase phase,ImpactFace facing,long field,int duration) {
+    private static void flare(Vec3 at,Tone[] tones,SpellMotion spell,Phase phase,ImpactFace facing,long field,int duration,Vec3 delta) {
         if(field==0 && spell.has("Weathercall") && spell.strength()==.4f && phase==Phase.HIT)WandSound.beat(at);
         if(field==0 && spell.has("Channel") && !spell.has("Ward") && !spell.has("Familiar") && phase==Phase.HIT){
             // A short contact flare replaces stacks of overlapping full-duration bursts.
@@ -231,7 +231,7 @@ final class WandEffects {
             for(var tone:tones)accent(at,tone,Math.min(1,spell.size()),facing);
             return;
         }
-        var fusion=WandVolume.emit(tones,at,spell,phase,facing,field,duration);
+        var fusion=WandVolume.emit(tones,at,spell,phase,facing,field,duration,delta);
         WandSound.impact(at,tones,spell,fusion);
         if(tones.length==1 && tones[0]==Tone.Void)return;
         if(tones.length==1&&!spell.has("Ward"))accent(at,tones[0],spell.size(),facing);

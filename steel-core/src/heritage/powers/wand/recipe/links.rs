@@ -83,7 +83,7 @@ impl Spell {
     }
 
     fn unlinked_damage(&self, i: usize) -> f32 {
-        self.base_damage() / self.elements.len() as f32 * self.element_scale(i) as f32
+        self.base_damage(i) / self.elements.len() as f32
     }
 
     pub(crate) fn element_damage(&self, i: usize) -> f32 {
@@ -185,6 +185,9 @@ impl Spell {
                     || matches!(*next, Size | Magnet | Barrier | Reflection)
                     || next.stat().is_some_and(|(source, _, _)| source == Size)
             });
+            if target.is_none() && self.elements.is_empty() {
+                continue;
+            }
             let name = target.map_or_else(|| self.elements[e].label(), Rune::label);
             let scaled = |label, base: f64| (label, base, base * mult);
             let (label, old, new) = match (kind, target) {

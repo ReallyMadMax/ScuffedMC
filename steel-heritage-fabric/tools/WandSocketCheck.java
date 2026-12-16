@@ -53,7 +53,7 @@ public final class WandSocketCheck {
             int bits=0;
             for(int row:socket.rows)bits=(bits<<5)|row;
             if(bits==0 || !marks.add(bits))throw new AssertionError(socket);
-            for(int n=1;n<=4;n++){
+            for(int n=1;n<=8;n++){
                 var slots=WandSocket.layout(Collections.nCopies(n,socket),new java.util.BitSet());
                 if(n==1 && socket.mount==WandSocket.Mount.FACE){
                     var face=slots.getFirst().pose(0);

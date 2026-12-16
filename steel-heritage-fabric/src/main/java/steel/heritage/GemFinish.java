@@ -10,16 +10,20 @@ import net.minecraft.world.item.ItemStack;
 import static java.lang.Math.*;
 
 /** One section of the cut crystal, in recipe order from tip to grip. */
-public record GemFinish(WandEffects.Tone tone,ElementRune.Rank rank,int index,int count) {
+public record GemFinish(WandEffects.Tone tone,ElementRune.Rank rank,int index,int count,int pattern) {
+    public static final int PATTERNS=8;
+    private static final Identifier WEAR=Identifier.parse("steel_heritage:textures/gui/gem_wear.png");
     private static final Identifier SHEET=Identifier.parse("steel_heritage:textures/gui/gem_cuts.png");
     private static final Identifier DETAIL=Identifier.parse("steel_heritage:textures/gui/gem_detail.png");
     private static final Identifier DIAL=Identifier.parse("steel_heritage:textures/item/gem_dial.png");
     private static final Identifier HALO=Identifier.parse("steel_heritage:textures/item/gem_halo.png");
     private static final Identifier GLINT=Identifier.parse("steel_heritage:textures/item/gem_star.png");
 
-    static GemFinish of(WandEffects.Tone tone,ItemStack stack,int index,int count){
+    static GemFinish of(WandEffects.Tone tone,ItemStack stack,int index,int count,int seed){
         var rune=ElementRune.read(stack);
-        return new GemFinish(tone,rune==null?ElementRune.Rank.COMMON:rune.rank(),index,count);
+        var rank=rune==null?ElementRune.Rank.COMMON:rune.rank();
+        int pattern=rank==ElementRune.Rank.COMMON && count<=2?(seed >>> (3*index)) & (PATTERNS-1):0;
+        return new GemFinish(tone,rank,index,count,pattern);
     }
 
     public Component label(){
@@ -30,7 +34,13 @@ public record GemFinish(WandEffects.Tone tone,ElementRune.Rank rank,int index,in
     }
 
     private int region(){return count*(count-1)/2+index;}
-    public Identifier model(){return Identifier.parse("steel_heritage:gem_cut/"+region()+"_"+rank.ordinal());}
+    public Identifier model(int stars){
+        String suffix=stars==2?"_pair":stars==1 && !splitStar()?"_seat":"";
+        return Identifier.parse("steel_heritage:gem_cut/"+region()+"_"+rank.ordinal()+suffix+(pattern==0?"":"_v"+pattern));
+    }
+    public static int starCount(java.util.List<GemFinish> cuts){
+        return cuts.size()==2?(cuts.get(0).splitStar()?1:0)+(cuts.get(1).splitStar()?1:0):0;
+    }
 
     private double phase(long ms){
         return TAU*(ms%(3500-240*rank.ordinal()))/(3500-240*rank.ordinal())+index*2.31;
@@ -43,15 +53,26 @@ public record GemFinish(WandEffects.Tone tone,ElementRune.Rank rank,int index,in
         return ElementFusion.mix(body,0xffffff,.014*level+flash*.034*level);
     }
 
+    public FamiliarMotion rig(){return FamiliarMotion.valueOf(tone.name());}
+    public static boolean paired(java.util.List<GemFinish> cuts){
+        return cuts.size()==2 && cuts.stream().allMatch(c->c.rank==ElementRune.Rank.UNIQUE && c.tone!=WandEffects.Tone.Divine);
+    }
+    public static Identifier openHandle(WandMaterial material,boolean staff){
+        return Identifier.parse("steel_heritage:textures/gui/turn/"+material.id+(staff?"_staff":"")+"_open.png");
+    }
+
     public static FamiliarMotion familiar(java.util.List<GemFinish> cuts){
-        for(var cut:cuts)if(cut.rank==ElementRune.Rank.UNIQUE && cut.tone!=WandEffects.Tone.Divine)return FamiliarMotion.valueOf(cut.tone.name());
+        for(var cut:cuts)if(cut.rank==ElementRune.Rank.UNIQUE && cut.tone!=WandEffects.Tone.Divine)return cut.rig();
         return null;
     }
 
     public static GemFinish divine(java.util.List<GemFinish> cuts){
+        if(cuts.size()==2)return null;
         for(var cut:cuts)if(cut.rank==ElementRune.Rank.DIVINE)return cut;
         return null;
     }
+    public boolean replacesBody(){return rank==ElementRune.Rank.COMMON || splitStar();}
+    public boolean splitStar(){return count==2 && rank==ElementRune.Rank.DIVINE;}
     public boolean luminous(){return rank==ElementRune.Rank.MYTHIC || rank==ElementRune.Rank.DIVINE;}
     // Short ignition, slow falloff. Offset multiple elements within one wand.
     private double pulse(long ms){
@@ -109,7 +130,14 @@ public record GemFinish(WandEffects.Tone tone,ElementRune.Rank rank,int index,in
                     0xff000000|ElementFusion.mix(fire(ms),0xffffff,.42*(1-t))));
             }
         }
-        int stars=rank==ElementRune.Rank.LEGENDARY?3:1;
+        if(rank==ElementRune.Rank.LEGENDARY && index==0){
+            draw.accept(new Light("halo",0,18,0,6,4,((int)(66+30*pulse(ms))<<24)|0xffb837));
+            for(int i=0;i<2;i++){
+                float s=(float)(.86*pow(max(0,cos(phase(ms)+i*PI)),4));
+                if(s>.06)draw.accept(new Light("star",i==0?-.92f:.92f,18.13f,2.08f,s,s,0xfffff3c2));
+            }
+        }
+        int stars=1;
         for(int i=0;i<stars;i++){
             double f=phase(ms)+i*TAU/3;
             float size=(float)((.26+.17*rank.ordinal())*pow(max(0,cos(f)),stars>1?5:3));
@@ -136,43 +164,82 @@ public record GemFinish(WandEffects.Tone tone,ElementRune.Rank rank,int index,in
     }
 
     void behind(GuiGraphicsExtractor g,int x,int y,long ms){
-        if(luminous())radiance(g,x,y,ms,true);
+        if(luminous() || rank==ElementRune.Rank.LEGENDARY)radiance(g,x,y,ms,true);
     }
 
     private static final Identifier STAR=Identifier.parse("steel_heritage:textures/gui/wand_stars.png");
     private static final Identifier GEM=Identifier.parse("steel_heritage:textures/gui/wand_gems.png");
 
     private static final Identifier FAMILIARS=Identifier.parse("steel_heritage:textures/gui/familiars.png");
-    static void crown(GuiGraphicsExtractor g,FamiliarMotion kind,GemFinish star,int frame,int handle,int tint,long ms){
+    static void crown(GuiGraphicsExtractor g,FamiliarMotion kind,java.util.List<GemFinish> cuts,int frame,int handle,int tint,long ms){
+        var star=divine(cuts);
+        boolean splitStar=cuts.stream().anyMatch(GemFinish::splitStar);
         g.blit(RenderPipelines.GUI_TEXTURED,GEM,-32,96,handle*64,96,64,224,3072,640,0xff000000|tint);
-        if(star==null && kind==null)
+        if(star==null && kind==null && !splitStar)
             g.blit(RenderPipelines.GUI_TEXTURED,GEM,-32,0,frame*64,0,64,96,3072,640,0xff000000|tint);
         if(kind!=null){
             int f=(int)(floorMod(ms,FamiliarMotion.PERIOD)*FamiliarMotion.FRAMES/FamiliarMotion.PERIOD);
+            if(paired(cuts)){
+                int rear=FamiliarMotion.mount(0,true,ms).z()>0?1:0;
+                for(int i:new int[]{rear,1-rear}){
+                    var p=FamiliarMotion.mount(i,true,ms);
+                    var rig=cuts.get(i).rig();
+                    int size=round(80*p.span()/FamiliarMotion.SPAN);
+                    int x=round(p.x()*13.2f)-size/2,y=round(36+(FamiliarMotion.CENTER-p.y()+.21f*p.z())*13.2f)-size/2;
+                    g.blit(RenderPipelines.GUI_TEXTURED,FAMILIARS,x,y,f%36*80,(rig.ordinal()*2+f/36)*80,size,size,80,80,2880,1920);
+                }
+                return;
+            }
             g.blit(RenderPipelines.GUI_TEXTURED,FAMILIARS,-40,-4,f%36*80,(kind.ordinal()*2+f/36)*80,80,80,2880,1920);
             return;
         }
         if(star==null){
-            g.blit(RenderPipelines.GUI_TEXTURED,GEM,-32,0,frame*64,320,64,320,3072,640);
+            if(!splitStar || cuts.getFirst().rank!=ElementRune.Rank.DIVINE)g.blit(RenderPipelines.GUI_TEXTURED,GEM,-32,0,frame*64,320,64,320,3072,640);
             return;
         }
-        g.blit(RenderPipelines.GUI_TEXTURED,STAR,-40,0,frame*80,0,80,96,3840,192,0xff000000|tint);
-        g.blit(RenderPipelines.GUI_TEXTURED,STAR,-40,0,frame*80,96,80,96,3840,192,star.fire(ms));
+        g.blit(RenderPipelines.GUI_TEXTURED,STAR,-40,0,frame*80,0,80,96,3840,576,0xff000000|tint);
+        g.blit(RenderPipelines.GUI_TEXTURED,STAR,-40,0,frame*80,96,80,96,3840,576,star.fire(ms));
     }
 
-    void draw(GuiGraphicsExtractor g,int x,int y,int frame,int blend,long ms,boolean star){
+    void draw(GuiGraphicsExtractor g,int x,int y,int frame,int blend,long ms,boolean star,int stars){
         if(star){
             radiance(g,x,y,ms,false);
             return;
         }
-        int row=region()*8+rank.ordinal();
         g.pose().pushMatrix();
         g.pose().translate(x-10,y-24);
         g.pose().scale(20f/144,44f/320);
-        g.blit(RenderPipelines.GUI_TEXTURED,SHEET,40,16,frame*64,row*80,64,80,3072,3840,
-            0xff000000|color(blend,ms));
-        g.blit(RenderPipelines.GUI_TEXTURED,DETAIL,40,16,frame*64,row*80,64,80,3072,3840,fire(ms));
+        facets(g,40,frame,blend,ms,stars);
         g.pose().popMatrix();
         radiance(g,x,y,ms,false);
+    }
+
+    void facets(GuiGraphicsExtractor g,int left,int frame,int blend,long ms,int stars){
+        if(splitStar()){
+            int atlas=stars==2?192*(1+index):0;
+            int y=stars==2 || index==0?0:42;
+            int h=stars==2?96:index==0?60:54;
+            for(int pass=0;pass<2;pass++)
+                g.blit(RenderPipelines.GUI_TEXTURED,STAR,left-8,10+y,frame*80,atlas+96*pass+y,80,h,3840,576,
+                    pass==0?0xff000000|color(blend,ms):fire(ms));
+            return;
+        }
+        if(stars==1){
+            g.pose().pushMatrix();
+            float anchor=index==0?26:90;
+            g.pose().translate(left+32,anchor);
+            g.pose().scale(.804f,index==0?.7752f:.75833f);
+            g.pose().translate(-left-32,-anchor);
+        }
+        int tint=0xff000000|color(blend,ms);
+        if(rank==ElementRune.Rank.COMMON && count<=2){
+            int row=region()*PATTERNS+pattern;
+            g.blit(RenderPipelines.GUI_TEXTURED,WEAR,left,16,frame*64,row*80,64,80,3072,3*PATTERNS*80,tint);
+        }else{
+            int row=region()*8+rank.ordinal();
+            g.blit(RenderPipelines.GUI_TEXTURED,SHEET,left,16,frame*64,row*80,64,80,3072,3840,tint);
+            g.blit(RenderPipelines.GUI_TEXTURED,DETAIL,left,16,frame*64,row*80,64,80,3072,3840,fire(ms));
+        }
+        if(stars==1)g.pose().popMatrix();
     }
 }

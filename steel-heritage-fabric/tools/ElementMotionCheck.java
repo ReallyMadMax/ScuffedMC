@@ -10,7 +10,7 @@ import steel.heritage.WandEffects.Tone;
 public final class ElementMotionCheck {
     static final class Sample implements ElementMotion.Plot {
         int count,swords;
-        double coreRadius;
+        double coreRadius,maxDrop,maxFlame,top,widest,bubble;
         final EnumMap<Shape,Integer> shapes=new EnumMap<>(Shape.class);
         int number(Shape shape){return shapes.getOrDefault(shape,0);}
         record Pose(double x,double y,double z,double size,double angle,double tilt){}
@@ -22,19 +22,22 @@ public final class ElementMotionCheck {
         public void shape(ElementMotion.Shape shape,double x,double y,double z,double size,double angle,double tilt,int rgb){
             shapes.merge(shape,1,Integer::sum);
             if(shape==Shape.DISC)coreRadius=size;
-            if(shape==ElementMotion.Shape.DIVINE_SWORD){
+            if(shape==Shape.VENOM_BUBBLE && Double.isNaN(tilt))bubble=Math.max(bubble,size);
+            if(shape==Shape.DIVINE_SWORD || shape==Shape.SABRE || shape==Shape.GREATSWORD){
                 swords++;
                 sword=new Pose(x,y,z,size,angle,tilt);
             }
             if(shape==ElementMotion.Shape.ARC && haloAngle==null)haloAngle=angle;
-            if(shape==ElementMotion.Shape.DROP)drops++;
-            if(shape.floorFlame())flames++;
+            if(shape==Shape.DROP){drops++;maxDrop=Math.max(maxDrop,size);}
+            if(shape.floorFlame()){flames++;maxFlame=Math.max(maxFlame,size);}
             else otherShapes++;
             block(x,y,z,size,angle,rgb);
         }
         public void block(double x,double y,double z,double size,double angle,int rgb) {
             if(!Double.isFinite(x+y+z+size+angle) || size<0 || ++count>500)
                 throw new AssertionError("invalid geometry or budget exceeded");
+            top=Math.max(top,y);
+            widest=Math.max(widest,size);
             path=31*path+Double.doubleToLongBits(x+2*y+3*z);
             hash=31*hash+Double.doubleToLongBits(x+2*y+3*z+size);
         }
@@ -50,10 +53,10 @@ public final class ElementMotionCheck {
             throw new AssertionError("missing boulder cluster");
         var seed=new Sample();
         new ElementMotion(seed,Tone.Nature,.13,0).draw(Tone.Nature);
-        var tree=peak(Tone.Nature);
-        if(seed.number(Shape.SPROUT)!=2 || seed.number(Shape.CANOPY)!=0 ||
-                tree.number(Shape.OAK)!=1 || tree.number(Shape.SPROUT)!=0)
-            throw new AssertionError("expected a sprout followed by a leafy tree");
+        var thorns=peak(Tone.Nature);
+        if(thorns.number(Shape.LEAF)<20 || thorns.number(Shape.OAK)!=0 || thorns.path==seed.path)
+            throw new AssertionError("expected growing thorny vines");
+        if(peak(Tone.Ice).number(Shape.ICE_SPIRE)<7)throw new AssertionError("missing ice shards");
         if(SpellMotion.visualTicks(20)!=25 || SpellMotion.visualTicks(37)!=47)
             throw new AssertionError("spell animation duration");
         var light=peak(Tone.Light);
@@ -118,7 +121,7 @@ public final class ElementMotionCheck {
                     if(frame.hash!=replay.hash || !frame.shapes.equals(replay.shapes))
                         throw new AssertionError("unstable frame "+tone);
                     if(tone==Tone.Divine){
-                        if(frame.swords!=1 || planted!=null && !planted.equals(frame.sword))
+                        if(frame.swords!=1 || t>.25 && !frame.sword.equals(planted) || planted!=null && t<=.25 && planted.y()<=frame.sword.y())
                             throw new AssertionError("sword moved within cast");
                         planted=frame.sword;
                     }
@@ -134,10 +137,76 @@ public final class ElementMotionCheck {
         if(!single || !twin)throw new AssertionError("expected single and twin funnels");
         System.out.println("128 distinct, repeatable casts checked for each base element");
     }
+    static Sample cast(Tone tone,double time,int seed,boolean enhanced){
+        var frame=new Sample();
+        new ElementMotion(frame,tone,time,seed,enhanced).draw(tone);
+        return frame;
+    }
+    static void checkSecondTier(int seed){
+        if(cast(Tone.Earth,.55,seed,true).number(Shape.PINNACLE)!=1)throw new AssertionError("spire");
+        var bolt=cast(Tone.Lightning,.17,seed,false);
+        var bold=cast(Tone.Lightning,.17,seed,true);
+        if(bold.top<=bolt.top || bold.widest<1.5*bolt.widest)throw new AssertionError("bolt");
+        if(Math.abs(cast(Tone.Light,.5,seed,true).top-1.5*cast(Tone.Light,.5,seed,false).top)>1e-6)
+            throw new AssertionError("ray height");
+        if(cast(Tone.Venom,.46,seed,true).bubble<2*cast(Tone.Venom,.46,seed,false).bubble)
+            throw new AssertionError("bubble size");
+        var cosmic=cast(Tone.Cosmic,.45,seed,true);
+        for(var world:new Shape[]{Shape.RINGED_PLANET,Shape.LAVA_PLANET,Shape.OCEAN_PLANET,Shape.ICE_WORLD,Shape.TOXIC_PLANET})
+            if(cosmic.number(world)!=1)throw new AssertionError("planet "+world);
+        var colors=new HashSet<Integer>();
+        new ElementMotion((x,y,z,h,a,c)->{if(h<.03)colors.add(c);},Tone.Cosmic,.45,seed,true).draw(Tone.Cosmic);
+        if(colors.size()!=5)throw new AssertionError("trail palette");
+        if(cast(Tone.Dark,.5,seed,true).coreRadius<2*cast(Tone.Dark,.5,seed,false).coreRadius)
+            throw new AssertionError("core size");
+        if(cast(Tone.Void,.5,seed,true).number(Shape.CROSS7)!=1 || QuenchVolume.get(Shape.CROSS0).portal.length!=0)
+            throw new AssertionError("crossed portal");
+        var rows=QuenchVolume.get(Shape.CROSS7).portal;
+        for(float y:new float[]{-.5f,0,.5f}){
+            int strips=0;
+            for(var row:rows)if(row.bottom()<=y && row.top()>y)strips++;
+            if(strips!=(y==0?1:2))throw new AssertionError("cross section "+y);
+        }
+    }
+    static void checkLargeCasts(){
+        var counts=new HashSet<Integer>();
+        for(int seed=0;seed<24;seed++){
+            checkSecondTier(seed);
+            var fire=new Sample();
+            new ElementMotion(fire,Tone.Fire,.5,seed,true).draw(Tone.Fire);
+            counts.add(fire.flames);
+            if(fire.maxFlame<.48)throw new AssertionError("Missing large fire");
+            var air=new Sample();
+            new ElementMotion(air,Tone.Air,.5,seed,true).draw(Tone.Air);
+            if(air.count!=10*33+22)throw new AssertionError("Expected ten wind strands");
+            int ripples=0;
+            for(int tick=0;tick<=100;tick++){
+                var water=new Sample();
+                new ElementMotion(water,Tone.Water,tick/100.,seed,true).draw(Tone.Water);
+                if(tick==25 && water.maxDrop<.43)throw new AssertionError("Missing central drop");
+                if(water.drops>3)throw new AssertionError("Too many drops");
+                ripples=Math.max(ripples,water.ripples);
+            }
+            if(ripples!=2)throw new AssertionError("Expected overlapping ripples");
+        }
+        if(!counts.equals(java.util.Set.of(1,2,3)))throw new AssertionError("Flame counts "+counts);
+        int[] sides=new int[2];
+        new WaterPair(Tone.Dark,1).draw(new ElementMotion.Plot(){
+            @Override public void block(double x,double y,double z,double h,double a,int color){
+                if(y<0)throw new AssertionError("Whirlpool below the floor");
+                double r=Math.hypot(x,z);
+                if(r>.65)sides[y<.82?0:1]++;
+                if(r>0 && Math.hypot(r,y-.82)<.295)throw new AssertionError("Water crosses the core");
+            }
+        },.5);
+        if(sides[0]<70 || sides[0]!=sides[1])throw new AssertionError("Expected two whirlpools");
+    }
+
     public static void main(String[] args) {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
         checkBaseShapes();
+        checkLargeCasts();
         checkVariation();
         var regular=SpellMotion.read("wand burst Fire 0 0 0 0 0 0 2.5".split(" "));
         var boosted=SpellMotion.read("wand burst Fire 0 0 0 0 0 0 5 2.0 0.625 60 1 Ward,Power,Power,Stasis".split(" "));
@@ -167,8 +236,8 @@ public final class ElementMotionCheck {
             var frame=new Sample();
             var divine=WandEffects.Tone.Divine;
             new ElementMotion(frame,divine,step/33.,0).draw(divine);
-            if(frame.swords!=1 || Math.abs(3*frame.sword.y()-frame.sword.size())>1e-9 || (firstSword!=null && !firstSword.equals(frame.sword)))
-                throw new AssertionError("Divine sword must stay stationary and one third buried");
+            if(frame.swords!=1 || step>=9 && Math.abs(3*frame.sword.y()-frame.sword.size())>1e-9 || step>9 && !firstSword.equals(frame.sword))
+                throw new AssertionError("Divine sword must land and one third buried");
             if(frame.haloAngle==null || frame.haloAngle.equals(lastHalo))
                 throw new AssertionError("Divine halo must rotate");
             firstSword=frame.sword;

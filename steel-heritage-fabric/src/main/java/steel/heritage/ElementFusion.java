@@ -32,6 +32,7 @@ final class ElementFusion {
     }
     private final Form form;
     private final PairMotion pair;
+    boolean doubled(){return tones.length==2 && tones[0]==tones[1];}
     boolean dedicated(){return pair!=null;}
     boolean rigidFormation(){return pair!=null && !pair.followsTerrain();}
     boolean isPair(Tone a,Tone b){return tones.length==2 && kinds.contains(a) && kinds.contains(b);}
@@ -94,7 +95,7 @@ final class ElementFusion {
             default -> 0;
         };
         twist=.7+(seed%11)*.17+.15*ElementMotion.sample(visualSeed,1);
-        int ticks=pair!=null?pair.ticks():
+        int ticks=doubled()?ElementMotion.ticks(tones[0]):pair!=null?pair.ticks():
                 form.ticks+(duration/tones.length-25)/3+(tones.length-2)*2;
         life=spell.life(ticks);
     }
@@ -110,6 +111,10 @@ final class ElementFusion {
     }
 
     void draw(Plot out,double t) {
+        if(doubled()){
+            new ElementMotion(out,tones[0],t,visualSeed,true).draw(tones[0]);
+            return;
+        }
         if(pair!=null){pair.draw(out,t);return;}
         if(form==Form.FIRESTORM){
             firestorm(out,t);
